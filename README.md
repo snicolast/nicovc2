@@ -45,19 +45,26 @@ ones are missing.
 
 ## Install
 
+<p align="center">
+  <a href="https://github.com/snicolast/NicoLauncher-Hub"><img src="docs/img/nicolauncher.png" alt="NicoLauncher" width="480"></a>
+</p>
+
 You need Windows 10/11 (64-bit) and a GPU with a Vulkan 1.3 driver (most from 2016 on).
 
-1. Download this repository (**Code > Download ZIP**, or `git clone`) and put your `vcop2.zip` in its folder.
-2. Run **`install.bat`**. It installs what the build needs if it is missing (Python and the C++
-   tools of Visual Studio, with winget), then builds the game from your `vcop2.zip`.
-3. Run **`VirtuaCop2.exe`**.
+Install it with **[NicoLauncher](https://github.com/snicolast/NicoLauncher-Hub)**, a free app that
+downloads, builds, updates and starts the game for you. No Visual Studio, nothing to set up by hand.
 
-With Python and Visual Studio already installed, `build.bat [path to vcop2.zip]` is enough.
+1. Download **[NicoLauncher-setup.exe](https://github.com/snicolast/NicoLauncher-Hub/releases/latest)** and run it.
+2. In the launcher, open **Virtua Cop 2**, press **Install** and choose your `vcop2.zip` when it asks.
+3. Press **Play**.
 
 ### Update
 
-`git pull` (or download the repository again over the old one) and run `build.bat`. Your ROM,
-settings and high scores are kept.
+With NicoLauncher: it tells you when there is something new. Press **Update**.
+
+Without it: run `update.bat`. It downloads the changed files from GitHub (no git needed; in a
+`git clone` it runs `git pull`) and rebuilds. Your ROM, settings and high scores are
+kept; files you edited are backed up to `out\update_backup\`.
 
 ## Controls
 
