@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_vulkan.h>
 #include "../common/files.h"
 #include "../common/msaa.h"
@@ -1103,6 +1104,7 @@ bool VkRenderer::present(const uint32_t *back, const uint32_t *front, int x, int
   if (swap_stale || !swapchain || uint32_t(ww) != extent.width || uint32_t(wh) != extent.height)
     if (!make_swapchain()) return false;
   uint32_t index = 0;
+  const uint64_t wait_from = SDL_GetPerformanceCounter();
   if (swapchain)
   {
     wait_gpu();                                    /* `acquired` is free again */
@@ -1115,6 +1117,7 @@ bool VkRenderer::present(const uint32_t *back, const uint32_t *front, int x, int
     if (swapchain && r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return ok(r, "vkAcquireNextImageKHR");
     if (r == VK_SUBOPTIMAL_KHR) swap_stale = true;
   }
+  waited = SDL_GetPerformanceCounter() - wait_from;
   begin();
   if (pending_3d) record_3d();
   if (!swapchain) return submit();                 /* nothing to show it in: only the 3D picture is kept up to date */

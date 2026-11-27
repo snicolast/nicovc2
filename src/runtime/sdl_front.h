@@ -107,6 +107,7 @@ struct SdlFront
   hud_pack::Pack hd_pack;
   std::vector<uint32_t> hud_ref, hud_before;
   bool hud_ref_ok = false;
+  bool planes_stale = false;              /* a new frame came while the game was out of sight: its planes not made yet */
   uint64_t last_parsed = ~0ull;           /* the list the last 3D picture came from */
   SDL_Cursor *cursor_cross = nullptr, *cursor_arrow = nullptr;
   float cursor_k = 0.f;                   /* the pointer's sight: the picture's scale and the mouse's player it was made for */
@@ -138,6 +139,12 @@ struct SdlFront
   uint64_t list_at = 0, list_parsed = ~0ull, next_between = 0, between_shown = 0, between_polys = 0;
   uint64_t last_show = 0, shown = 0;
   uint64_t show_took = 0;                 /* at full speed: the last picture's time (frame) */
+  /* At full speed with the menu up (the power-on checks behind the menu at launch, a GAME OVER's
+   * blank): the menu is what is seen, so it gets a picture at every refresh and the game the time
+   * left, a frame begun only if it ends before the picture is due. Kept: a game frame's time and
+   * a picture's own work (without its waits), averaged, in performance counter ticks */
+  static constexpr double MENU_MARGIN = 0.15;   /* of a refresh, kept free before the picture is due */
+  double game_avg = 0, picture_avg = 0;
   uint64_t t_out = 0, t_game = 0, t_draw = 0, t_show = 0, frames = 0;   /* time spent, for the report at the end */
   /* Behind time by more than a game frame (a picture that took too long, the PC busy elsewhere):
    * the frame without its picture, at most SKIP_MAX in a row, so the game and its sound keep
