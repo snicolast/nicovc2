@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/police_cars.jpg" alt="Burning police cars on the highway, in true widescreen with HDR lighting and bloom on the explosions" width="100%">
+  <img src="docs/img/stage1_freeway_fire.jpg" alt="Burning police cars on the highway, in true widescreen with HDR lighting and bloom on the explosions" width="100%">
 </p>
 
 > [!NOTE]
@@ -42,11 +42,11 @@
 
 <table>
   <tr>
-    <td><img src="docs/img/aim.jpg" alt="Aiming at a gangster: the game's own lock-on sight with the HD HUD"></td>
-    <td><img src="docs/img/pier.jpg" alt="The helicopter by the ship at the pier, with the sky over the wide sides"></td>
+    <td><img src="docs/img/stage1_street_aim.jpg" alt="Aiming at a gangster: the game's own lock-on sight with the HD HUD"></td>
+    <td><img src="docs/img/stage2_harbor.jpg" alt="The helicopter by the ship at the pier, with the sky over the wide sides"></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/img/downtown.jpg" alt="The car chase through downtown, from the police car"></td>
+    <td colspan="2"><img src="docs/img/stage1_car_chase.jpg" alt="The car chase through downtown, from the police car"></td>
   </tr>
 </table>
 
@@ -100,10 +100,6 @@ players' guns.
 
 F11 toggles fullscreen and F2 is the cabinet's test button (its settings menu: 9 moves, F2
 confirms). Everything else is in **Options**, kept in `settings.ini` next to the game.
-
-<p align="center">
-  <img src="docs/img/menu.jpg" alt="The main menu: PLAY, OPTIONS and QUIT" width="80%">
-</p>
 
 ## Performance
 
