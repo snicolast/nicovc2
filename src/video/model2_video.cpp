@@ -2143,7 +2143,9 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
  *
  * Any other one is cut to the sides too, but only for now: once the list is whole, judge_aside
  * leaves it there if the game's own scenery hides what of it reaches the 4:3 screen, and takes
- * it out if that part would be seen. */
+ * it out if that part would be seen. One that judge_aside found where the game shows nothing on
+ * the 4:3 screen (the sky) is refused: left out from then on, at the sides too, until the game's
+ * own list has it or it is not sent for EXTRA_FORGOTTEN lists. */
 void Model2Video::keep_if_aside(u32 first)
 {
 	/* how far into the 4:3 screen one that the game's own list had the frame before may reach
@@ -2155,6 +2157,23 @@ void Model2Video::keep_if_aside(u32 first)
 	const bool was_own = m_extra_was_own;
 	m_extra_id = 0, m_extra_was_own = false;
 	m_casters_id = id, m_casters_was_own = was_own;
+	const auto leave_out = [&] {
+		m_extra_left++;
+		keep_casters_aside(false);
+		for (u32 i = raster->poly_list_index; i-- > first;)
+		{
+			polygon &p = raster->poly_list[i];
+			raster->poly_sorted_list[p.z] = (polygon *)p.next;
+		}
+		raster->poly_list_index = first;
+	};
+	if (id && was_own) m_extra_refused.erase(id);
+	else if (const auto r = id ? m_extra_refused.find(id) : m_extra_refused.end(); r != m_extra_refused.end())
+	{
+		r->second = m_extra_list;
+		leave_out();
+		return;
+	}
 	const auto span = [&](const polygon &p, float &x0, float &x1) {
 		x0 = 1e30f, x1 = -1e30f;
 		for (int k = 0; k < p.num_vertices; k++)
@@ -2190,7 +2209,7 @@ void Model2Video::keep_if_aside(u32 first)
 	if (m_wide > 0 && id && (aside || !was_own))
 	{
 		if (aside) m_extra_sides++, m_extra_shown[id] = m_extra_list;
-		else m_extra_judged.push_back({id, first, 0, float(raster->poly_list[first].viewport[0] + m_wide), float(raster->poly_list[first].viewport[2] - m_wide)});
+		m_extra_judged.push_back({id, first, 0, float(raster->poly_list[first].viewport[0] + m_wide), float(raster->poly_list[first].viewport[2] - m_wide), aside, was_own});
 		const u32 last = raster->poly_list_index;
 		for (u32 i = first; i < last; i++)
 		{
@@ -2211,32 +2230,32 @@ void Model2Video::keep_if_aside(u32 first)
 			else if (at_right) p.viewport[0] = right;
 			else p.viewport[2] = int16_t(p.viewport[0] - 1);   /* all of it on the 4:3 screen: nothing */
 		}
-		if (aside) keep_casters_aside(true);
-		else m_extra_judged.back().end = raster->poly_list_index, keep_casters_aside(false);
+		m_extra_judged.back().end = raster->poly_list_index;
+		keep_casters_aside(aside);
 		return;
 	}
-	m_extra_left++;
-	keep_casters_aside(false);
-	for (u32 i = raster->poly_list_index; i-- > first;)
-	{
-		polygon &p = raster->poly_list[i];
-		raster->poly_sorted_list[p.z] = (polygon *)p.next;
-	}
-	raster->poly_list_index = first;
+	leave_out();
 }
 
 /* VC2 wide screen: the extra objects keep_if_aside cut to the sides for now, judged with the list
- * whole. What of one reaches the 4:3 screen is looked at in a grid of points: one where the
+ * whole. What of one reaches the 4:3 screen is looked at in a grid of points (6 x 6 a polygon): one where the
  * game's own scenery is nearer (its polygons in the same window that hide what is behind them:
  * not checkered ones such as glass, seen through) is hidden. One hidden there all over stays at
  * the sides and counts as shown (EXTRA_SHOWN): at the sides it only fills what the game leaves
  * out beyond its own 4:3 screen, and is the same whatever the camera does. One seen there is
  * taken out (its polygons' viewports emptied): the game shows something else at that place.
  *
+ * One the game's own list did not have, judged now or already shown at the sides, that is seen
+ * there where the game draws nothing at all (the back planes show: the sky) is refused
+ * (keep_if_aside): the game shows the sky through that window, and at the side it was cut at
+ * the 4:3 screen's edge, a wipe as the camera zoomed.
+ *
  * snap_3384 (FILE 2's hall, the upper floor at the left of a 16:9 picture): the walls of another
  * stretch far behind the upper floor's back wall, which the game's wall hides on the 4:3 screen,
  * were left out until a zoom took them wholly beside the 4:3 screen and kept after: the windows
- * at the side went from the sky to those walls and back as the camera zoomed and turned */
+ * at the side went from the sky to those walls and back as the camera zoomed and turned. And
+ * where its windows came onto the 4:3 screen (snap_3095), the sky there met the walls at the
+ * side along the screen's edge */
 void Model2Video::judge_aside()
 {
 	raster_state *raster = m_raster.get();
@@ -2268,40 +2287,77 @@ void Model2Video::judge_aside()
 	};
 	std::vector<char> theirs(n, 1);
 	for (const Judged &j : m_extra_judged) std::fill(theirs.begin() + std::min(j.first, n), theirs.begin() + std::min(j.end, n), 0);
+	/* those on the 4:3 screen, by the CELL x CELL squares of it they cover */
+	constexpr int CELL = 16;
+	float left = 1e30f, right = -1e30f;
+	for (const Judged &j : m_extra_judged) left = std::min(left, j.left43), right = std::max(right, j.right43);
+	const int cols = std::max(1, int(std::ceil((right - left) / CELL))), rows = (HEIGHT + CELL - 1) / CELL;
 	std::vector<Flat> near;
 	std::vector<u8> near_window;
+	std::vector<std::vector<u32>> cells(size_t(cols) * rows);
 	for (u32 i = 0; i < n; i++)
 	{
 		const polygon &p = raster->poly_list[i];
 		if (!theirs[i] || (p.texheader[0] & 0x8000) || p.viewport[2] < p.viewport[0]) continue;
-		near.emplace_back();
-		flat(p, near.back());
+		Flat f;
+		flat(p, f);
+		const int c0 = std::max(0, int(std::floor((f.x0 - left) / CELL))), c1 = std::min(cols - 1, int(std::floor((f.x1 - left) / CELL)));
+		const int r0 = std::max(0, int(std::floor(f.y0 / CELL))), r1 = std::min(rows - 1, int(std::floor(f.y1 / CELL)));
+		if (c0 > c1 || r0 > r1) continue;
+		for (int r = r0; r <= r1; r++)
+			for (int c = c0; c <= c1; c++) cells[size_t(r) * cols + c].push_back(u32(near.size()));
+		near.push_back(f);
 		near_window.push_back(p.window);
 	}
-	constexpr int GRID = 6;
+	constexpr int GRID = 48, SKY_SEEN = 6;
 	for (const Judged &j : m_extra_judged)
 	{
-		bool seen = false;
-		for (u32 i = j.first; i < std::min(j.end, n) && !seen; i++)
-		{
-			const polygon &p = raster->poly_list[i];
-			Flat f;
-			flat(p, f);
-			const float x0 = std::max(f.x0, j.left43), x1 = std::min(f.x1, j.right43);
-			const float y0 = std::max(f.y0, 0.f), y1 = std::min(f.y1, float(HEIGHT));   /* on the screen */
-			if (x0 >= x1 || y0 >= y1) continue;
-			for (int g = 0; g < GRID * GRID && !seen; g++)
+		if (j.own) continue;   /* (only kept out of the game's own scenery above) */
+		/* each point of a grid over its polygons' part on the 4:3 screen: n x n of them, or one
+		 * every `step` board pixels (at most GRID x GRID); counted when the game draws nothing
+		 * nearer there (`seen`), and when it draws nothing there at all (`sky`) */
+		const auto look = [&](int fixed, float step, int &seen, int &sky) {
+			seen = sky = 0;
+			for (u32 i = j.first; i < std::min(j.end, n) && sky < SKY_SEEN; i++)
 			{
-				const float x = x0 + (x1 - x0) * (g % GRID + 0.5f) / GRID, y = y0 + (y1 - y0) * (g / GRID + 0.5f) / GRID;
-				const float iz = depth_at(f, x, y);
-				if (iz < 0.f) continue;
-				bool hidden = false;
-				for (size_t o = 0; o < near.size() && !hidden; o++)
-					hidden = near_window[o] == p.window && depth_at(near[o], x, y) > iz * 1.001f;
-				seen = !hidden;
+				const polygon &p = raster->poly_list[i];
+				Flat f;
+				flat(p, f);
+				const float x0 = std::max(f.x0, j.left43), x1 = std::min(f.x1, j.right43);
+				const float y0 = std::max(f.y0, 0.f), y1 = std::min(f.y1, float(HEIGHT));   /* on the screen */
+				if (x0 >= x1 || y0 >= y1) continue;
+				const int nx = fixed ? fixed : std::clamp(int(std::ceil((x1 - x0) / step)), 1, GRID);
+				const int ny = fixed ? fixed : std::clamp(int(std::ceil((y1 - y0) / step)), 1, GRID);
+				for (int g = 0; g < nx * ny && sky < SKY_SEEN; g++)
+				{
+					const float x = x0 + (x1 - x0) * (g % nx + 0.5f) / nx, y = y0 + (y1 - y0) * (g / nx + 0.5f) / ny;
+					const float iz = depth_at(f, x, y);
+					if (iz < 0.f) continue;
+					bool hidden = false, behind = false;   /* the game's own nearer, or farther */
+					const int c = std::clamp(int((x - left) / CELL), 0, cols - 1), r = std::clamp(int(y / CELL), 0, rows - 1);
+					for (const u32 o : cells[size_t(r) * cols + c])
+						if (!hidden && near_window[o] == p.window)
+						{
+							const float d = depth_at(near[o], x, y);
+							hidden = d > iz * 1.001f, behind = behind || d >= 0.f;
+						}
+					seen += !hidden, sky += !hidden && !behind;
+				}
 			}
+		};
+		/* seen: 6 x 6 points a polygon; the sky: a point every 2 board pixels (a window's pane is
+		 * a few wide; a few points: not a crack between two of the game's polygons) */
+		int seen = 0, sky = 0, unused = 0;
+		look(0, 2.f, unused, sky);
+		if (!j.kept && sky < SKY_SEEN) look(6, 0.f, seen, unused);
+		const bool refuse = sky >= SKY_SEEN;
+		if (refuse)
+		{
+			m_extra_refused[j.id] = m_extra_list;
+			m_extra_shown.erase(j.id);
 		}
-		if (!seen)
+		else if (j.kept) continue;
+		else if (!seen)
 		{
 			m_extra_sides++;
 			m_extra_shown[j.id] = m_extra_list;
@@ -3004,6 +3060,8 @@ void Model2Video::geo_parse()
 	m_side_scenery = false;   /* VC2 wide screen */
 	m_extra_list++;
 	m_extra_judged.clear();
+	for (auto i = m_extra_refused.begin(); i != m_extra_refused.end();)
+		i = m_extra_list - i->second > EXTRA_FORGOTTEN ? m_extra_refused.erase(i) : std::next(i);
 	m_scene_objects.clear();
 	std::memcpy(m_sun_focus_was, m_sun_focus, sizeof m_sun_focus);   /* SUN shadows: the previous list's focus, for the pictures between */
 	/* SUN shadows: the previous list's casters, for the pictures between */
