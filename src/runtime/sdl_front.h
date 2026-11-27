@@ -1,0 +1,234 @@
+/* The playable program around the machine (SDL3). The game calls frame() once per vblank: it
+ * reads the inputs, shows the picture, queues the sound made during the frame and waits. With
+ * sound, the wait follows the sound card's clock; without it, a timer at the board's frame rate.
+ *
+ * SdlFront coordinates the pieces, each in its own file:
+ *   game_window.h   the window, the Vulkan or CPU picture, ASPECT, MODE and RESOLUTION
+ *   gun_inputs.h    mouse, gamepads, keys and a second mouse into the board's guns
+ *   player_slots.h  the credit and start PLAY asks for, and whose each gamepad is
+ *   frame_pacer.h   the game's frames at a steady clock
+ *   gpu_check.h     --gpu-check: the GPU's 3D against the CPU's
+ * and keeps the PC menu (ui/frontend.h), the sound's way out and MOTION SMOOTH's pictures.
+ *
+ *   5 / 6        coin 1 / coin 2          1 / 2    start 1 / start 2
+ *   F2 / 9       test / service           Tab      hold to run without the speed limit
+ *   F11          full screen              Esc      the pause menu (without the menu: quit)
+ *   + / -        volume
+ *   F3           3D resolution: that of the window, or 1 to 4 times the board's 496x384
+ *   F9           snapshot: the 30 frames up to now and the 30 after, to play back (snapshot.h)
+ *
+ * Playing a snapshot back (--replay FILE) the frames go round in a loop, with the settings of
+ * settings.ini and no menu:
+ *   Space        pause                    Left / Right   a frame back / on (paused)
+ *   Up / Down    paused, MOTION SMOOTH's picture a quarter of the way more / less from the
+ *                previous frame's list (1: the frame's own list)
+ *   Esc          quit
+ *
+ * The PC menu is drawn over the window: the main menu when the game opens, over the cabinet's
+ * attract loop (the power-on checks run fast meanwhile), and the pause menu with Esc or the
+ * gamepad's Back, the game stopped behind it. PLAY puts a credit in and presses start 1; a
+ * gamepad's Start does the same for its player, or opens the pause menu when its player is
+ * playing (PlayerSlots::pad_start). The options are kept in settings.ini next to the
+ * program. Test runs go without it (start()'s with_menu false).
+ */
+#pragma once
+#include <SDL3/SDL.h>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+#include "game_window.h"
+#include "gun_inputs.h"
+#include "player_slots.h"
+#include "frame_pacer.h"
+#include "gpu_check.h"
+#include "model2_board.h"
+#include "../video/wide_hud.h"
+#include "../video/hud_pack.h"
+#include "../ui/frontend.h"
+#include "../ui/menu_music.h"
+
+struct VideoHost;
+
+struct SdlFront
+{
+  static constexpr int W = Model2Video::WIDTH, H = Model2Video::HEIGHT;
+  static constexpr uint64_t BOOT_FRAMES = PlayerSlots::BOOT_FRAMES;
+  static constexpr double TURBO_SHARE = 0.8;    /* at full speed: the game's share of each refresh (frame) */
+  static constexpr double FRAME_HZ = Model2Board::FRAME_HZ;
+
+  GameWindow win;
+  /* the PC menu and the options (the options are used without the menu too) */
+  Frontend fe;
+  PlayerSlots slots{&fe.settings};
+  GunInputs guns;
+  FramePacer pacer;
+  GpuCheck check;                         /* --gpu-check: compare each GPU 3D picture (at scale 1) with the CPU rasterizer */
+
+  /* options from the command line, -1: as the settings say */
+  int aspect = -1;                        /* --aspect (FrontendSettings::Look::aspect) */
+  int hd_hud = -1;                 /* --hd-hud on|off: HD HUD, whatever the settings say */
+  bool sun = false;                /* SUN: the scene lit by a sun fixed in the world (apply_settings) */
+  int sun_light = -1, sun_shadows = -1;
+  int hdr = -1, bloom = -1;               /* --hdr on|off, --bloom off|low|medium|high: HDR LIGHTING and BLOOM, whatever the settings say */   /* --sun / --sun-shadows on|off: SUN and SUN SHADOWS, whatever the settings say */
+  int alpha_blending = -1;         /* --alpha-blending on|off: ALPHA BLENDING, whatever the settings say */
+  int cutouts = -1;                /* --cutouts smooth|sharp: SMOOTH CUTOUTS, whatever the settings say */
+  int sky = -1;                    /* --sky smooth|original: the smooth sky on or off, whatever the experience */
+  int textures = -1;               /* --textures filtered|original: TEXTURE FILTERING on or off, whatever the experience */
+  int sky_turn = -1;               /* --sky-turn world|game: SKY TURN (on in both experiences, no menu row) off for comparisons */
+  int scale_3d = -1;                      /* 3D resolution as a multiple of 496x384; 0 = follow the window */
+  int aa = -1, msaa = -1;                 /* --aa and --msaa (Look::aa, Look::msaa) */
+  bool one_mouse = false;                 /* --one-mouse: SECOND MOUSE off */
+  bool debug_menu = false;                /* --debug: DEBUG in the main menu, whatever settings.ini says */
+  bool unthrottled = false;               /* draw every frame without waiting (speed measurements) */
+  std::string shot_file;                  /* --window-shot FILE FRAME: one picture of the window */
+  uint64_t shot_frame = 0;
+  uint64_t shot_every = 0;                /* --window-shots PATTERN FIRST EVERY: one every so many frames (PATTERN has a %llu) */
+  std::string shot_pattern;
+
+  /* F9 (snapshot.h): asked, and until which frame the title says it was taken */
+  bool snap_key = false;
+  uint64_t snap_note_until = 0;
+  /* --replay */
+  bool replaying = false, replay_paused = false;
+  long replay_step = 0;                   /* frames to move, asked while paused */
+  float replay_t = 1.f;                   /* MOTION SMOOTH's place while paused */
+  uint64_t replay_marked = 0;             /* the frame F9 was pressed on */
+
+  bool quit = false;
+  bool restart = false;                   /* quit to start again from the main menu (Machine::run resets the machine, then restarted()) */
+  bool menu = false;                      /* the menu is in use (not in test runs, nor without its fonts) */
+  std::string settings_path;
+  std::vector<uint32_t> overlay;          /* the menu's picture, the window's size */
+  bool overlay_shown = false;
+  std::vector<uint32_t> hud = std::vector<uint32_t>(size_t(wide_hud::WIDTH) * wide_hud::H);   /* the front planes as shown (wide_hud.h) */
+  /* HD HUD (hud_pack.h): textures/hud beside the program, if it is there; the front planes'
+   * tiles laid out as `hud` for the GPU (hud_ref_ok: this picture has them) */
+  hud_pack::Pack hd_pack;
+  std::vector<uint32_t> hud_ref, hud_before;
+  bool hud_ref_ok = false;
+  uint64_t last_parsed = ~0ull;           /* the list the last 3D picture came from */
+  SDL_Cursor *cursor_cross = nullptr, *cursor_arrow = nullptr;
+  float cursor_k = 0.f;                   /* the pointer's sight: the picture's scale and the mouse's player it was made for */
+  int cursor_player = -1;
+  /* PC EDITION never shows the attract: the main menu's background instead (and no sound of it),
+   * while the game boots, after PLAY until the game has taken the credit (starting), and the
+   * main menu again when a game over takes the game back to it */
+  bool hide_attract = false;
+  int attract_frames = 0;                 /* frames in a row in the attract (state 0-1) with nobody playing */
+  int starting = 0;                       /* frames since PLAY, while the game is still in its attract */
+  /* for the console: when the program (or the reset) began, when PLAY was chosen, the power-on checks over */
+  uint64_t started_at = 0, play_at = 0;
+  bool checks_done = false;
+  double stick_next = 0; int stick_dir = -1;       /* the gamepad's stick in the menu: repeats */
+  int last_pad = 0;                       /* the pad that last pressed a button in the menu */
+  bool menu_by_pad = false;               /* the menu's last key or click came from a pad (not the mouse or keys) */
+  MenuMusic music;                        /* the main menu's own tune (menu_music.h) */
+  Limiter limiter;                        /* the peaks of all the sound, before the card (limiter.h) */
+  /* Its gain: the game's music's own, VOLUME times MUSIC (gain * music_gain), so the same
+   * settings play both at the same level; times the file brought down to the game's music
+   * (RMS of music.mp3 3560, of the stage tunes 01-05 about 380 out of the sound board) */
+  static constexpr float MENU_MUSIC_MATCH = 380.f / 3560.f;
+  float gain = 4.f, music_gain = 1.f, fx_gain = 1.f;
+  SDL_AudioStream *audio = nullptr;       /* 44.1 kHz stereo; SDL converts to what the sound card takes */
+  /* MOTION SMOOTH: the 3D drawn again between the game's frames, `interp_t` of the way from the
+   * previous list to the newest (which came at `list_at`); drawn_t: where the last 3D picture was */
+  bool interp_on = false;
+  float interp_t = 1.f, drawn_t = 1.f;
+  uint64_t list_at = 0, list_parsed = ~0ull, next_between = 0, between_shown = 0, between_polys = 0;
+  uint64_t last_show = 0, shown = 0;
+  uint64_t show_took = 0;                 /* at full speed: the last picture's time (frame) */
+  uint64_t t_out = 0, t_game = 0, t_draw = 0, t_show = 0, frames = 0;   /* time spent, for the report at the end */
+  /* Behind time by more than a game frame (a picture that took too long, the PC busy elsewhere):
+   * the frame without its picture, at most SKIP_MAX in a row, so the game and its sound keep
+   * time instead of slowing down with the pictures */
+  static constexpr int SKIP_MAX = 3;
+  int skipped_in_row = 0;
+  uint64_t skipped = 0;
+  /* SLOW FRAMES: a game frame that took more than SLOW_AT of its time is written to
+   * out/slow_frames.log (this run's), with where its time went: the game's own work (the CPUs
+   * and the sound boards) grows with the PC busy elsewhere, the pictures with a GPU that cannot
+   * keep up */
+  static constexpr double SLOW_AT = 1.5;
+  FILE *slow_log = nullptr;
+  int slow_lines = 0;
+  uint64_t between_ticks = 0, between_count = 0;   /* this frame's MOTION SMOOTH pictures */
+  void note_slow(const Model2Board &b, uint64_t wall, uint64_t game, uint64_t picture, int queued, bool skip);
+
+  /* fonts and pictures of the menu: next to the program, in the current directory, or two
+   * folders up (the program inside build/NAME of the source tree) */
+  static std::string find_dir(const char *name);
+  /* want_gpu false keeps the CPU rasterizer and an SDL renderer; with_menu false: no PC menu
+   * and no settings file, the options at their defaults */
+  bool start(int scale, bool want_gpu = true, bool with_menu = true);
+  SDL_Window *window() const { return win.window; }
+
+  /* ---- options ---- */
+  void save_settings() const { if (!settings_path.empty()) fe.settings.save(settings_path.c_str()); }
+  /* MODE and RESOLUTION, on the window */
+  void apply_display();
+  /* everything else, whenever one changes */
+  void apply_settings();
+  /* the pointer's sight at the picture's present scale and for the mouse's player */
+  void fit_cursor();
+  /* the system pointer: an arrow in the menu, the sight of player 1 in the game unless every
+   * gun draws its own or CROSSHAIRS is off */
+  void pointer();
+
+  /* ---- the menu ---- */
+  void menu_key(MenuKey k, bool from_pad);
+  void open_pause();
+  /* an event while the menu is up */
+  void menu_event(const SDL_Event &e);
+  /* the gamepad's left stick moves through the menu, repeating while it is held */
+  void menu_stick();
+  /* what the menu chose */
+  void menu_actions();
+  /* PC EDITION, after PLAY until the game's own screens: LOADING on the main menu's background */
+  bool loading() const;
+  /* the same time, whatever draws the window: the game is still in its attract (its warning,
+   * its demo), out of sight. The pause would show it, so ESC and the pad's Back leave PLAY
+   * instead (cancel_play) and the game's TEST and SERVICE are not pressed */
+  bool launching() const;
+  /* PLAY given up during LOADING: the machine reset, back to the main menu (as QUIT TO MAIN
+   * MENU), so a credit already put in does not start a game behind it */
+  void cancel_play();
+  /* the menu's picture, when it changed, to whoever draws the window */
+  bool menu_draw();
+  /* GUN TEST open: what every mouse and gun does, into the menu; a press picks a player's gun */
+  void gun_test();
+  std::map<std::string, unsigned> gun_presses;    /* each device's trigger presses at the last look */
+  bool gun_test_was = false;
+
+  /* ---- input ---- */
+  void set_volume(int v);
+  void events();
+  void inputs(Model2Board &b);
+  /* where the guns aim on the window */
+  GunInputs::Area aim_area() const;
+
+  /* takes the samples made since the last frame (interleaved stereo) */
+  void play(std::vector<int16_t> &samples, bool turbo);
+  /* The window's picture. fresh: the game made a new frame (else the last one again, under the
+   * menu). False when it cannot be drawn any more. */
+  bool show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in);
+  /* the pause menu and its settings: the game waits here, its last picture behind the menu */
+  void pause(VideoHost &v, Model2Board &b);
+  /* the machine was reset (QUIT TO MAIN MENU, or the other EXPERIENCE): the same window from the
+   * start, without the logo */
+  void restarted();
+  /* PC EDITION, the main menu up over an attract nobody sees: the game waits (as SR2's does)
+   * and the menu is drawn at the monitor's rate, not at the game's 57.5 frames a second */
+  bool menu_alone(const Model2Board &b) const;
+  /* the game, out of sight, not yet where PLAY's credit would count (its power-on checks, the
+   * blank after a GAME OVER): it runs at full speed meanwhile */
+  bool getting_ready(const Model2Board &b) const;
+  void hold(VideoHost &v, Model2Board &b);
+  /* PC EDITION: the attract kept out of sight (hide_attract) */
+  void watch_attract(Model2Board &b);
+  void frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples);
+  /* --replay: after frame i of n has been shown, the next one to show (-1: quit); paused, it
+   * waits here with the picture */
+  long replay_next(VideoHost &v, Model2Board &b, long i, long n);
+  void stop();
+};

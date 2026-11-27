@@ -1,0 +1,5 @@
+# where the pieces of hud_05.png were found (the game makes this file again when the picture or its .txt changes)
+key f90d716fa38b9ab6
+count 5 24
+shape 17 3f7c28f6 00000000 3f800000
+shape 18 3f81eb85 40000000 00000000

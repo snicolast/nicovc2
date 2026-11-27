@@ -1,0 +1,14 @@
+# Virtua Cop 2 HD HUD sheet, written by --dump-hud.
+# Paint or upscale hud_07.png (at any size that keeps its proportions, with transparency or
+# without) and put it with this file in textures/hud/ next to the game. Every piece must
+# stay where it is. Any sheets can be there: the others show as the game draws them.
+# tile X Y PATTERN PENS: an 8x8 tile of the 2D planes; PATTERN the hash of its 64 pixels'
+#   pens, read from data.bin (or the pens themselves, 0 transparent), PENS the colours of
+#   pens 0-15 when it was taken (they follow the game's)
+# copy ...: the same tile again elsewhere (a letter in another word). The game uses the place
+#   painted the most (the most different from the dump), or a tile line when they are alike
+# texture X Y W H TH0 TH2 TRANSLUCENT COLOURS @ROM:HASH: a texture of the HUD's polygons,
+#   its texels read from data.bin as texture RAM at ROM (or the texels themselves; value 15
+#   is transparent when TRANSLUCENT), COLOURS how values 0-15 looked
+atlas 512 144
+texture 4 4 128 128 67d2 1c10 1 ffff00ffff00ffff00ffff00ffff00eaea00d2d200c4c400acac009595008585006e6e00565600484800303000191900 @300000:5f8c687fc9098213

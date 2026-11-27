@@ -1,0 +1,38 @@
+# The styles the code already has, for editors. Nothing has been reformatted to them.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# Our own C and C++: 2 spaces
+[*.{c,cpp,h}]
+indent_style = space
+indent_size = 2
+
+# The PC menu, as it came from Sega Rally 2's port: 4 spaces
+[{src/ui/frontend.*,src/ui/splash_video.*,tests/menu_shots.cpp}]
+indent_size = 4
+
+# The ports of MAME keep upstream's tabs and lines as they are
+[{src/runtime/mb86233.cpp,src/video/model2_video.cpp,src/audio/scsp*,tests/i960_ref/*}]
+indent_style = tab
+tab_width = 4
+trim_trailing_whitespace = false
+
+[*.{py,cmake,txt,toml}]
+indent_style = space
+indent_size = 4
+
+[*.bat]
+end_of_line = crlf
+
+[third_party/**]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+indent_style = unset
+indent_size = unset
