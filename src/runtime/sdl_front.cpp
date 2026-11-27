@@ -497,6 +497,15 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
   if (win.use_gpu)
   {
     VkRenderer &vk = win.vk;
+    /* the main menu, or an attract not to be seen (or DEBUG's ride to its wave): its background in place of the game */
+    vk.backdrop_mode = !menu ? -1 : fe.backdrop() >= 0 ? fe.backdrop() : (hide_attract || debug_jump::busy()) && !fe.over_game() ? 0 : -1;
+    /* The game out of sight behind it: its planes, its 3D and its HUD are not made for this
+     * picture (the menu at launch is drawn while the power-on checks run behind it, and they
+     * took most of its time), and the first picture that shows the game makes them again */
+    const bool unseen = vk.backdrop_mode >= 0;
+    const bool compose = !unseen && (fresh || planes_stale);
+    if (fresh && unseen) planes_stale = true;
+    if (compose) planes_stale = false;
     v.back_side = win.wide();                      /* the back planes as wide as the picture */
     v.back_stretch = vc2::stage_with_file();       /* from the FILE screen's first frame */
     vk.fx_scene = v.back_stretch;                  /* HDR LIGHTING, BLOOM: in a stage, not on the title, the menus or the attract's screens */
@@ -504,12 +513,12 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
     v.sky_world = !check.on && sky_turn != 0;      /* SKY TURN: both experiences, always (Sergi, 2026-11-25) */
     const bool hd = !hd_pack.empty() && fe.settings.cur().hd_hud;      /* HD HUD */
     v.hud = hd ? &hd_pack : nullptr;
-    if (fresh) v.compose(false);                   /* 2D planes and packed texture RAM */
+    if (compose) v.compose(false);                 /* 2D planes and packed texture RAM */
     vk.sky_squeeze = v.back_squeeze;
     vk.sky_wide = v.back_wide;
     v.video->m_hud_pack = hd ? &hd_pack : nullptr;
     v.video->m_sun_shadows = vk.sun_shadows;       /* SUN SHADOWS */
-    if (hd && fresh) hd_pack.begin_textures(v.tex0.data(), v.tex1.data());
+    if (hd && compose) hd_pack.begin_textures(v.tex0.data(), v.tex1.data());
     t_drawn = SDL_GetPerformanceCounter();
     const SDL_Rect r = win.picture();
     const int want = check.on ? 1 : scale_3d ? scale_3d : std::clamp((r.h + H - 1) / H, 1, 8);
@@ -519,13 +528,13 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
     const bool new_list = v.parsed != last_parsed || !vk.have_3d;   /* a new list since the last 3D picture */
     const float t = interp_on ? interp_t : 1.f;
     v.sky_between(t, vk.sky_shift, vk.sky_zoom);   /* SKY TURN between frames, as the 3D */
-    if (fine && (new_list || t != drawn_t))
+    if (fine && !unseen && (new_list || t != drawn_t))
     {
       fine = vk.draw_3d(*v.video, v.tex0.data(), v.tex1.data(), v.luma.data(), t, !new_list);
       if (fine && check.on && v.parsed != last_parsed) check.compare(vk, v, b);
       last_parsed = v.parsed; drawn_t = t;
     }
-    if (fresh)
+    if (compose)
     {
       hud_ref_ok = hd && v.front_ref.size() == v.front.size();
       if (hud_ref_ok) hud_ref.resize(hud.size());
@@ -542,8 +551,6 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
       shot_file = name;
     }
     const bool shot = !shot_file.empty() && b.frames >= shot_frame;    /* the window as it is about to be shown */
-    /* the main menu, or an attract not to be seen (or DEBUG's ride to its wave): its background in place of the game */
-    vk.backdrop_mode = !menu ? -1 : fe.backdrop() >= 0 ? fe.backdrop() : (hide_attract || debug_jump::busy()) && !fe.over_game() ? 0 : -1;
     vk.backdrop_time = float(double(SDL_GetTicks()) / 1000.0);
     vk.hud_on = hud_ref_ok; vk.hud_ref = hud_ref.data(); vk.hud_palette = v.pens;
     fine = fine && vk.present(v.back.data(), hud.data(), r.x, r.y, r.w, r.h, shot ? &shot_file : nullptr);
@@ -716,7 +723,16 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
    * between. With VSYNC a picture waits for the monitor: the time is counted from when it was
    * shown, and the next one is due a little before the next refresh (TURBO_SHARE of it for the
    * game), else the waits took all the time and held the game to the monitor's rate. A picture
-   * that takes longer than that (a slow GPU) gets as much time of game after it */
+   * that takes longer than that (a slow GPU) gets as much time of game after it.
+   * With the menu up (not LOADING, not Tab) the menu comes first instead: the next picture is due
+   * so that it is ready before the next refresh (its own work, without its waits, and
+   * MENU_MARGIN), and a game frame is begun only if it ends by then; one at least a picture */
+  const double refresh_ticks = double(freq) / refresh;
+  if (game_took) game_avg = game_avg > 0 ? game_avg * 0.8 + double(game_took) * 0.2 : double(game_took);
+  const bool menu_first = turbo && !unthrottled && fe.active();
+  const bool due = !turbo || unthrottled ||
+                   (menu_first ? double(t_in - last_show) + game_avg >= refresh_ticks * (1.0 - MENU_MARGIN) - picture_avg
+                               : t_in - last_show >= std::max(uint64_t(refresh_ticks * TURBO_SHARE), show_took));
   /* more than a game frame behind time (pacer.next_tick: when this frame was due to begin): no
    * picture this time (not while an F9 picture or the tests' are being taken) */
   const bool skip = !turbo && !held && pacer.next_tick && t_in > pacer.next_tick + uint64_t(period) && skipped_in_row < SKIP_MAX &&
@@ -724,13 +740,20 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
   skipped_in_row = skip ? skipped_in_row + 1 : 0;
   skipped += skip;
   uint64_t picture_took = 0;
-  if (!skip && (!turbo || unthrottled || t_in - last_show >= std::max(uint64_t(double(freq) / refresh * TURBO_SHARE), show_took)))
+  if (!skip && due)
   {
     last_show = t_in;
     menu_draw();
     if (!show(v, b, true, t_in)) return;
     picture_took = SDL_GetPerformanceCounter() - t_in;
-    if (turbo && !unthrottled) { const uint64_t now = SDL_GetPerformanceCounter(); show_took = now - last_show; last_show = now; }
+    if (turbo && !unthrottled)
+    {
+      const uint64_t now = SDL_GetPerformanceCounter(), waited = win.use_gpu ? win.vk.waited : 0;
+      show_took = now - last_show;
+      const double work = double(show_took > waited ? show_took - waited : 0);
+      picture_avg = picture_avg > 0 ? picture_avg * 0.8 + work * 0.2 : work;
+      last_show = now;
+    }
     next_between = SDL_GetPerformanceCounter() + uint64_t(double(freq) / refresh * 0.95);
   }
   play(samples, turbo);

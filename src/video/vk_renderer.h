@@ -189,6 +189,9 @@ struct VkRenderer
   bool backdrop_new = false;
   int backdrop_mode = -1;                          /* set each picture: -1 the game, 0 the background, 1 blurred */
   float backdrop_time = 0.f;                       /* seconds, for its movement */
+  /* the last present()'s time spent waiting: for the GPU's previous picture and for a free
+   * picture of the window (with VSYNC, the monitor), in performance counter ticks */
+  uint64_t waited = 0;
 
   Image sheet[2], luma_image, color_image, back_image, front_image, target, depth;
   /* HD HUD (hud_pack.h): the pack's two pictures with their levels and its table (set_hud; 1x1
