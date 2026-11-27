@@ -1,0 +1,143 @@
+// Draws the pages of the PC menu (src/ui/frontend.*) to PPM files, with no
+// window: over a plain backdrop that stands for the game's picture.
+//   menu_shots FONT_DIR RES_DIR OUT_DIR [WIDTH HEIGHT]
+#include <cstdlib>
+#include "frontend.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <string>
+#include <thread>
+#include <vector>
+
+static int g_w = 1920, g_h = 1080;
+static std::string g_out;
+
+static void shot(Frontend& fe, const char* name) {
+    // the entries slide and glide into place: let them finish
+    std::vector<uint32_t> over;
+    for (int i = 0; i < 40; i++) {
+        fe.draw(g_w, g_h, over);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    fe.invalidate();
+    fe.draw(g_w, g_h, over);
+    std::vector<uint8_t> rgb(size_t(g_w) * g_h * 3);
+    static const bool dark = getenv("MENU_SHOTS_DARK") != nullptr;   // a plain dark backdrop instead
+    for (int y = 0; y < g_h; y++)
+        for (int x = 0; x < g_w; x++) {
+            // backdrop: a dull blue to brown gradient with a checker, like a scene behind
+            int br = 70 + 60 * x / g_w, bg = 80 + 30 * y / g_h, bb = 110 - 50 * y / g_h;
+            if (((x / 64) + (y / 64)) & 1) { br += 14; bg += 14; bb += 14; }
+            if (dark) br = 10, bg = 12, bb = 18;
+            uint32_t p = over[size_t(y) * g_w + x];
+            int a = p >> 24;
+            uint8_t* o = &rgb[(size_t(y) * g_w + x) * 3];
+            o[0] = uint8_t(std::min(255, int((p >> 16) & 255) + br * (255 - a) / 255));
+            o[1] = uint8_t(std::min(255, int((p >> 8) & 255) + bg * (255 - a) / 255));
+            o[2] = uint8_t(std::min(255, int(p & 255) + bb * (255 - a) / 255));
+        }
+    std::string path = g_out + "/" + name + ".ppm";
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) { fprintf(stderr, "cannot write %s\n", path.c_str()); return; }
+    fprintf(f, "P6\n%d %d\n255\n", g_w, g_h);
+    fwrite(rgb.data(), 1, rgb.size(), f);
+    fclose(f);
+}
+
+int main(int argc, char** argv) {
+    if (argc < 4) {
+        fprintf(stderr, "usage: menu_shots FONT_DIR RES_DIR OUT_DIR [WIDTH HEIGHT]\n");
+        return 2;
+    }
+    g_out = argv[3];
+    if (argc >= 6) { g_w = atoi(argv[4]); g_h = atoi(argv[5]); }
+    Frontend fe;
+    if (!fe.init(argv[1], argv[2])) {
+        fprintf(stderr, "fonts missing in %s\n", argv[1]);
+        return 1;
+    }
+    fe.resolutions = {{640, 480}, {800, 600}, {1024, 768}, {1280, 720}, {1280, 960}, {1600, 1200},
+                      {1920, 1080}, {2560, 1440}, {3840, 2160}};
+    fe.client_w = g_w; fe.client_h = g_h;
+    fe.desktop_w = 1920; fe.desktop_h = 1080;
+    fe.gamepads = L"Xbox Wireless Controller";
+    fe.has.color = fe.has.msaa = fe.has.fxaa = fe.has.sharpen = fe.has.widescreen = fe.has.sun = fe.has.shadows = fe.has.hdr = fe.has.bloom = true;   // as the window with Vulkan
+    fe.has.msaa_counts = 2 | 4 | 8;
+
+    fe.show_debug = false;   // DEBUG's pages at the end (the keys below go as the menu was without it)
+    fe.open(Frontend::Screen::Main);
+    shot(fe, "main");
+    fe.key(MenuKey::Down);
+    shot(fe, "main_options");
+    fe.key(MenuKey::Enter);
+    shot(fe, "experience");
+    fe.key(MenuKey::TabNext);
+    shot(fe, "display");
+    fe.key(MenuKey::Down);
+    shot(fe, "display_resolution");
+    fe.key(MenuKey::Enter);
+    shot(fe, "display_drop");
+    fe.key(MenuKey::Back);
+    for (int k = 0; k < 5; k++) fe.key(MenuKey::Down);
+    shot(fe, "display_aa");          // ANTI-ALIASING: MSAA
+    fe.key(MenuKey::Down);
+    fe.key(MenuKey::Right);
+    shot(fe, "display_msaa");        // MSAA SAMPLES: 8X
+    fe.key(MenuKey::Up);
+    fe.key(MenuKey::Left);
+    shot(fe, "display_fxaa");        // ANTI-ALIASING: FXAA (MSAA SAMPLES greyed)
+    fe.key(MenuKey::Right);
+    fe.key(MenuKey::TabNext);
+    fe.key(MenuKey::Down);
+    shot(fe, "graphics");
+    for (int k = 0; k < 8; k++) fe.key(MenuKey::Down);
+    shot(fe, "graphics_alpha_blending");   // with its description
+    fe.key(MenuKey::Down);
+    shot(fe, "graphics_cutouts");          // the last row
+    for (int k = 0; k < 9; k++) fe.key(MenuKey::Up);
+    fe.key(MenuKey::TabNext);
+    shot(fe, "audio");
+    fe.key(MenuKey::TabNext);
+    fe.key(MenuKey::Down);
+    fe.key(MenuKey::Down);
+    fe.pad_prompts = true;
+    shot(fe, "controls");
+    fe.key(MenuKey::Down);   // GUN TEST (SECOND MOUSE on): two guns and a mouse, one of them firing
+    fe.key(MenuKey::Enter);
+    fe.guns = {{"\\\\?\\hid#vid_16c0&pid_0f38", L"SindenLightgun", true, true, true, g_w * 3 / 10, g_h * 2 / 5, true, false, 0},
+               {"\\\\?\\hid#vid_16c0&pid_0f39", L"SindenLightgun", true, true, true, g_w * 7 / 10, g_h / 2, false, true, 1},
+               {"\\\\?\\hid#vid_046d&pid_c077", L"USB Optical Mouse", false, false, true, g_w / 2, g_h * 3 / 4, false, false, -1}};
+    fe.quiet_mice = 1;
+    shot(fe, "gun_test");
+    fe.key(MenuKey::Enter);
+    fe.pad_prompts = false;
+    shot(fe, "gun_test_pick");
+    fe.gun_fired(fe.guns[0].path);
+    fe.gun_fired(fe.guns[1].path);
+    shot(fe, "gun_test_picked");
+    fe.key(MenuKey::Back);
+    shot(fe, "controls_after_gun_test");
+    fe.open(Frontend::Screen::Pause);
+    shot(fe, "pause");
+    fe.settings.running = 1;   // ARCADE ORIGINAL's
+    fe.open(Frontend::Screen::Pause);
+    shot(fe, "pause_arcade");
+    fe.settings.running = 0;
+    fe.show_debug = true;   // DEBUG: the waves of each FILE's areas, as the program has them
+    const int waves[3][3] = {{12, 18, 27}, {17, 18, 10}, {33, 13, 20}};
+    for (int f = 0; f < 3; f++) for (int a = 0; a < 3; a++) fe.debug_waves[f][a] = waves[f][a];
+    fe.open(Frontend::Screen::Main);
+    fe.key(MenuKey::Down);
+    shot(fe, "main_debug");
+    fe.key(MenuKey::Enter);
+    shot(fe, "debug");
+    fe.key(MenuKey::Up); fe.key(MenuKey::Up); fe.key(MenuKey::Up); fe.key(MenuKey::Up);   // FILE: 2
+    fe.key(MenuKey::Right);
+    fe.key(MenuKey::Down); fe.key(MenuKey::Left);   // AREA: the last (3)
+    fe.key(MenuKey::Down); fe.key(MenuKey::Left);   // WAVE: the last (10 of 10)
+    fe.key(MenuKey::Down); fe.key(MenuKey::Enter);  // INVINCIBLE: ON
+    shot(fe, "debug_file2_area3");
+    return 0;
+}

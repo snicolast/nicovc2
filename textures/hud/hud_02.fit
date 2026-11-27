@@ -1,0 +1,11 @@
+# where the pieces of hud_02.png were found (the game makes this file again when the picture or its .txt changes)
+key bee59c195b5011b4
+count 16 36
+piece 2 3f80a3d7 00000000 00000000
+piece 10 3f547ae2 40800000 41100000
+piece 15 3f7c28f6 00000000 00000000
+shape 6 3f80a3d7 00000000 00000000
+shape 20 3f4e1b0a 41200000 41500000
+shape 21 3f83381d 00000000 3f800000
+shape 22 3f85288d bf800000 00000000
+shape 35 3f7c28f6 00000000 00000000

@@ -1,0 +1,831 @@
+/* SdlFront (sdl_front.h) */
+#include "sdl_front.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <filesystem>
+#include "../video/video_host.h"
+#include "../common/files.h"
+#include "game_state.h"
+#include "debug_jump.h"
+#include "memory.h"
+
+std::string SdlFront::find_dir(const char *name)
+{
+  const char *base = SDL_GetBasePath();
+  const std::string b = base ? base : "";
+  for (const std::string &dir : {b, std::string(), b + "../../"})
+  {
+    const std::string path = dir + name;
+    SDL_PathInfo info;
+    if (SDL_GetPathInfo(path.c_str(), &info) && info.type == SDL_PATHTYPE_DIRECTORY) return path;
+  }
+  return std::string();
+}
+
+bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
+{
+  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) { printf("SDL_Init: %s\n", SDL_GetError()); return false; }
+  started_at = SDL_GetPerformanceCounter();
+  if (with_menu || replaying)                                    /* a replay: the player's settings, no menu */
+  {
+    if (with_menu)
+    {
+      const std::string fonts = find_dir("third_party/fonts"), res = find_dir("res");
+      menu = !fonts.empty() && fe.init(fonts, res);
+      if (menu) music.open(res);                                  /* the main menu's music, read in the background */
+      if (!menu) printf("no menu: its fonts (third_party/fonts) are not next to the program\n");
+    }
+    const char *base = SDL_GetBasePath();
+    settings_path = std::string(base ? base : "") + "settings.ini";
+    fe.settings.load(settings_path.c_str());
+    fe.settings.running = fe.settings.experience;
+  }
+  else fe.settings.look[0] = FrontendSettings::Look::arcade(), fe.settings.look[0].scale_3d = 0;   /* the cabinet's picture, as the tests expect */
+  if (one_mouse) fe.settings.mice = false;
+  fe.show_debug = debug_menu || fe.settings.debug_menu;          /* DEBUG: hidden for players */
+  if (scale_3d >= 0) fe.settings.cur().scale_3d = scale_3d;
+  if (aspect >= 0) fe.settings.cur().aspect = aspect;
+  if (hd_hud >= 0) fe.settings.cur().hd_hud = hd_hud != 0;
+  if (alpha_blending >= 0) fe.settings.cur().alpha_blending = alpha_blending != 0;
+  if (cutouts >= 0) fe.settings.cur().cutouts = cutouts != 0;
+  if (sun_light >= 0) fe.settings.cur().sun = sun_light != 0;
+  if (sun_shadows >= 0) fe.settings.cur().shadows = sun_shadows != 0;
+  if (hdr >= 0) fe.settings.cur().hdr = hdr != 0;
+  if (bloom >= 0) fe.settings.cur().bloom = bloom;
+  if (sky >= 0) fe.settings.cur().sky = sky != 0;
+  if (textures >= 0) fe.settings.cur().textures = textures != 0;
+  if (aa >= 0) fe.settings.cur().aa = aa;
+  if (msaa >= 0) fe.settings.cur().msaa = msaa;
+  win.settings = &fe.settings;
+  win.cabinet_only = check.on;
+  if (!win.open(scale, want_gpu, aspect)) return false;
+  cursor_arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
+  fe.gpu = win.use_gpu;
+  if (menu && win.use_gpu)                                       /* the main menu's moving background */
+  {
+    int bw = 0, bh = 0;
+    const std::vector<uint32_t> &px = fe.backdrop_pixels(bw, bh);
+    if (bw > 0 && !win.vk.set_backdrop(px.data(), bw, bh)) printf("vulkan: no menu background\n");
+  }
+  fe.has.widescreen = fe.has.color = fe.has.sharpen = win.use_gpu;   /* what the renderer does today; the rest shows as coming */
+  fe.has.sun = true;                                             /* SUN: the geometry's light, either picture */
+  fe.has.shadows = win.use_gpu;                                  /* SUN SHADOWS: a shadow map on the GPU */
+  fe.has.hdr = fe.has.bloom = win.use_gpu;                       /* HDR LIGHTING, BLOOM: the GPU's picture */
+  if (win.use_gpu)                                               /* HD HUD: its pictures on the GPU once */
+  {
+    const std::string dir = find_dir("textures/hud");
+    if (!dir.empty() && hd_pack.load(dir, bus_data()) && !win.vk.set_hud(hd_pack)) hd_pack = hud_pack::Pack();
+    hd_pack.drop_pictures();
+  }
+  fe.has.hd_hud = win.use_gpu && !hd_pack.empty();
+  fe.has.msaa = win.use_gpu && win.vk.max_samples > 1;
+  fe.has.msaa_counts = int(win.vk.sample_counts & 14u);
+  fe.has.fxaa = win.use_gpu;
+  fe.mice_available = RawMice::AVAILABLE;
+  for (int st = 0; st < debug_jump::STAGES; st++)               /* DEBUG: the waves of each area, from the program */
+    for (int a = 0; a < debug_jump::AREAS; a++) fe.debug_waves[st][a] = debug_jump::waves(st, a);
+  if (!RawMice::AVAILABLE) fe.settings.mice = false;
+  win.list_resolutions(fe);
+  if (menu)
+  {
+    if (fe.settings.display_mode != FrontendSettings::Mode::WINDOW || fe.settings.res_w > 0) apply_display();
+    /* PC EDITION: the logo, then the main menu; ARCADE ORIGINAL: straight to the cabinet */
+    if (!fe.settings.running) fe.open_splash();
+  }
+  apply_settings();
+  guns.open_test_pads();
+  const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 44100};
+  audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+  if (!audio) printf("no sound: %s\n", SDL_GetError());
+  else SDL_ResumeAudioStreamDevice(audio);
+  pacer.next_tick = pacer.fps_tick = SDL_GetPerformanceCounter();
+  return true;
+}
+
+/* ---- options ---- */
+
+void SdlFront::apply_display()
+{
+  win.apply_display(fe.settings);
+  fe.invalidate();
+}
+
+void SdlFront::apply_settings()
+{
+  FrontendSettings &s = fe.settings;
+  const FrontendSettings::Look &g = s.cur();
+  scale_3d = std::clamp(g.scale_3d, 0, 8);
+  gain = float(std::clamp(s.volume, 0, 10)) * 0.8f;          /* 5, the default: the board's low level times 4 */
+  music_gain = float(std::clamp(s.music, 0, 10)) / 10.f;      /* each a part of VOLUME (sound_host.h) */
+  fx_gain = float(std::clamp(s.effects, 0, 10)) / 10.f;
+  guns.sight_speed = GunInputs::SIGHT_SPEED * float(std::clamp(s.pad_speed, 1, 10)) / 5.f;
+  sun = g.sun || getenv("VC2_SUN") != nullptr;                 /* SUN (VC2_SUN: on whatever the settings say) */
+  if (win.use_gpu)
+  {
+    VkRenderer &vk = win.vk;
+    vk.set_smooth(g.smooth); vk.set_vsync(s.vsync);
+    vk.saturation = float(g.saturation) / 100.f; vk.gamma = float(g.gamma) / 100.f;
+    vk.sharpen = g.sharpen ? 0.5f : 0.f;                         /* Sega Rally 2's amount */
+    vk.want_samples = check.on || g.aa != FrontendSettings::Aa::MSAA ? 1 : g.msaa;      /* MSAA (2X, 4X, 8X); the comparison with the CPU has none */
+    vk.fxaa = !check.on && g.aa == FrontendSettings::Aa::FXAA;                            /* FXAA, on the finished 3D picture */
+    vk.smooth_checker = !check.on && g.alpha_blending;                                  /* ALPHA BLENDING */
+    vk.texture_filter = !check.on && g.textures;                                         /* TEXTURE FILTERING */
+    vk.soft_edges = !check.on && g.cutouts;                                              /* SMOOTH CUTOUTS */
+    if (const char *w = getenv("VC2_EDGE_WIDTH")) vk.edge_width = float(atof(w));       /* (tests: the outline's width in pixels) */
+    vk.real_depth = !check.on;                                                           /* REAL DEPTH: each pixel's own depth (the board's order for the comparison) */
+    vk.sun_shadows = sun && g.shadows;                                                   /* SUN SHADOWS */
+    vk.hdr = !check.on && g.hdr;                                                         /* HDR LIGHTING */
+    static constexpr float BLOOM_LEVELS[4] = {0.f, 0.5f, 1.f, 1.6f};                     /* BLOOM: OFF, LOW, MEDIUM, HIGH */
+    vk.bloom = check.on ? 0.f : BLOOM_LEVELS[std::clamp(g.bloom, 0, 3)];
+    if (const char *sh = getenv("VC2_SHADOWS"))   /* range[,strength]: on whatever the settings say */
+    {
+      vk.sun_shadows = sun = true;
+      sscanf(sh, "%f,%f", &vk.shadow_range, &vk.shadow_strength);
+    }
+  }
+  else
+  {
+    SDL_SetTextureScaleMode(win.texture, g.smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+    SDL_SetRenderVSync(win.renderer, s.vsync ? 1 : 0);
+  }
+  RawMice &mice = guns.mice;
+  if (s.mice && !mice.on) { if (!mice.start(win.window)) s.mice = false; }
+  else if (!s.mice && mice.on) { mice.stop(); guns.sight[0].shown = false; }
+  if (mice.on) mice.set_saved(s.gun_p1, s.gun_p2);           /* the guns GUN TEST picked */
+  pointer();
+}
+
+void SdlFront::fit_cursor()
+{
+  const SDL_Rect r = win.picture();
+  const float k = std::round(float(r.h) / float(H) * 4.f) / 4.f;
+  const int player = slots.mouse_player();
+  if (r.h <= 0 || (cursor_cross && k == cursor_k && player == cursor_player)) return;
+  SDL_Cursor *old = cursor_cross;
+  cursor_cross = GameWindow::sight_cursor(k, player);
+  cursor_k = k; cursor_player = player;
+  pointer();
+  if (old) SDL_DestroyCursor(old);
+}
+
+void SdlFront::pointer()
+{
+  if (fe.gun_test_open()) SDL_HideCursor();          /* each gun has its mark there */
+  else if (fe.active()) { SDL_SetCursor(cursor_arrow); SDL_ShowCursor(); }
+  else if (guns.mice.two() || !fe.settings.crosshair || guns.pointer_idle) SDL_HideCursor();   /* (pointer_idle: its player is out) */
+  else if (cursor_cross) { SDL_SetCursor(cursor_cross); SDL_ShowCursor(); }
+}
+
+/* ---- the menu ---- */
+
+void SdlFront::menu_key(MenuKey k, bool from_pad)
+{
+  if (fe.pad_prompts != from_pad) { fe.pad_prompts = from_pad; fe.invalidate(); }
+  fe.key(k);
+}
+
+void SdlFront::open_pause()
+{
+  fe.can_quit_to_menu = !fe.settings.running;
+  fe.open(Frontend::Screen::Pause);
+  pointer();
+}
+
+void SdlFront::menu_event(const SDL_Event &e)
+{
+  int ww, wh, lw, lh;
+  win.output_size(ww, wh);
+  SDL_GetWindowSize(win.window, &lw, &lh);
+  auto px = [&](float x) { return int(x * float(ww) / float(std::max(lw, 1))); };
+  auto py = [&](float y) { return int(y * float(wh) / float(std::max(lh, 1))); };
+  if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) menu_by_pad = false;
+  if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) menu_by_pad = true;
+  switch (e.type)
+  {
+  case SDL_EVENT_KEY_DOWN:
+    switch (e.key.key)
+    {
+    case SDLK_UP: case SDLK_W: menu_key(MenuKey::Up, false); break;
+    case SDLK_DOWN: case SDLK_S: menu_key(MenuKey::Down, false); break;
+    case SDLK_LEFT: case SDLK_A: menu_key(MenuKey::Left, false); break;
+    case SDLK_RIGHT: case SDLK_D: menu_key(MenuKey::Right, false); break;
+    case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: if (!e.key.repeat) menu_key(MenuKey::Enter, false); break;
+    case SDLK_ESCAPE: case SDLK_BACKSPACE: if (!e.key.repeat) menu_key(MenuKey::Back, false); break;
+    case SDLK_Q: menu_key(MenuKey::TabPrev, false); break;
+    case SDLK_E: menu_key(MenuKey::TabNext, false); break;
+    case SDLK_TAB: menu_key((e.key.mod & SDL_KMOD_SHIFT) ? MenuKey::TabPrev : MenuKey::TabNext, false); break;
+    case SDLK_PAGEUP: menu_key(MenuKey::PageUp, false); break;
+    case SDLK_PAGEDOWN: menu_key(MenuKey::PageDown, false); break;
+    case SDLK_R: case SDLK_DELETE: menu_key(MenuKey::Clear, false); break;
+    default: break;
+    }
+    break;
+  case SDL_EVENT_MOUSE_MOTION: fe.mouse_move(px(e.motion.x), py(e.motion.y)); break;
+  case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    if (e.button.button == SDL_BUTTON_LEFT) fe.click(px(e.button.x), py(e.button.y));
+    else if (e.button.button == SDL_BUTTON_RIGHT && !fe.gun_test_open()) fe.key(MenuKey::Back);   /* (there: a gun reloading) */
+    break;
+  case SDL_EVENT_MOUSE_WHEEL:
+    if (e.wheel.y != 0) fe.wheel(px(e.wheel.mouse_x), py(e.wheel.mouse_y), e.wheel.y > 0 ? 1 : -1);
+    break;
+  case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    if (guns.pad_index(e.gbutton.which) >= 0) last_pad = guns.pad_index(e.gbutton.which);
+    switch (e.gbutton.button)
+    {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: menu_key(MenuKey::Up, true); break;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: menu_key(MenuKey::Down, true); break;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: menu_key(MenuKey::Left, true); break;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: menu_key(MenuKey::Right, true); break;
+    case SDL_GAMEPAD_BUTTON_START:                             /* Start again leaves the pause menu, as it opened it */
+      menu_key(fe.screen() == Frontend::Screen::Pause ? MenuKey::Back : MenuKey::Enter, true); break;
+    case SDL_GAMEPAD_BUTTON_SOUTH: menu_key(MenuKey::Enter, true); break;
+    case SDL_GAMEPAD_BUTTON_EAST: case SDL_GAMEPAD_BUTTON_BACK: menu_key(MenuKey::Back, true); break;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: menu_key(MenuKey::TabPrev, true); break;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: menu_key(MenuKey::TabNext, true); break;
+    case SDL_GAMEPAD_BUTTON_NORTH: menu_key(MenuKey::Clear, true); break;
+    default: break;
+    }
+    break;
+  default: break;
+  }
+}
+
+void SdlFront::menu_stick()
+{
+  if (!guns.any_pad() || !fe.active()) { stick_dir = -1; return; }
+  const int dir = guns.stick();
+  const double now = double(SDL_GetPerformanceCounter()) / double(SDL_GetPerformanceFrequency());
+  if (dir < 0) { stick_dir = -1; return; }
+  if (dir == stick_dir && now < stick_next) return;
+  stick_next = now + (dir == stick_dir ? 0.12 : 0.4);
+  stick_dir = dir;
+  static constexpr MenuKey KEYS[4] = {MenuKey::Up, MenuKey::Down, MenuKey::Left, MenuKey::Right};
+  menu_key(KEYS[dir], true);
+}
+
+void SdlFront::menu_actions()
+{
+  for (Frontend::Action a : fe.take_actions())
+    switch (a)
+    {
+    case Frontend::Action::Play:
+      fe.loading_hint.clear();
+      fe.close(); slots.play_asked = true; guns.hold_fire = true; play_at = SDL_GetPerformanceCounter();
+      if (slots.pads_auto() && menu_by_pad && guns.pads[last_pad]) slots.play_with_pad(last_pad);   /* chosen with a pad: player 1's */
+      pointer();
+      break;
+    case Frontend::Action::StartDebug:             /* DEBUG: PLAY's credit, then the game on its own to the wave */
+    {
+      const FrontendSettings &st = fe.settings;
+      debug_jump::start({st.debug_stage, st.debug_area, st.debug_wave}, false, st.debug_invincible);
+      fe.loading_hint = L"DEBUG:  FILE " + std::to_wstring(st.debug_stage + 1) + L",  AREA " + std::to_wstring(st.debug_area + 1) +
+                        L",  WAVE " + std::to_wstring(st.debug_wave + 1) + (st.debug_invincible ? L",  INVINCIBLE" : L"") +
+                        L".  The game plays itself up to there";
+      save_settings();
+      fe.close(); slots.play_asked = true; guns.hold_fire = true; play_at = SDL_GetPerformanceCounter();
+      if (slots.pads_auto() && menu_by_pad && guns.pads[last_pad]) slots.play_with_pad(last_pad);
+      pointer();
+      break;
+    }
+    case Frontend::Action::Resume: fe.close(); guns.hold_fire = true; pointer(); break;
+    case Frontend::Action::Quit: quit = true; break;
+    case Frontend::Action::QuitToMenu: case Frontend::Action::Restart: quit = restart = true; break;
+    case Frontend::Action::SettingsChanged: apply_settings(); save_settings(); break;
+    case Frontend::Action::DisplayChanged: apply_display(); save_settings(); break;
+    default: break;
+    }
+}
+
+bool SdlFront::launching() const
+{
+  /* DEBUG: until the game is at the wave */
+  return menu && !fe.settings.running &&
+         ((hide_attract && (slots.play_asked || starting > 0 || slots.auto_start[0] >= 0)) || debug_jump::busy());
+}
+
+bool SdlFront::loading() const
+{
+  return win.use_gpu && !fe.active() && launching();
+}
+
+void SdlFront::cancel_play()
+{
+  printf("LOADING: PLAY given up, back to the main menu\n");
+  quit = restart = true;
+}
+
+void SdlFront::gun_test()
+{
+  const bool open = fe.gun_test_open();
+  if (open != gun_test_was) { gun_test_was = open; gun_presses.clear(); pointer(); }
+  if (!open) return;
+  int ww, wh;
+  win.output_size(ww, wh);
+  const double now = double(SDL_GetTicksNS()) / 1e9;
+  std::vector<Frontend::GunView> view;
+  int hidden = 0;
+  for (const RawMice::Device &d : guns.mice.devices())
+  {
+    const auto known = gun_presses.find(d.path);
+    const bool fired = known != gun_presses.end() && d.presses > known->second;
+    gun_presses[d.path] = d.presses;
+    if (fired && fe.picking_guns()) fe.gun_fired(d.path);
+    if (!d.last_input) { hidden++; continue; }   /* nothing from it yet: the pointer side of a keyboard, say, until it moves */
+    view.push_back({d.path, d.name, d.absolute, now - d.last_input < 1.0, d.has_pos, int(d.x * float(ww)), int(d.y * float(wh)),
+                    d.trigger, d.reload, d.player});
+  }
+  if (view != fe.guns || hidden != fe.quiet_mice) { fe.guns = view; fe.quiet_mice = hidden; fe.invalidate(); }
+}
+
+bool SdlFront::menu_draw()
+{
+  gun_test();
+  if (!fe.active() && loading())
+  {
+    int w, h;
+    win.output_size(w, h);
+    if (w <= 0 || h <= 0) return false;
+    if (!fe.draw_loading(w, h, overlay)) return false;
+    if (win.use_gpu) overlay_shown = win.vk.set_overlay(overlay.data(), w, h, fe.loading_rows[0], fe.loading_rows[1]);
+    return true;
+  }
+  if (!fe.active())
+  {
+    const bool was = overlay_shown;
+    if (overlay_shown && win.use_gpu) win.vk.set_overlay(nullptr, 0, 0);
+    fe.loading_step_ = -1;
+    overlay_shown = false;
+    return was;
+  }
+  fe.loading_step_ = -1;                           /* (`overlay` gets the menu: LOADING draws all of itself next time) */
+  int w, h;
+  win.output_size(w, h);
+  if (w <= 0 || h <= 0) return false;
+  fe.client_w = w; fe.client_h = h;
+  if (!overlay_shown) fe.invalidate();
+  if (!fe.draw(w, h, overlay)) return false;
+  if (win.use_gpu) overlay_shown = win.vk.set_overlay(overlay.data(), w, h);
+  else overlay_shown = win.set_overlay_cpu(overlay, w, h);
+  return true;
+}
+
+/* ---- input ---- */
+
+void SdlFront::set_volume(int v)
+{
+  fe.settings.volume = std::clamp(v, 0, 10);
+  apply_settings(); save_settings(); fe.invalidate();
+}
+
+void SdlFront::events()
+{
+  for (SDL_Event e; SDL_PollEvent(&e);)
+  {
+    if (e.type == SDL_EVENT_QUIT) quit = true;
+    if (const int i = guns.pad_event(e); i >= 0) slots.pad_owner[i] = -1;
+    if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED)
+    {
+      fe.gamepads = guns.gamepad_names();
+      if (!guns.any_pad() && fe.pad_prompts) fe.pad_prompts = false;
+      fe.invalidate();
+    }
+    if (e.type == SDL_EVENT_DISPLAY_ADDED || e.type == SDL_EVENT_DISPLAY_REMOVED || e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) win.list_resolutions(fe);
+    if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat)
+    {
+      if (e.key.key == SDLK_PLUS || e.key.key == SDLK_KP_PLUS || e.key.key == SDLK_EQUALS) set_volume(fe.settings.volume + 1);
+      if (e.key.key == SDLK_MINUS || e.key.key == SDLK_KP_MINUS) set_volume(fe.settings.volume - 1);
+      if (e.key.key == SDLK_F3)                                /* 3D resolution: window, x1..x4 */
+      { fe.settings.cur().scale_3d = scale_3d >= 4 ? 0 : scale_3d + 1; apply_settings(); save_settings(); fe.invalidate(); }
+      if (e.key.key == SDLK_F9) snap_key = true;
+      if (replaying)
+      {
+        if (e.key.key == SDLK_SPACE) replay_paused = !replay_paused;
+        if (e.key.key == SDLK_LEFT || e.key.key == SDLK_RIGHT) { replay_paused = true; replay_step = e.key.key == SDLK_LEFT ? -1 : 1; }
+        if (e.key.key == SDLK_UP) replay_t = std::min(replay_t + 0.25f, 1.f);
+        if (e.key.key == SDLK_DOWN) replay_t = std::max(replay_t - 0.25f, 0.f);
+      }
+      if (e.key.key == SDLK_F11)
+      {
+        using Mode = FrontendSettings::Mode;
+        fe.settings.display_mode = fe.settings.display_mode != Mode::WINDOW ? Mode::WINDOW : Mode::BORDERLESS;
+        apply_display(); save_settings();
+      }
+    }
+    if (fe.active()) { menu_event(e); continue; }
+    if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_ESCAPE)
+    { if (launching()) cancel_play(); else if (menu) open_pause(); else quit = true; }
+    if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+    {
+      if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && menu)
+      { if (launching()) cancel_play(); else { open_pause(); fe.pad_prompts = true; } }
+      if (e.gbutton.button == SDL_GAMEPAD_BUTTON_START)        /* credit and start, or the pause for a player in the game */
+      {
+        const int i = guns.pad_index(e.gbutton.which);
+        const int status[2] = {vc2::status(0), vc2::status(1)};      /* (on CONTINUE?, Start continues) */
+        switch (slots.pad_start(i, status, menu, i >= 0 && guns.pad_played[i]))
+        {
+        case PlayerSlots::PadStart::Pause: if (!launching()) { open_pause(); fe.pad_prompts = true; } break;   /* (LOADING: nothing) */
+        case PlayerSlots::PadStart::Joined: pointer(); break;
+        default: break;
+        }
+      }
+    }
+  }
+  menu_stick();
+  menu_actions();
+}
+
+GunInputs::Area SdlFront::aim_area() const
+{
+  GunInputs::Area a;
+  SDL_GetWindowSize(win.window, &a.lw, &a.lh);
+  win.output_size(a.ww, a.wh);
+  a.r = win.screen();
+  a.side = float(win.wide()) / float(W);         /* the wide picture's sides, in screen widths */
+  return a;
+}
+
+void SdlFront::inputs(Model2Board &b)
+{
+  bool coin[2] = {false, false}, start_button[2] = {false, false};
+  /* a credit, and start a moment later (PLAY, the gamepad's Start) */
+  slots.credits(vc2::takes_credits(), coin, start_button);
+  if (fe.active()) { guns.still(b); return; }    /* the menu has the keys and the pointer */
+  if (guns.read(b, slots, aim_area(), win.window, menu, coin, start_button)) pointer();
+  if (launching()) b.in0 |= Model2Board::TEST | Model2Board::SERVICE;   /* LOADING: not the game's test menu (pressed low) */
+}
+
+void SdlFront::play(std::vector<int16_t> &samples, bool turbo)
+{
+  music.update(menu && fe.active() && !fe.over_game() && !fe.splash(),      /* the main menu's tune over the attract's sound */
+               gain * music_gain * MENU_MUSIC_MATCH);
+  if (audio && !turbo)
+  {
+    music.mix(samples, hide_attract ? 0.f : gain, limiter);
+    SDL_PutAudioStreamData(audio, samples.data(), int(samples.size() * sizeof(int16_t)));
+  }
+  else if (audio && (music.level() > 0 || (menu && fe.active() && music.ready())))
+  {
+    /* the game runs faster than time (the power-on checks behind the menu): only the tune,
+     * a tenth of a second ahead */
+    const int queued = SDL_GetAudioStreamQueued(audio) / 4, ahead = 4410;
+    if (queued < ahead)
+    {
+      std::vector<int16_t> quiet(size_t(ahead - queued) * 2, 0);
+      music.mix(quiet, 0.f, limiter);
+      SDL_PutAudioStreamData(audio, quiet.data(), int(quiet.size() * sizeof(int16_t)));
+    }
+  }
+  else if (audio) SDL_ClearAudioStream(audio);
+  samples.clear();
+}
+
+bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
+{
+  if (fresh) fit_cursor();
+  uint64_t t_drawn;
+  v.no_flash = !fe.settings.cur().shot_flash;     /* SHOT FLASH */
+  v.video->m_sun.on = sun;                       /* SUN, for the lists from now on */
+  v.video->m_steady_light = !fe.settings.running && !check.on;   /* STEADY LIGHT: PC EDITION's */
+  v.video->m_steady_cockpit = !check.on;         /* STEADY COCKPIT: both editions (Sergi) */
+  v.video->m_heli_front = !check.on;             /* HELICOPTER IN FRONT: both editions, as REAL DEPTH */
+  const bool sights = fe.settings.crosshair && !fe.active();
+  if (win.use_gpu)
+  {
+    VkRenderer &vk = win.vk;
+    v.back_side = win.wide();                      /* the back planes as wide as the picture */
+    v.back_stretch = vc2::stage_with_file();       /* from the FILE screen's first frame */
+    vk.fx_scene = v.back_stretch;                  /* HDR LIGHTING, BLOOM: in a stage, not on the title, the menus or the attract's screens */
+    v.back_smooth = !check.on && fe.settings.cur().sky;     /* the smooth sky (PC EDITION) */
+    v.sky_world = !check.on && sky_turn != 0;      /* SKY TURN: both experiences, always (Sergi, 2026-11-25) */
+    const bool hd = !hd_pack.empty() && fe.settings.cur().hd_hud;      /* HD HUD */
+    v.hud = hd ? &hd_pack : nullptr;
+    if (fresh) v.compose(false);                   /* 2D planes and packed texture RAM */
+    vk.sky_squeeze = v.back_squeeze;
+    vk.sky_wide = v.back_wide;
+    v.video->m_hud_pack = hd ? &hd_pack : nullptr;
+    v.video->m_sun_shadows = vk.sun_shadows;       /* SUN SHADOWS */
+    if (hd && fresh) hd_pack.begin_textures(v.tex0.data(), v.tex1.data());
+    t_drawn = SDL_GetPerformanceCounter();
+    const SDL_Rect r = win.picture();
+    const int want = check.on ? 1 : scale_3d ? scale_3d : std::clamp((r.h + H - 1) / H, 1, 8);
+    v.video->m_wide = win.wide();                  /* for the lists from now on, and this picture's width */
+    v.video->m_hud_texture = 0x1800; v.video->m_hud_shift = win.hud_shift();   /* the revolver */
+    bool fine = vk.resize(want, v.video->m_wide);
+    const bool new_list = v.parsed != last_parsed || !vk.have_3d;   /* a new list since the last 3D picture */
+    const float t = interp_on ? interp_t : 1.f;
+    v.sky_between(t, vk.sky_shift, vk.sky_zoom);   /* SKY TURN between frames, as the 3D */
+    if (fine && (new_list || t != drawn_t))
+    {
+      fine = vk.draw_3d(*v.video, v.tex0.data(), v.tex1.data(), v.luma.data(), t, !new_list);
+      if (fine && check.on && v.parsed != last_parsed) check.compare(vk, v, b);
+      last_parsed = v.parsed; drawn_t = t;
+    }
+    if (fresh)
+    {
+      hud_ref_ok = hd && v.front_ref.size() == v.front.size();
+      if (hud_ref_ok) hud_ref.resize(hud.size());
+      wide_hud::spread(v.front.data(), hud.data(), win.hud_shift(), v.flash, hud_ref_ok ? v.front_ref.data() : nullptr, hud_ref_ok ? hud_ref.data() : nullptr);
+      if (sights && hud_ref_ok) hud_before = hud;
+      if (sights) guns.draw_sights(hud.data() + wide_hud::MARGIN, wide_hud::WIDTH, win.wide());
+      if (sights && hud_ref_ok)                    /* the sights over the HUD's pictures */
+        for (size_t i = 0; i < hud.size(); i++) if (hud[i] != hud_before[i]) hud_ref[i] = 0;
+    }
+    if (shot_every && shot_file.empty() && b.frames >= shot_frame)
+    {
+      char name[512];
+      snprintf(name, sizeof name, shot_pattern.c_str(), (unsigned long long)b.frames);
+      shot_file = name;
+    }
+    const bool shot = !shot_file.empty() && b.frames >= shot_frame;    /* the window as it is about to be shown */
+    /* the main menu, or an attract not to be seen (or DEBUG's ride to its wave): its background in place of the game */
+    vk.backdrop_mode = !menu ? -1 : fe.backdrop() >= 0 ? fe.backdrop() : (hide_attract || debug_jump::busy()) && !fe.over_game() ? 0 : -1;
+    vk.backdrop_time = float(double(SDL_GetTicks()) / 1000.0);
+    vk.hud_on = hud_ref_ok; vk.hud_ref = hud_ref.data(); vk.hud_palette = v.pens;
+    fine = fine && vk.present(v.back.data(), hud.data(), r.x, r.y, r.w, r.h, shot ? &shot_file : nullptr);
+    if (shot) { shot_file.clear(); shot_frame += shot_every; }
+    if (!fine) { printf("Vulkan stopped working\n"); quit = true; return false; }
+  }
+  else
+  {
+    if (fresh) { v.compose(); if (sights) guns.draw_sights(v.frame.data(), W); }
+    if (!shot_file.empty() && b.frames >= shot_frame)               /* the F9 picture (the GPU's comes from present()) */
+    {
+      files::write_ppm(shot_file, W, H, [&](int x, int y) { return v.frame[size_t(y) * W + x]; });
+      shot_file.clear();
+    }
+    t_drawn = SDL_GetPerformanceCounter();
+    win.present_cpu(v.frame.data(), !hide_attract && !debug_jump::busy(), overlay_shown);
+  }
+  t_draw += t_drawn - t_in;
+  shown++;
+  t_show += SDL_GetPerformanceCounter() - t_drawn;
+  return true;
+}
+
+void SdlFront::pause(VideoHost &v, Model2Board &b)
+{
+  if (audio) SDL_ClearAudioStream(audio);
+  guns.mice.join_allowed = false;                  /* a gun's click in the menu is no player 2 joining */
+  bool fresh = true;
+  for (int idle = 0; fe.over_game() && !quit;)
+  {
+    const bool changed = menu_draw();
+    if (changed || fresh || ++idle >= 12)          /* and now and then, should the window need it */
+    {
+      if (!show(v, b, fresh, SDL_GetPerformanceCounter())) return;
+      fresh = false; idle = 0;
+    }
+    SDL_Delay(8);
+    events();
+  }
+  guns.input_tick = 0;
+}
+
+void SdlFront::restarted()
+{
+  quit = restart = false;
+  guns.hold_fire = false;
+  slots.reset();
+  starting = 0; hide_attract = false; attract_frames = 0;
+  checks_done = false; started_at = SDL_GetPerformanceCounter(); play_at = 0;
+  last_parsed = ~0ull; pacer.next_tick = 0; guns.input_tick = 0;
+  if (audio) SDL_ClearAudioStream(audio);
+  if (!menu) return;
+  fe.settings.running = fe.settings.experience;
+  apply_settings();
+  if (!fe.settings.running) fe.open(Frontend::Screen::Main);
+  else if (fe.active()) fe.close();
+  pointer();
+}
+
+bool SdlFront::menu_alone(const Model2Board &) const
+{
+  /* not while the game could not take PLAY's credit yet (its power-on checks, after a GAME
+   * OVER): it runs on unseen until it can (getting_ready), so PLAY starts at once */
+  return menu && !fe.settings.running && hide_attract && fe.active() && !fe.over_game() &&
+         !slots.asked() && starting == 0 && !quit && vc2::takes_credits();
+}
+
+bool SdlFront::getting_ready(const Model2Board &b) const
+{
+  if (!menu) return false;
+  if (debug_jump::busy()) return !fe.active();     /* DEBUG on its way to the wave: at full speed, unseen */
+  /* the power-on checks (state 0, until frame 685 or so) behind the logo or the main menu, or
+   * with PLAY already chosen; they end where the game takes a credit */
+  if (b.frames < BOOT_FRAMES && !vc2::takes_credits()) return fe.active() || slots.play_asked || fe.settings.running;
+  if (fe.settings.running || !hide_attract || fe.over_game()) return false;
+  /* PC EDITION, the game unseen: a GAME OVER's blank behind the main menu; after PLAY (LOADING)
+   * the credit and start until the game begins */
+  return fe.active() ? !vc2::takes_credits() : slots.asked() || starting > 0;
+}
+
+void SdlFront::hold(VideoHost &v, Model2Board &b)
+{
+  const uint64_t freq = SDL_GetPerformanceFrequency();
+  uint64_t next = SDL_GetPerformanceCounter();
+  std::vector<int16_t> none;
+  while (menu_alone(b))
+  {
+    menu_draw();
+    if (!show(v, b, false, SDL_GetPerformanceCounter())) return;
+    play(none, true);                              /* the tune alone */
+    next += uint64_t(double(freq) / FramePacer::refresh_hz(win.window));
+    uint64_t now = SDL_GetPerformanceCounter();
+    if (now > next + freq / 10) next = now;       /* late: no catching up */
+    while (now < next)
+    {
+      const uint64_t left_ms = (next - now) * 1000 / freq;
+      if (left_ms > 1) SDL_Delay(uint32_t(left_ms - 1)); else SDL_DelayPrecise(50000);
+      now = SDL_GetPerformanceCounter();
+    }
+    events();
+  }
+  guns.input_tick = 0; pacer.next_tick = 0;
+}
+
+void SdlFront::watch_attract(Model2Board &b)
+{
+  if (!menu || fe.settings.running) { hide_attract = false; return; }
+  /* A game also goes through the attract's states for a few frames on its way to a stage, its
+   * players in: the attract is those states with nobody playing for a third of a second (a game
+   * over), and the main menu comes back only then, not after a stage */
+  attract_frames = vc2::in_attract() && !vc2::anyone_playing() ? attract_frames + 1 : 0;
+  hide_attract = (b.frames < BOOT_FRAMES && !vc2::anyone_playing()) || attract_frames >= 20 || (hide_attract && attract_frames > 0);
+  if (!checks_done && vc2::takes_credits())
+  {
+    checks_done = true;
+    printf("power-on checks over at frame %llu, %.1f s after the start\n", (unsigned long long)b.frames,
+           double(SDL_GetPerformanceCounter() - started_at) / double(SDL_GetPerformanceFrequency()));
+  }
+  if (!hide_attract)
+  {
+    if (play_at && vc2::anyone_playing())
+      printf("PLAY: the game began %.1f s after it (frame %llu)\n",
+             double(SDL_GetPerformanceCounter() - play_at) / double(SDL_GetPerformanceFrequency()), (unsigned long long)b.frames);
+    play_at = 0; starting = 0; return;
+  }
+  if (slots.asked()) starting = std::max(starting, 1);
+  else if (starting > 0 && ++starting > 600) starting = 0;     /* ten seconds and still no game: given up */
+  if (!fe.active() && starting == 0)              /* a game over: the menu, and the pads shared again */
+  { fe.open(Frontend::Screen::Main); slots.share(); pointer(); }
+}
+
+void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples)
+{
+  if (!guns.pad_script.empty()) guns.press_test_pads(b.frames);
+  uint64_t t_in = SDL_GetPerformanceCounter();
+  const uint64_t was_out = t_out, game_took = t_out ? t_in - t_out : 0;
+  if (t_out) t_game += game_took;
+  const int queued = audio ? SDL_GetAudioStreamQueued(audio) : -1;     /* sound still to play, for SLOW FRAMES */
+  bool held = false;                               /* the menu over the game, or the game held behind it */
+  events();
+  if (fe.over_game() && !quit) { pause(v, b); samples.clear(); t_in = SDL_GetPerformanceCounter(); held = true; }
+  if (quit) return;
+  watch_attract(b);
+  if (menu_alone(b)) { hold(v, b); samples.clear(); t_in = SDL_GetPerformanceCounter(); held = true; if (quit) return; }
+  inputs(b);
+  if (snap_key)                                    /* F9: the film around this frame, and the window's picture of it */
+  {
+    snap_key = false;
+    const std::string name = v.snap(b);
+    if (!name.empty()) { shot_file = name + ".ppm"; shot_frame = b.frames; snap_note_until = b.frames + 3 * 58; }
+  }
+  /* the power-on checks, or a GAME OVER's blank, behind the main menu: at full speed */
+  const bool booting = getting_ready(b);
+  const bool turbo = unthrottled || booting || (!fe.active() && SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_TAB]);
+  const uint64_t freq = SDL_GetPerformanceFrequency();
+  const double refresh = FramePacer::refresh_hz(win.window);
+  /* MOTION SMOOTH: while the game waits for its next frame, the 3D between its last two
+   * lists at the monitor's rate (the picture one game frame behind) */
+  const bool attract = vc2::in_attract();
+  interp_on = win.use_gpu && fe.settings.cur().motion && !attract && !turbo && !check.on && shot_pattern.empty() && shot_file.empty();
+  const double period = double(freq) / FRAME_HZ;
+  if (v.parsed != list_parsed) { list_parsed = v.parsed; list_at = t_in; }
+  auto t_at = [&](uint64_t now) { return float(std::clamp(double(now - list_at) / period, 0.0, 1.0)); };
+  interp_t = t_at(t_in);
+  /* tests: VC2_SHOT_T=T draws every picture T of the way from the previous list (window shots) */
+  static const char *const shot_t = getenv("VC2_SHOT_T");
+  if (shot_t && win.use_gpu) { interp_on = true; interp_t = float(atof(shot_t)); }
+  /* At full speed (the power-on checks behind the main menu, LOADING, Tab) a picture at the
+   * monitor's rate, so the menu and LOADING go on moving smoothly, and the game's frames in
+   * between. With VSYNC a picture waits for the monitor: the time is counted from when it was
+   * shown, and the next one is due a little before the next refresh (TURBO_SHARE of it for the
+   * game), else the waits took all the time and held the game to the monitor's rate. A picture
+   * that takes longer than that (a slow GPU) gets as much time of game after it */
+  /* more than a game frame behind time (pacer.next_tick: when this frame was due to begin): no
+   * picture this time (not while an F9 picture or the tests' are being taken) */
+  const bool skip = !turbo && !held && pacer.next_tick && t_in > pacer.next_tick + uint64_t(period) && skipped_in_row < SKIP_MAX &&
+                    shot_file.empty() && shot_pattern.empty() && !check.on;
+  skipped_in_row = skip ? skipped_in_row + 1 : 0;
+  skipped += skip;
+  uint64_t picture_took = 0;
+  if (!skip && (!turbo || unthrottled || t_in - last_show >= std::max(uint64_t(double(freq) / refresh * TURBO_SHARE), show_took)))
+  {
+    last_show = t_in;
+    menu_draw();
+    if (!show(v, b, true, t_in)) return;
+    picture_took = SDL_GetPerformanceCounter() - t_in;
+    if (turbo && !unthrottled) { const uint64_t now = SDL_GetPerformanceCounter(); show_took = now - last_show; last_show = now; }
+    next_between = SDL_GetPerformanceCounter() + uint64_t(double(freq) / refresh * 0.95);
+  }
+  play(samples, turbo);
+  between_ticks = between_count = 0;
+  /* waiting: a picture between the lists whenever the monitor is ready for one (VSYNC waits
+   * in show(); otherwise at its refresh rate), else a millisecond's rest */
+  auto rest = [&]() {
+    const uint64_t now = SDL_GetPerformanceCounter();
+    if (!interp_on || shot_t || now < next_between) { SDL_Delay(1); return; }
+    interp_t = t_at(now);
+    show(v, b, false, now);
+    between_shown++; between_polys += v.video->interpolated;
+    between_ticks += SDL_GetPerformanceCounter() - now; between_count++;
+    next_between = std::max(next_between + uint64_t(double(freq) / refresh), SDL_GetPerformanceCounter() + uint64_t(double(freq) / refresh * 0.5));
+  };
+  pacer.wait(audio, turbo, interp_on, period, rest);
+  if (double fps; pacer.count(fps) && !replaying)
+  {
+    char title[128];
+    if (win.use_gpu) snprintf(title, sizeof title, "Virtua Cop 2 - %.1f fps - 3D %dx%d", fps, W * win.vk.scale, H * win.vk.scale);
+    else snprintf(title, sizeof title, "Virtua Cop 2 - %.1f fps - CPU", fps);
+    if (b.frames < snap_note_until)
+      snprintf(title + strlen(title), sizeof title - strlen(title), " - snapshot %s", v.recorder && v.recorder->recording() ? "being taken" : "saved in out/snap");
+    SDL_SetWindowTitle(win.window, title);
+  }
+  frames++;
+  t_out = SDL_GetPerformanceCounter();
+  if (!turbo && !held && was_out && double(t_out - was_out) > period * SLOW_AT)
+    note_slow(b, t_out - was_out, game_took, picture_took, queued, skip);
+}
+
+void SdlFront::note_slow(const Model2Board &b, uint64_t wall, uint64_t game, uint64_t picture, int queued, bool skip)
+{
+  if (slow_lines >= 5000) return;
+  if (!slow_log)
+  {
+    std::error_code ec;
+    std::filesystem::create_directories("out", ec);
+    if (!(slow_log = fopen("out/slow_frames.log", "w"))) { slow_lines = 5000; return; }
+    const time_t now = time(nullptr);
+    char when[32];
+    strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    fprintf(slow_log, "Virtua Cop 2: game frames that took more than %.1f times their %.1f ms (this run, from %s)\n"
+                      "game: the CPUs and the sound boards; picture: drawing and showing it; between: MOTION SMOOTH's\n"
+                      "pictures; sound: what was still queued for the sound card when the frame began (0: a gap heard)\n\n",
+            SLOW_AT, 1000.0 / FRAME_HZ, when);
+  }
+  const double ms = 1000.0 / double(SDL_GetPerformanceFrequency());
+  const time_t now = time(nullptr);
+  char when[16];
+  strftime(when, sizeof when, "%H:%M:%S", localtime(&now));
+  const uint64_t f9 = snap_note_until >= 3 * 58 ? snap_note_until - 3 * 58 : 0;
+  fprintf(slow_log, "%s frame %llu: %.1f ms (game %.1f, picture %.1f, between %.1f x%llu, sound %d ms)%s%s\n", when,
+          (unsigned long long)b.frames, wall * ms, game * ms, picture * ms, between_ticks * ms, (unsigned long long)between_count,
+          queued < 0 ? -1 : int(int64_t(queued) * 1000 / (44100 * 4)), skip ? " picture skipped" : "",
+          snap_note_until && b.frames >= f9 && b.frames <= f9 + 32 ? " (F9 snapshot)" : "");
+  fflush(slow_log);
+  slow_lines++;
+}
+
+long SdlFront::replay_next(VideoHost &v, Model2Board &b, long i, long n)
+{
+  auto title = [&] {
+    char t[160];
+    snprintf(t, sizeof t, "Virtua Cop 2 - replay - frame %llu (%ld of %ld)%s%s", (unsigned long long)b.frames, i + 1, n,
+             b.frames == replay_marked ? " - F9" : "", replay_paused ? " - paused" : "");
+    if (replay_paused && replay_t < 1.f) snprintf(t + strlen(t), sizeof t - strlen(t), " - %.2f of the way from the frame before", replay_t);
+    SDL_SetWindowTitle(win.window, t);
+  };
+  title();
+  for (float shown_t = -1.f; replay_paused && replay_step == 0 && !quit;)
+  {
+    if (win.use_gpu && fe.settings.cur().motion) { interp_on = replay_t < 1.f; interp_t = replay_t; }
+    if (replay_t != shown_t) { title(); shown_t = replay_t; }
+    if (!show(v, b, false, SDL_GetPerformanceCounter())) return -1;
+    SDL_Delay(15);
+    events();
+  }
+  if (quit) return -1;
+  const long step = replay_step ? replay_step : 1;
+  replay_step = 0;
+  return ((i + step) % n + n) % n;
+}
+
+void SdlFront::stop()
+{
+  const double ms = 1000.0 / double(SDL_GetPerformanceFrequency());
+  check.report();
+  if (frames && shown)
+    printf("window: %llu frames, %llu pictures between them (%llu polygons moved in each); per frame: game %.2f ms, drawing %.2f ms, showing %.2f ms\n", (unsigned long long)frames,
+           (unsigned long long)between_shown, (unsigned long long)(between_shown ? between_polys / between_shown : 0), t_game * ms / frames, t_draw * ms / shown, t_show * ms / shown);
+  if (skipped || slow_lines) printf("window: %llu pictures skipped to keep time, %d slow frames in out/slow_frames.log\n", (unsigned long long)skipped, slow_lines);
+  if (slow_log) { fclose(slow_log); slow_log = nullptr; }
+  guns.close();
+  if (audio) SDL_DestroyAudioStream(audio);
+  win.close();
+  SDL_Quit();
+}

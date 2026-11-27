@@ -1,0 +1,15 @@
+# Data extracted from the ROM: never committed or distributed
+data/
+*.zip
+build/
+out/
+__pycache__/
+*.pyc
+VirtuaCop2.exe
+*.exe
+*.dll
+third_party/downloads/
+# written by the game: code it reached that is not recompiled yet, and saved settings
+missing_code.txt
+*.nv
+settings.ini

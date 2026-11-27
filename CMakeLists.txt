@@ -1,0 +1,340 @@
+cmake_minimum_required(VERSION 3.20)
+project(VirtuaCop2Native C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# No C++ modules anywhere. Without this, CMake 3.28 and later have Ninja scan
+# every C++20 file for them first (SDL's C++ files on Windows too, which take
+# our standard): steps with nothing to find, where the first MSVC build stopped
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
+if(WIN32 AND NOT MSVC)
+    # clang or GCC for Windows (llvm-mingw, MinGW-w64): their C++ runtime goes
+    # inside each program, so nothing of the toolchain is needed next to it
+    add_link_options(-static)
+endif()
+if(MSVC)
+    add_compile_options(/bigobj /utf-8)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+else()
+    # -O2: the generated code is large, and -O3 only makes it slower to build
+    set(CMAKE_C_FLAGS_RELEASE "-O2")
+    set(CMAKE_CXX_FLAGS_RELEASE "-O2")
+endif()
+
+# Code generated from the ROM before CMake runs (derived from the ROM, never
+# version-controlled): the i960 program by tools/recomp.py and the geometry
+# coprocessor's program by tools/recomp_tgp.py. build.bat and tools/build.sh
+# run both.
+#
+# Without the ROM (the GitHub workflow): tests/no_rom/files.cmake copied to
+# build/gen sets VC2_NO_ROM, and empty stand-ins take the place of the three
+# programs made from the ROM, so the game and every test still compile and
+# link. Such a game is never run; the tests that need the ROM's data skip.
+set(GEN_DIR ${CMAKE_SOURCE_DIR}/build/gen)
+if(NOT EXISTS ${GEN_DIR}/files.cmake)
+    message(FATAL_ERROR "build/gen is missing: run build.bat (Windows) or tools/build.sh, which extract the ROM and recompile it before calling CMake")
+endif()
+include(${GEN_DIR}/files.cmake)
+set(DATA_DIR ${CMAKE_SOURCE_DIR}/data)
+if(VC2_NO_ROM)
+    message(STATUS "No ROM: the programs made from it are empty stand-ins (tests/no_rom)")
+    set(TGP_GEN ${CMAKE_SOURCE_DIR}/tests/no_rom/tgp_gen.cpp)
+else()
+    set(TGP_GEN ${CMAKE_SOURCE_DIR}/build/gen_tgp/tgp_gen.cpp)
+endif()
+
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+find_package(Threads REQUIRED)
+
+# Programs the build itself runs (Musashi's table generator and the two helpers
+# of tools/recomp_m68k.py). When cross-compiling they cannot be the ones built
+# here: HOST_TOOLS names the folder of a native build that has them.
+set(HOST_TOOLS "" CACHE PATH "Build folder of a native build, for its generator programs (cross-compiling)")
+set(MUSASHI_DIR ${CMAKE_SOURCE_DIR}/third_party/musashi)
+set(MUSASHI_GEN ${CMAKE_BINARY_DIR}/musashi)
+if(HOST_TOOLS)
+    set(M68KMAKE ${HOST_TOOLS}/m68kmake)
+    set(M68K_DASM ${HOST_TOOLS}/m68k_dasm)
+    set(M68K_OPS ${HOST_TOOLS}/m68k_ops)
+    set(HOST_TOOL_TARGETS "")
+else()
+    add_executable(m68kmake ${MUSASHI_DIR}/m68kmake.c)
+    if(MSVC)
+        target_compile_options(m68kmake PRIVATE /Od)   # the generator misbehaves when optimised by MSVC
+    endif()
+    set(M68KMAKE $<TARGET_FILE:m68kmake>)
+endif()
+
+# Musashi (68000 of the sound board): m68kmake generates the opcode handlers
+add_custom_command(OUTPUT ${MUSASHI_GEN}/m68kops.c ${MUSASHI_GEN}/m68kops.h
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${MUSASHI_GEN}
+    COMMAND ${M68KMAKE} ${MUSASHI_GEN} ${MUSASHI_DIR}/m68k_in.c
+    DEPENDS ${M68KMAKE} ${MUSASHI_DIR}/m68k_in.c
+    COMMENT "Musashi opcode handlers")
+
+if(NOT HOST_TOOLS)
+    add_executable(m68k_dasm tools/m68k_dasm.c ${MUSASHI_DIR}/m68kdasm.c)
+    add_executable(m68k_ops tools/m68k_ops.c ${MUSASHI_DIR}/m68kcpu.c ${MUSASHI_GEN}/m68kops.h)
+    foreach(t m68k_dasm m68k_ops)
+        target_include_directories(${t} PRIVATE ${MUSASHI_DIR} ${MUSASHI_GEN})
+        # helpers the build runs once, on the way to the 68000 code: quicker to build unoptimised
+        target_compile_options(${t} PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/Od,-O0>)
+    endforeach()
+    # m68k_ops.c includes the generated m68kops.c
+    set_source_files_properties(tools/m68k_ops.c PROPERTIES OBJECT_DEPENDS ${MUSASHI_GEN}/m68kops.c)
+    set(M68K_DASM $<TARGET_FILE:m68k_dasm>)
+    set(M68K_OPS $<TARGET_FILE:m68k_ops>)
+endif()
+
+# The sound program's 68000 code, recompiled to C on top of Musashi's handlers
+if(VC2_NO_ROM)
+    set(M68K_GEN ${CMAKE_SOURCE_DIR}/tests/no_rom/m68k_gen.c)
+else()
+    set(M68K_GEN_DIR ${CMAKE_BINARY_DIR}/gen_m68k)
+    set(M68K_GEN ${M68K_GEN_DIR}/m68k_gen.c)
+    add_custom_command(OUTPUT ${M68K_GEN}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${M68K_GEN_DIR}
+        COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/recomp_m68k.py ${DATA_DIR}/sound_program.bin
+                ${M68K_GEN_DIR} ${M68K_DASM} ${M68K_OPS} ${MUSASHI_GEN}/m68kops.c
+        DEPENDS ${CMAKE_SOURCE_DIR}/tools/recomp_m68k.py ${DATA_DIR}/sound_program.bin
+                ${M68K_DASM} ${M68K_OPS} ${MUSASHI_GEN}/m68kops.c
+        COMMENT "Recompiling the 68000 sound program")
+endif()
+
+# The shaders (GLSL) are compiled to SPIR-V during the build by glslang, built
+# here too, so no Vulkan SDK is needed: build/.../shaders/NAME.h holds each as
+# an array, spv_NAME. Cross-compiling, glslang is the native build's.
+set(SHADER_DIR ${CMAKE_SOURCE_DIR}/src/video/shaders)
+set(SHADER_OUT ${CMAKE_BINARY_DIR}/shaders)
+if(HOST_TOOLS)
+    set(GLSLANG ${HOST_TOOLS}/third_party/glslang/StandAlone/glslang)
+    set(GLSLANG_TARGET "")
+else()
+    set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+    set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+    set(ENABLE_GLSLANG_BINARIES ON CACHE BOOL "" FORCE)
+    set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+    set(ENABLE_SPVREMAPPER OFF CACHE BOOL "" FORCE)
+    set(SKIP_GLSLANG_INSTALL ON CACHE BOOL "" FORCE)
+    add_subdirectory(third_party/glslang EXCLUDE_FROM_ALL)
+    set(GLSLANG $<TARGET_FILE:glslang-standalone>)
+    set(GLSLANG_TARGET glslang-standalone)
+endif()
+set(SHADER_HEADERS)
+foreach(name poly.vert poly.frag shadow.vert shadow.frag join.vert join.frag overlay.frag backdrop.frag bloom.frag measure.frag)
+    string(REPLACE "." "_" var ${name})
+    set(out ${SHADER_OUT}/${name}.h)
+    add_custom_command(OUTPUT ${out}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_OUT}
+        COMMAND ${GLSLANG} -V --target-env vulkan1.3 --vn spv_${var} -o ${out} ${SHADER_DIR}/${name}
+        DEPENDS ${SHADER_DIR}/${name} ${GLSLANG_TARGET}
+        COMMENT "Shader ${name}")
+    list(APPEND SHADER_HEADERS ${out})
+endforeach()
+add_custom_target(shaders DEPENDS ${SHADER_HEADERS})
+
+# SDL3 (window, input, sound output), built from its source on every system
+# (third_party/deps.txt: file, URL, SHA256). build.bat and hub.toml download it
+# first into third_party/downloads; a copy there is used instead of the URL,
+# so a file saved there by hand works too.
+include(FetchContent)
+function(vc2_dep name)
+    file(STRINGS ${CMAKE_SOURCE_DIR}/third_party/deps.txt line REGEX "^${name} ")
+    string(STRIP "${line}" line)
+    string(REGEX REPLACE "[ \t]+" ";" line "${line}")
+    list(GET line 1 file)
+    list(GET line 2 url)
+    list(GET line 3 hash)
+    if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/downloads/${file})
+        set(url ${CMAKE_SOURCE_DIR}/third_party/downloads/${file})
+    endif()
+    set(${name}_URL ${url} PARENT_SCOPE)
+    set(${name}_HASH SHA256=${hash} PARENT_SCOPE)
+endfunction()
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+# the parts of SDL the game does not use
+# (Linux: nor does it need every X11 extension's development package)
+foreach(sub GPU CAMERA POWER DIALOG TRAY X11_XTEST X11_XSCRNSAVER)
+    set(SDL_${sub} OFF CACHE BOOL "" FORCE)
+endforeach()
+vc2_dep(SDL3)
+FetchContent_Declare(SDL3
+    URL ${SDL3_URL}
+    URL_HASH ${SDL3_HASH}
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(SDL3)
+
+# The sound board (68000 and SCSP), compiled once for the game and for the
+# tests that use it alone (sound_jukebox)
+add_library(sound OBJECT
+    src/audio/sound_board.cpp
+    src/audio/scsp.cpp
+    src/audio/scspdsp.cpp
+    ${MUSASHI_DIR}/m68kcpu.c
+    ${MUSASHI_GEN}/m68kops.c
+    ${M68K_GEN}
+)
+target_include_directories(sound PUBLIC src/audio ${MUSASHI_DIR} ${MUSASHI_GEN})
+if(NOT MSVC)
+    set_source_files_properties(${MUSASHI_DIR}/m68kcpu.c ${MUSASHI_GEN}/m68kops.c ${M68K_GEN}
+        PROPERTIES COMPILE_OPTIONS -w)
+endif()
+
+# The machine: everything but the program's main(), shared by the game and by
+# the headless program the tests use
+add_library(machine OBJECT
+    src/runtime/i960_rt.cpp
+    src/runtime/wide_scenery.cpp
+    src/runtime/steady_turns.cpp
+    src/runtime/debug_jump.cpp
+    src/runtime/memory.cpp
+    src/runtime/model2_board.cpp
+    src/runtime/model2_tgp.cpp
+    src/runtime/mb86233.cpp
+    src/video/model2_video.cpp
+    src/video/frame_motion.cpp
+    src/video/sys24_tiles.cpp
+    src/video/hud_pack.cpp
+    ${TGP_GEN}
+    ${GEN_SOURCES}
+)
+target_include_directories(machine PUBLIC src/runtime src/audio src/video ${MUSASHI_DIR} ${MUSASHI_GEN})
+target_include_directories(machine PRIVATE third_party/stb)
+if(NOT MSVC)
+    # third-party and generated code: their warnings are not ours to fix
+    set_source_files_properties(${TGP_GEN} ${GEN_SOURCES} PROPERTIES COMPILE_OPTIONS -w)
+endif()
+
+# Warnings for our own code. The ports of MAME (model2_video.cpp, mb86233.cpp, scsp*.cpp, the
+# i960 interpreter) keep the code as upstream has it, warnings included
+# The machine as both programs run it (machine.h), and the game's window around it
+set(VC2_MACHINE_SOURCES src/runtime/machine.cpp src/audio/sound_host.cpp src/video/video_host.cpp src/video/snapshot.cpp)
+set(VC2_WINDOW_SOURCES
+    src/runtime/sdl_front.cpp src/runtime/game_window.cpp src/runtime/gun_inputs.cpp src/runtime/player_slots.cpp
+    src/runtime/frame_pacer.cpp src/runtime/gpu_check.cpp src/runtime/raw_mice.cpp src/video/vk_renderer.cpp)
+
+set(VC2_OWN_SOURCES
+    src/runtime/main_game.cpp src/runtime/main_headless.cpp ${VC2_MACHINE_SOURCES} ${VC2_WINDOW_SOURCES}
+    src/runtime/i960_rt.cpp src/runtime/wide_scenery.cpp src/runtime/steady_turns.cpp src/runtime/debug_jump.cpp src/runtime/memory.cpp src/runtime/model2_board.cpp
+    src/runtime/model2_tgp.cpp src/video/frame_motion.cpp src/video/sys24_tiles.cpp src/video/hud_pack.cpp src/audio/sound_board.cpp
+    src/ui/frontend.cpp src/ui/splash_video.cpp src/ui/menu_music.cpp
+    tests/menu_shots.cpp tests/sound_jukebox.cpp tests/eeprom_test.cpp tests/player_slots_test.cpp tests/i960_ref/harness.cpp
+    tests/settings_test.cpp tests/gun_aim_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp
+    tests/no_rom/i960_gen.cpp tests/no_rom/tgp_gen.cpp)
+if(NOT MSVC)
+    set_source_files_properties(${VC2_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wshadow;-Wno-missing-field-initializers")
+endif()
+
+# The game. WIN32: a windowed program on Windows, so no console opens with it;
+# main_game.cpp attaches to the console of a terminal it was started from.
+add_executable(VirtuaCop2 WIN32 src/runtime/main_game.cpp ${VC2_MACHINE_SOURCES} ${VC2_WINDOW_SOURCES} src/ui/frontend.cpp src/ui/splash_video.cpp src/ui/menu_music.cpp third_party/volk/volk.c $<TARGET_OBJECTS:machine> $<TARGET_OBJECTS:sound>)
+add_dependencies(VirtuaCop2 shaders)
+target_compile_definitions(VirtuaCop2 PRIVATE VK_NO_PROTOTYPES)
+target_include_directories(VirtuaCop2 PRIVATE $<TARGET_PROPERTY:machine,INTERFACE_INCLUDE_DIRECTORIES>
+    src/ui third_party/stb third_party/minimp3 third_party/volk third_party/vulkan-headers/include ${SHADER_OUT})
+# volk loads the system's Vulkan library when the game starts: no SDK to link
+target_link_libraries(VirtuaCop2 PRIVATE SDL3::SDL3-static Threads::Threads ${CMAKE_DL_LIBS})
+# The logo's video at launch, played by Windows' media engine (src/ui/splash_video.cpp);
+# without its header (older MinGW) the picture is shown instead
+if(WIN32)
+    target_link_libraries(VirtuaCop2 PRIVATE hid)   # GUN TEST: the devices' product names (src/runtime/raw_mice.cpp)
+    include(CheckIncludeFileCXX)
+    check_include_file_cxx(mfmediaengine.h HAVE_MFMEDIAENGINE)
+    if(HAVE_MFMEDIAENGINE)
+        target_compile_definitions(VirtuaCop2 PRIVATE VC2_SPLASH_VIDEO)
+        target_link_libraries(VirtuaCop2 PRIVATE ole32 oleaut32 windowscodecs mfplat mfuuid)
+    endif()
+endif()
+# hub.toml (NicoLauncher) asks for the game right where it is played from, so
+# there is no second copy of it in the build folder. build.bat copies it.
+option(GAME_IN_SOURCE_DIR "Link VirtuaCop2.exe into the project's folder instead of the build folder" OFF)
+if(GAME_IN_SOURCE_DIR)
+    set_target_properties(VirtuaCop2 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR})
+endif()
+
+# Tests (ctest). vcop2_headless is the game without window or SDL: it runs a
+# number of instructions with scripted inputs and writes state, pictures and
+# sound to files. i960_harness runs the program on MAME's i960 interpreter.
+# The tests that need the ROM's data compare the two.
+option(VC2_TESTS "Build the test programs" ON)
+if(VC2_TESTS)
+    enable_testing()
+    add_executable(vcop2_headless src/runtime/main_headless.cpp ${VC2_MACHINE_SOURCES} $<TARGET_OBJECTS:machine> $<TARGET_OBJECTS:sound>)
+    target_include_directories(vcop2_headless PRIVATE $<TARGET_PROPERTY:machine,INTERFACE_INCLUDE_DIRECTORIES>)
+    target_link_libraries(vcop2_headless PRIVATE Threads::Threads)
+
+    add_executable(i960_harness
+        tests/i960_ref/harness.cpp
+        tests/i960_ref/i960_core.cpp
+        src/runtime/memory.cpp
+        src/runtime/model2_board.cpp
+        src/runtime/model2_tgp.cpp
+        src/runtime/mb86233.cpp)
+    if(NOT MSVC)
+        set_source_files_properties(tests/i960_ref/i960_core.cpp PROPERTIES COMPILE_OPTIONS -w)
+    endif()
+
+    # the PC menu's pages drawn to files, to look at them without a window:
+    #   menu_shots third_party/fonts res OUT_DIR [WIDTH HEIGHT]
+    add_executable(menu_shots tests/menu_shots.cpp src/ui/frontend.cpp src/ui/splash_video.cpp)
+    target_include_directories(menu_shots PRIVATE src/ui third_party/stb)
+
+    # the game's tunes one by one, from the sound board alone (tests/sound_jukebox.cpp)
+    add_executable(sound_jukebox tests/sound_jukebox.cpp $<TARGET_OBJECTS:sound>)
+    target_include_directories(sound_jukebox PRIVATE src/audio ${MUSASHI_DIR} ${MUSASHI_GEN})
+
+    add_executable(eeprom_test tests/eeprom_test.cpp)
+    target_include_directories(eeprom_test PRIVATE src/runtime)
+    add_test(NAME eeprom COMMAND eeprom_test)
+
+    # what a gamepad's START does: credit and start, join, or the pause (no SDL, no ROM)
+    add_executable(player_slots_test tests/player_slots_test.cpp src/runtime/player_slots.cpp)
+    target_include_directories(player_slots_test PRIVATE src/runtime)
+    add_test(NAME player_slots COMMAND player_slots_test)
+
+    # settings.ini written and read back (FrontendSettings, src/ui/frontend.cpp)
+    add_executable(settings_test tests/settings_test.cpp src/ui/frontend.cpp src/ui/splash_video.cpp)
+    target_include_directories(settings_test PRIVATE src/ui third_party/stb)
+    add_test(NAME settings COMMAND settings_test)
+    # a screen position into the gun board's values, wide sides and reload (Model2Board::aim)
+    add_executable(gun_aim_test tests/gun_aim_test.cpp src/runtime/model2_board.cpp src/runtime/model2_tgp.cpp src/runtime/mb86233.cpp)
+    target_include_directories(gun_aim_test PRIVATE src/runtime)
+    add_test(NAME gun_aim COMMAND gun_aim_test)
+    # MUSIC and EFFECTS apart: which sound board each command goes to (SoundHost::route)
+    add_executable(sound_split_test tests/sound_split_test.cpp src/audio/sound_host.cpp $<TARGET_OBJECTS:sound>)
+    target_include_directories(sound_split_test PRIVATE src/audio src/runtime ${MUSASHI_DIR} ${MUSASHI_GEN})
+    add_test(NAME sound_split COMMAND sound_split_test)
+    # the window's sound: peaks brought down smoothly, not cut flat (src/audio/limiter.h)
+    add_executable(limiter_test tests/limiter_test.cpp)
+    add_test(NAME limiter COMMAND limiter_test)
+    # the wide HUD's corners and the MSAA samples (wide_hud.h, msaa.h)
+    add_executable(picture_test tests/picture_test.cpp)
+    add_test(NAME picture COMMAND picture_test)
+    # F9 snapshots: chunks shared from frame to frame, the ring, the file and back (no ROM)
+    add_executable(snapshot_test tests/snapshot_test.cpp src/video/snapshot.cpp)
+    target_include_directories(snapshot_test PRIVATE src/video)
+    add_test(NAME snapshot COMMAND snapshot_test)
+
+    # the recompiled program against the interpreter, from the reset
+    add_test(NAME boot COMMAND ${CMAKE_COMMAND}
+        -DHARNESS=$<TARGET_FILE:i960_harness> -DGAME=$<TARGET_FILE:vcop2_headless>
+        -DDATA=${DATA_DIR} -DOUT=${CMAKE_BINARY_DIR}/boot_test -DSTEPS=30000000
+        -P ${CMAKE_SOURCE_DIR}/tests/compare_boot.cmake)
+    # the recompiled sound and geometry programs against their interpreters
+    add_test(NAME interpreters COMMAND ${CMAKE_COMMAND}
+        -DGAME=$<TARGET_FILE:vcop2_headless>
+        -DDATA=${DATA_DIR} -DOUT=${CMAKE_BINARY_DIR}/interp_test -DSTEPS=400000000
+        -P ${CMAKE_SOURCE_DIR}/tests/compare_interpreters.cmake)
+    # without the ROM's data both stop at once: ctest shows them as skipped, not passed
+    set_tests_properties(boot interpreters PROPERTIES SKIP_REGULAR_EXPRESSION "ROM data missing: skipped")
+endif()

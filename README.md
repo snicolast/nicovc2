@@ -1,2 +1,129 @@
-# nicovc2
-Virtua Cop 2 - PC Port
+<h1 align="center">Nico VC2</h1>
+
+<p align="center">
+  <b>An unofficial, fan-made recompilation of the 1995 arcade game Virtua Cop 2.</b><br>
+  Not an emulator: the original program, recompiled to C++ on your own PC from your own copy, with a modern Vulkan renderer.
+</p>
+
+> [!IMPORTANT]
+> **Unofficial fan project.** Not affiliated with, endorsed or sponsored by SEGA. Nothing from the
+> original game is in this repository: no ROM, no code, no graphics, music or voices. To play you
+> need your own copy of the arcade game (`vcop2.zip`), and the game is built from it on your PC.
+
+<p align="center">
+  <a href="https://www.youtube.com/@snicolast"><img src="https://img.shields.io/badge/YouTube-@snicolast-red?logo=youtube&logoColor=white" alt="YouTube: snicolast"></a>
+  <a href="https://buymeacoffee.com/snicolast8u"><img src="https://img.shields.io/badge/Buy_me_a_coffee-snicolast8u-FFDD00?logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
+</p>
+
+<p align="center">
+  <img src="res/menu/logo.png" alt="Nico VC2" width="360">
+</p>
+
+> [!NOTE]
+> **Early preview.** The three stages play from start to end, by one or two players, with the
+> port's own renderer, menu and options. More of the enhanced picture options are on the way: the
+> menu shows them as COMING SOON until they are done.
+
+## What you get
+
+- **True widescreen**, 16:9, 21:9 and 32:9, not stretched: more of each street at the sides, and the HUD at the corners.
+- **Smooth motion**: the 3D is also drawn between the game's own frames, at 120 / 144 Hz and above (OPTIONS > DISPLAY > MOTION).
+- **Sun light and shadows**, **HDR lighting** and **bloom** on the explosions, lights and glass.
+- **HD HUD**, redrawn for this port, and smooth edges on trees, fences and signs (CUTOUT EDGES).
+- **Sharp picture** at any resolution: MSAA or FXAA, texture filtering, sharpen, saturation and gamma.
+- **Light guns**: Sinden and any other gun that works as a mouse, over the whole picture, wide sides included. A shot off the screen reloads, as on the cabinet.
+- **Two players**: a second mouse or light gun, or gamepads, join in as player 2.
+- **Arcade sound**, with the music and the effects on volumes of their own.
+- **PC EDITION or ARCADE ORIGINAL**: the new menus and graphics, or the cabinet as it was, from the SEGA logo and the attract.
+
+## ⚠️ ROM not included
+
+You need your own **`vcop2.zip`** (MAME's `vcop2` set, Sega Model 2A-CRX, files like
+`epr-18524.12`). Nothing from it is in this repository, and other versions will not work. The
+chips are found by their CRC, so the names inside the zip do not matter; the build says which
+ones are missing.
+
+## Install
+
+You need Windows 10/11 (64-bit) and a GPU with a Vulkan 1.3 driver (most from 2016 on).
+
+1. Download this repository (**Code > Download ZIP**, or `git clone`) and put your `vcop2.zip` in its folder.
+2. Run **`install.bat`**. It installs what the build needs if it is missing (Python and the C++
+   tools of Visual Studio, with winget), then builds the game from your `vcop2.zip`.
+3. Run **`VirtuaCop2.exe`**.
+
+With Python and Visual Studio already installed, `build.bat [path to vcop2.zip]` is enough.
+
+### Update
+
+`git pull` (or download the repository again over the old one) and run `build.bat`. Your ROM,
+settings and high scores are kept.
+
+## Controls
+
+| | Player 1 | Player 2 |
+|---|---|---|
+| Aim | Mouse or light gun, or a gamepad's left stick | Second mouse or light gun, a gamepad, or the arrow keys |
+| Shoot | Left button, or A / RT | Right Ctrl |
+| Reload | Right button, or B / LT, or shoot off the screen | Right Shift |
+| Coin + start | 5, then 1 (a gamepad's START does both) | 6, then 2 |
+| Pause | Esc, or the gamepad's START / BACK | |
+
+**PLAY** puts a credit in and starts. While one plays, a shot from a second mouse or light gun, or
+START on another gamepad, joins in as player 2. **OPTIONS > CONTROLS > GUN TEST** shows every mouse
+and gun Windows sees: fire player 1's gun and then player 2's there to keep them as those
+players' guns.
+
+F11 toggles fullscreen and F2 is the cabinet's test button (its settings menu: 9 moves, F2
+confirms). Everything else is in **Options**, kept in `settings.ini` next to the game.
+
+## Performance
+
+Running slow? In OPTIONS, try these in order:
+
+- **DISPLAY > MOTION: ORIGINAL** (the game's own 60 frames, none drawn between them).
+- **GRAPHICS > SUN SHADOWS: OFF**, then **BLOOM: OFF**.
+- **DISPLAY > ANTI-ALIASING: FXAA**, or fewer MSAA samples, or a lower 3D resolution.
+
+## More
+
+- Command-line options: `--aspect auto|32:9|21:9|16:9|4:3` for one run, `--no-menu` straight
+  to the cabinet's own screens, `--one-mouse` without a second mouse. More in [the window page](docs/window.md).
+- **Your own HUD**: `--dump-hud` writes the HUD the game shows as sheets in `out\hud\`; a repainted
+  sheet in `textures\hud\` with its `.txt` replaces it. The `.txt` holds only hashes: the game
+  reads the pixels from your own ROM. See [the picture](docs/video.md).
+- **Graphics problem?** F9 saves a snapshot of the second before and after in `out\snap\`: attach
+  it to an issue.
+- **Linux**: Python 3.10, CMake, Ninja and a C++20 compiler, then
+  `python3 tools/romtool.py vcop2.zip data`, `bash tools/build.sh` and `./build/cmake/VirtuaCop2`.
+- [How it works](docs/ARCHITECTURE.md): the hardware and the three recompilers (the i960 program,
+  the geometry processor's and the sound board's 68000), with a page each for the
+  [recompilers](docs/recompilers.md), the [picture](docs/video.md), the [sound](docs/sound.md) and
+  the [window, controls and menu](docs/window.md).
+- Other recompiled arcade games: [Sega Rally 2](https://github.com/snicolast/SegaRally2Native),
+  [The Lost World](https://github.com/snicolast/LostWorldNative) and
+  [Star Wars Trilogy](https://github.com/snicolast/StarWarsTrilogyNative).
+
+## Support
+
+If you enjoy the port and want to help with the time and tools behind it, you can buy me a coffee.
+Entirely optional: it supports the work on this project, not the game, which belongs to Sega.
+
+<a href="https://buymeacoffee.com/snicolast8u"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="50"></a>
+
+## License
+
+The code in this repository is under the [MIT License, with additional terms](LICENSE). The
+libraries and fonts in `third_party/` keep their own licenses, and so do the parts taken from MAME
+(BSD-3-Clause, named in each file). The gamepad button pictures in `res/pad/` are
+[Controller Input Icons](https://opengameart.org/content/controller-input-icons) by ElDuderino (CC0).
+The game itself (ROM, code, data, music and voices) is not included and stays the property of its
+owners: you need your own copy of `vcop2.zip`.
+
+**No prebuilt downloads.** The license does not allow anyone to share a compiled build of this
+port, a ROM, or anything made from one. I have never published any of them: everyone builds the
+game themselves from their own `vcop2.zip`. Any ready-to-play download you find elsewhere is
+not from me, breaks the license, and is at your own risk.
+
+<sub>A fan project for personal use, not affiliated with or endorsed by SEGA. Virtua Cop is a
+trademark of SEGA.</sub>

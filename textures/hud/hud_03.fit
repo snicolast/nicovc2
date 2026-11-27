@@ -1,0 +1,13 @@
+# where the pieces of hud_03.png were found (the game makes this file again when the picture or its .txt changes)
+key cdc06bcd63d42298
+count 3 22
+shape 0 3f83381d c1200000 bf800000
+shape 1 3f8291d1 41200000 00000000
+shape 2 3f8291d1 40e00000 40000000
+shape 3 3f85288d 41200000 40000000
+shape 4 3f8147ae 3f800000 3f800000
+shape 6 3f8147ae c0000000 3f800000
+shape 7 3f83d70a 40800000 c0400000
+shape 8 3f8291d1 41000000 c0000000
+shape 9 3f85288d c0000000 c0800000
+shape 20 3f83d70a c0800000 00000000
