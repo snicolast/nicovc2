@@ -657,6 +657,12 @@ void Frontend::select(int index) {
     selected_ = index;
 }
 
+// ANTI-ALIASING's values in their order (only the modes this build has, OFF always)
+static const int AA_ORDER[FrontendSettings::Aa::COUNT] = {
+    FrontendSettings::Aa::OFF, FrontendSettings::Aa::FXAA, FrontendSettings::Aa::MSAA, FrontendSettings::Aa::DLAA,
+    FrontendSettings::Aa::DLSS_QUALITY, FrontendSettings::Aa::DLSS_BALANCED, FrontendSettings::Aa::DLSS_PERFORMANCE,
+    FrontendSettings::Aa::DLSS_ULTRA};
+
 void Frontend::activate(const Item& it, int dir) {
     dirty_ = true;
     FrontendSettings::Look& g = settings.cur();
@@ -674,14 +680,13 @@ void Frontend::activate(const Item& it, int dir) {
         if (has.widescreen) g.aspect = (g.aspect + dir + FrontendSettings::ASPECT_COUNT) % FrontendSettings::ASPECT_COUNT;
         push(Action::SettingsChanged);
         break;
-    case OPT_AA: {   // only the modes this build has (OFF always), in this order
+    case OPT_AA: {   // (AA_ORDER)
         using Aa = FrontendSettings::Aa;
-        static const int ORDER[Aa::COUNT] = {Aa::OFF, Aa::FXAA, Aa::MSAA, Aa::DLAA, Aa::DLSS_QUALITY, Aa::DLSS_BALANCED, Aa::DLSS_PERFORMANCE, Aa::DLSS_ULTRA};
         int at = 0;
-        while (at < Aa::COUNT && ORDER[at] != std::clamp(g.aa, 0, Aa::COUNT - 1)) at++;
+        while (at < Aa::COUNT && AA_ORDER[at] != std::clamp(g.aa, 0, Aa::COUNT - 1)) at++;
         for (int k = 0; k < Aa::COUNT; k++) {
             at = (at % Aa::COUNT + dir + Aa::COUNT) % Aa::COUNT;
-            g.aa = ORDER[at];
+            g.aa = AA_ORDER[at];
             if (aa_available(g.aa)) break;
         }
         push(Action::SettingsChanged);
@@ -722,8 +727,10 @@ void Frontend::activate(const Item& it, int dir) {
         break;
     case OPT_RESOLUTION: {
         if (settings.display_mode == FrontendSettings::Mode::BORDERLESS || resolutions.empty()) break;
-        int n = int(resolutions.size()), i = resolution_index();   // the next mode of the monitor's list from the chosen one
-        drop_pick((i + dir + n) % n);
+        int n = int(resolutions.size()), i = (resolution_index() + dir + n) % n;   // the next mode of the monitor's list
+        settings.res_w = resolutions[size_t(i)].first;   // applied at once
+        settings.res_h = resolutions[size_t(i)].second;
+        push(Action::DisplayChanged);
         break;
     }
     case OPT_VSYNC: settings.vsync = !settings.vsync; push(Action::SettingsChanged); break;
@@ -837,10 +844,9 @@ bool Frontend::key(MenuKey k) {
     int n = int(list.size());
     if (n == 0) return true;
     selected_ = std::clamp(selected_, 0, n - 1);
-    if (screen_ == Screen::Options && k == MenuKey::Enter && list[selected_].id == OPT_RESOLUTION && list[selected_].enabled) {
-        open_drop();   // RESOLUTION: Enter opens its list
+    if (screen_ == Screen::Options && k == MenuKey::Enter && list[selected_].id > OPT_FIRST && list[selected_].enabled &&
+        open_drop(list[selected_].id))   // its list
         return true;
-    }
     bool option_row = list[selected_].id > OPT_FIRST || debug_choice(list[selected_].id);
     bool tabs_row = list[selected_].id == TABS;
     if (screen_ == Screen::Options) switch (k) {
@@ -892,10 +898,11 @@ void Frontend::click(int x, int y) {
         if (!gun_step_ && back_rect_.has(x, y)) back();
         return;
     }
-    if (drop_open_) {   // a resolution, or away from the list: closed
+    if (drop_open_) {   // a value, or away from the list: closed
         for (int k = 0; k < int(drop_rects_.size()); k++)
-            if (drop_rects_[k].has(x, y)) { drop_pick(int(resolutions.size()) - 1 - (drop_top_ + k)); return; }
+            if (drop_rects_[k].has(x, y)) { drop_pick(drop_top_ + k); return; }
         drop_open_ = false;
+        drop_.clear();
         dirty_ = true;
         return;
     }
@@ -908,23 +915,25 @@ void Frontend::click(int x, int y) {
     mouse_move(x, y);
     auto list = items();
     if (hovered_ < 0 || hovered_ >= int(list.size()) || !list[hovered_].enabled) return;
-    if (list[hovered_].id == OPT_RESOLUTION && screen_ == Screen::Options) {   // its list
-        select(hovered_);
-        open_drop();
-        return;
-    }
     if (list[hovered_].id == TABS) {   // the section under the pointer
         for (int t = 0; t < int(tab_rects_.size()); t++)
             if (tab_rects_[t].has(x, y)) set_tab(t);
         return;
     }
-    // Option rows: a click on the value side goes down left of the middle of the
-    // value and up right of it (the arrows); on the label it steps up and wraps around
-    int dir = +1;
-    if (hovered_ < int(values_.size()) && values_[hovered_].left >= 0 && x >= values_[hovered_].left)
-        dir = x < values_[hovered_].middle ? -1 : +1;
-    else wrap_ = true;
-    activate(list[hovered_], dir);
+    // Option rows: the arrows step down and up; anywhere else the list of values
+    // opens (a row without one steps up and wraps around)
+    int dir = 0;
+    if (hovered_ < int(values_.size()) && values_[hovered_].left >= 0) {
+        const ValueArea& v = values_[size_t(hovered_)];
+        if (x >= v.left && x < v.value) dir = -1;
+        else if (x >= v.right) dir = +1;
+    }
+    if (dir == 0 && screen_ == Screen::Options && list[hovered_].id > OPT_FIRST) {
+        select(hovered_);
+        if (open_drop(list[hovered_].id)) return;
+    }
+    wrap_ = dir == 0;
+    activate(list[hovered_], dir == 0 ? +1 : dir);
     wrap_ = false;
 }
 
@@ -955,7 +964,7 @@ std::vector<Frontend::Action> Frontend::take_actions() {
     return a;
 }
 
-// ---- RESOLUTION's list ----
+// ---- A setting's list of values ----
 
 int Frontend::resolution_index() const {
     int n = int(resolutions.size());
@@ -970,33 +979,115 @@ int Frontend::resolution_index() const {
     return best;
 }
 
-void Frontend::open_drop() {
-    if (resolutions.empty()) return;
-    int n = int(resolutions.size());
-    drop_sel_ = n - 1 - resolution_index();   // (the list is largest first)
-    drop_top_ = 0;
-    drop_open_ = true;
-    dirty_ = true;
+bool Frontend::first_value(Id id) {
+    FrontendSettings& s = settings;
+    FrontendSettings::Look& g = s.cur();
+    switch (id) {
+    case OPT_EXPERIENCE: s.experience = 0; break;
+    case OPT_DISPLAY: s.display_mode = FrontendSettings::Mode::WINDOW; break;
+    case OPT_ASPECT: g.aspect = FrontendSettings::AspectId::AUTO; break;
+    case OPT_VSYNC: s.vsync = true; break;
+    case OPT_SCALE: g.scale_3d = 0; break;
+    case OPT_MOTION: g.motion = true; break;
+    case OPT_FILTER: g.smooth = true; break;
+    case OPT_AA: g.aa = AA_ORDER[0]; break;
+    case OPT_MSAA: g.msaa = 2; break;
+    case OPT_SAT: g.saturation = 0; break;
+    case OPT_GAMMA: g.gamma = 50; break;
+    case OPT_SHARPEN: g.sharpen = true; break;
+    case OPT_SUN: g.sun = true; break;
+    case OPT_SHADOWS: g.shadows = true; break;
+    case OPT_HDR: g.hdr = true; break;
+    case OPT_AO: g.ao = true; break;
+    case OPT_BLOOM: g.bloom = 0; break;
+    case OPT_RT: g.ray_tracing = 0; break;
+    case OPT_REFLECT: g.reflections = true; break;
+    case OPT_HUD: g.hd_hud = true; break;
+    case OPT_FLASH: g.shot_flash = true; break;
+    case OPT_ALPHA: g.alpha_blending = true; break;
+    case OPT_CUTOUTS: g.cutouts = true; break;
+    case OPT_VOLUME: s.volume = 0; break;
+    case OPT_MUSIC: s.music = 0; break;
+    case OPT_EFFECTS: s.effects = 0; break;
+    case OPT_PAD_PLAYER: s.pad_player = 0; break;
+    case OPT_MICE: s.mice = true; break;
+    case OPT_CROSSHAIR: s.crosshair = true; break;
+    case OPT_PAD_SPEED: s.pad_speed = 1; break;
+    default: return false;   // GAMEPAD shows what is plugged in, GUN TEST opens a page
+    }
+    return true;
 }
 
-void Frontend::drop_pick(int i) {   // i: into resolutions (smallest first)
+bool Frontend::open_drop(Id id) {
+    auto value_of = [&] {   // the row's value as its row shows it
+        for (const Item& it : items())
+            if (it.id == id) return it.value;
+        return std::wstring();
+    };
+    drop_.clear();
+    drop_in_use_ = -1;
+    if (id == OPT_RESOLUTION) {
+        if (settings.display_mode == FrontendSettings::Mode::BORDERLESS || resolutions.empty()) return false;
+        int n = int(resolutions.size());
+        for (int k = 0; k < n; k++) {   // largest first
+            const auto& r = resolutions[size_t(n - 1 - k)];
+            DropEntry e{std::to_wstring(r.first) + L" x " + std::to_wstring(r.second), settings};
+            e.s.res_w = r.first;
+            e.s.res_h = r.second;
+            drop_.push_back(e);
+        }
+        drop_in_use_ = n - 1 - resolution_index();
+        drop_action_ = Action::DisplayChanged;
+    } else {   // stepped up from its first value until a value comes again
+        const FrontendSettings keep = settings;
+        const std::wstring now = value_of();
+        std::vector<Action> pushed;
+        pushed.swap(actions_);
+        const bool wrap = wrap_;
+        wrap_ = false;   // (the ends of VOLUME and the like stop the list)
+        if (first_value(id))
+            for (int k = 0; k < 64; k++) {
+                std::wstring v = value_of();
+                if (v.empty() || std::any_of(drop_.begin(), drop_.end(), [&](const DropEntry& e) { return e.label == v; })) break;
+                if (v == now) drop_in_use_ = int(drop_.size());
+                drop_.push_back({v, settings});
+                activate(Item{id}, +1);
+            }
+        wrap_ = wrap;
+        drop_action_ = actions_.empty() ? Action::SettingsChanged : actions_.back();
+        actions_.swap(pushed);
+        settings = keep;
+    }
+    if (drop_.size() < 2) {
+        drop_.clear();
+        return false;
+    }
+    drop_id_ = id;
+    drop_sel_ = std::max(drop_in_use_, 0);
+    drop_top_ = 0;
+    drop_open_ = dirty_ = true;
+    return true;
+}
+
+void Frontend::drop_pick(int i) {   // applied at once
     drop_open_ = false;
     dirty_ = true;
-    if (i < 0 || i >= int(resolutions.size())) return;
-    settings.res_w = resolutions[size_t(i)].first;   // applied at once
-    settings.res_h = resolutions[size_t(i)].second;
-    push(Action::DisplayChanged);
+    if (i >= 0 && i < int(drop_.size()) && i != drop_in_use_) {
+        settings = drop_[size_t(i)].s;
+        push(drop_action_);
+    }
+    drop_.clear();
 }
 
 bool Frontend::drop_key(MenuKey k) {
-    int n = int(resolutions.size());
+    int n = int(drop_.size());
     switch (k) {
     case MenuKey::Up: drop_sel_ = (drop_sel_ + n - 1) % n; break;
     case MenuKey::Down: drop_sel_ = (drop_sel_ + 1) % n; break;
     case MenuKey::PageUp: drop_sel_ = std::max(0, drop_sel_ - 8); break;
     case MenuKey::PageDown: drop_sel_ = std::min(n - 1, drop_sel_ + 8); break;
-    case MenuKey::Enter: drop_pick(n - 1 - drop_sel_); return true;
-    case MenuKey::Back: drop_open_ = false; break;
+    case MenuKey::Enter: drop_pick(drop_sel_); return true;
+    case MenuKey::Back: drop_open_ = false; drop_.clear(); break;
     default: return true;
     }
     dirty_ = true;
@@ -1015,11 +1106,12 @@ std::wstring title_case(const wchar_t* s) {   // DISPLAY -> Display
 }
 }  // namespace
 
+// Over the description panel: the row's name, its values, the one in use marked
 void Frontend::draw_drop() {
     auto U = [&](float v) { return int(v * u_ + 0.5f); };
     MenuRect pr = panel_rect_;
     if (pr.right <= pr.left) return;
-    int n = int(resolutions.size()), row = U(44), head = U(64);
+    int n = int(drop_.size()), row = U(44), head = U(64);
     int x0 = pr.left, x1 = pr.right, y0 = pr.top;
     int shown = std::max(1, std::min(n, int((pr.bottom - y0 - head - U(16)) / row)));
     if (drop_sel_ < drop_top_) drop_top_ = drop_sel_;
@@ -1028,16 +1120,16 @@ void Frontend::draw_drop() {
     fill(x0, y0, x1, pr.bottom, PANEL, 1);   // (the whole panel: its description must not show through)
     frame(x0, y0, x1, y1, std::max(1, U(1)), PAGE_LINE, 1);
     light_bar((x0 + x1) / 2, y0, (x1 - x0) / 2, std::max(2, U(4)));
-    text(ROW_MEDIUM, U(22), L"RESOLUTION", x0 + U(28), y0 + U(22), 0, {GROUP, GROUP});
+    std::wstring title;
+    for (const Item& it : items())
+        if (it.id == drop_id_) title = it.label;
+    text(ROW_MEDIUM, U(22), title, x0 + U(28), y0 + U(22), 0, {GROUP, GROUP});
     drop_rects_.clear();
-    const int chosen = n - 1 - resolution_index();
     for (int k = 0; k < shown && drop_top_ + k < n; k++) {
         int i = drop_top_ + k, y = y0 + head + k * row;
-        const auto& r = resolutions[size_t(n - 1 - i)];
-        bool sel = i == drop_sel_, in_use = i == chosen;
+        bool sel = i == drop_sel_, in_use = i == drop_in_use_;
         if (sel) ribbon(x0 + U(24), y, x1 - U(12), y + row, row * 40 / 100, 0.45f, 0.75f, U(6), U(5), 1);
-        std::wstring label = std::to_wstring(r.first) + L" x " + std::to_wstring(r.second);
-        text(ROW, U(30), label, x0 + U(52), y + row / 2 - U(30) * 75 / 100, 0,
+        text(ROW, U(30), drop_[size_t(i)].label, x0 + U(52), y + row / 2 - U(30) * 75 / 100, 0,
              sel ? Style{GOLD_TOP, GOLD_BOTTOM, 0, 0, 1, U(2)} : Style{PAGE_TEXT, PAGE_TEXT, 0, 0, 1, U(2)});
         if (in_use) text(ROW_MEDIUM, U(18), L"IN USE", x1 - U(28), y + row / 2 - U(10), 2, {GROUP, GROUP});
         drop_rects_.push_back({x0, y, x1, y + row});
@@ -1542,7 +1634,7 @@ void Frontend::draw_side_menu(const std::vector<Item>& list) {
         if (sel && it.enabled && !gliding_)   // the sight on the chosen one, once the band is there
             sight(ix - tw - U(hero ? 52.0f : 40.0f), y + sp / 2, U(hero ? 20.0f : 14.0f), 0.95f);
         hit_.push_back({band0, y, band1, y + sp});
-        values_.push_back({-1, 0});
+        values_.push_back({-1, 0, 0});
         y += sp;
         if (sel) {   // its description right under it, the entries below move down
             y += U(4);
@@ -1608,7 +1700,7 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
     }
 
     hit_.assign(size_t(n), MenuRect{});
-    values_.assign(size_t(n), ValueArea{-1, 0});
+    values_.assign(size_t(n), ValueArea{-1, 0, 0});
 
     // The sections, one under the other; the open one on a blue band
     const int sec_h = U(92);
@@ -1732,7 +1824,7 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
             triangle(right + U(13), cy, U(14), +1, GOLD_BOTTOM, 1);
         }
         hit_[1 + k] = {rows_x0 - U(18), y, rows_x1 + U(4), y + row_h};
-        values_[1 + k] = {vx0 - U(40), (vx0 + right) / 2};
+        values_[1 + k] = {vx0 - U(40), vx0 - U(4), right + U(2)};
         y += row_h;
         last_shown = k;
     }
@@ -1790,6 +1882,7 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
         ? std::vector<Key>{{L"LS", nullptr, L"SELECT / CHANGE"}, {L"LB", nullptr, L""}, {L"RB", nullptr, L"SECTION"}, {L"B", nullptr, L"BACK"}}
         : std::vector<Key>{{nullptr, L"UP / DOWN", L"SELECT"}, {nullptr, L"LEFT / RIGHT", L"CHANGE"},
                            {nullptr, L"Q / E", L"SECTION"}, {nullptr, L"ESC", L"BACK"}};
+    keys.insert(keys.begin() + (pad_prompts ? 1 : 2), pad_prompts ? Key{L"A", nullptr, L"LIST"} : Key{nullptr, L"ENTER", L"LIST"});
     int kh = U(34), kx = mx;
     for (const Key& k : keys) prompt(kx, h - U(38) - kh / 2, kh, k.pad, k.key, k.what);
 }

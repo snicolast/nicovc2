@@ -82,6 +82,9 @@ int main(int argc, char** argv) {
     fe.key(MenuKey::Back);
     for (int k = 0; k < 5; k++) fe.key(MenuKey::Down);
     shot(fe, "display_aa");          // ANTI-ALIASING: MSAA
+    fe.key(MenuKey::Enter);
+    shot(fe, "display_aa_list");     // its values over the description, MSAA in use
+    fe.key(MenuKey::Back);
     fe.key(MenuKey::Down);
     fe.key(MenuKey::Right);
     shot(fe, "display_msaa");        // MSAA SAMPLES: 8X
@@ -99,6 +102,9 @@ int main(int argc, char** argv) {
     for (int k = 0; k < 9; k++) fe.key(MenuKey::Up);
     fe.key(MenuKey::TabNext);
     shot(fe, "audio");
+    fe.key(MenuKey::Enter);
+    shot(fe, "audio_volume_list");   // VOLUME: 0 to 10
+    fe.key(MenuKey::Back);
     fe.key(MenuKey::TabNext);
     fe.key(MenuKey::Down);
     fe.key(MenuKey::Down);
