@@ -51,10 +51,16 @@ struct Model2Video
    * down) and comes back reaching the 4:3 screen has still shown */
   static constexpr uint32_t EXTRA_SHOWN = 8;
   std::unordered_map<uint32_t, uint32_t> m_extra_shown;
-  /* this list's extra objects cut to the sides until the list is whole (judge_aside): which one,
-   * its polygons (the copies for the other side too), the 4:3 screen across */
-  struct Judged { uint32_t id; u32 first, end; float left43, right43; };
+  /* this list's extra objects cut to the sides, judged once the list is whole (judge_aside):
+   * which one, its polygons (the copies for the other side too), the 4:3 screen across, whether
+   * it was kept as one that showed beside it (else it waits for the judgement) and whether the
+   * game's own list had it the frame before */
+  struct Judged { uint32_t id; u32 first, end; float left43, right43; bool kept, own; };
   std::vector<Judged> m_extra_judged;
+  /* the ones refused (judge_aside: seen against the sky on the 4:3 screen) and the last list each
+   * was sent in; one not sent for EXTRA_FORGOTTEN lists is forgotten */
+  static constexpr uint32_t EXTRA_FORGOTTEN = 60;
+  std::unordered_map<uint32_t, uint32_t> m_extra_refused;
   uint32_t m_extra_list = 0;
   uint64_t m_extra_kept = 0, m_extra_left = 0, m_extra_sides = 0;   /* objects, for tests */
   /* SUN shadows: the extra scenery the game's own list had (screen::EXTRA_WAS_OWN once) and the
