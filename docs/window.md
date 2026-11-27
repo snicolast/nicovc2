@@ -184,7 +184,7 @@ reflections) is shown greyed as COMING SOON until it exists. HD HUD shows NO PAC
 pack is in `textures/hud` ([the picture](video.md#hd-hud-srcvideohud_packh)). ALPHA
 BLENDING (ON or OFF, [the picture](video.md#3d-on-the-gpu-srcvideovk_rendererh-srcvideoshaders))
 needs the GPU. ANTI-ALIASING cycles OFF,
-FXAA, MSAA (then DLAA and DLSS when they exist). MSAA SAMPLES (`Look::msaa`, key `msaa`, as Lost
+FXAA, MSAA (then DLAA and DLSS when they exist); FXAA is the first start's, a saved `aa` keeps its own. MSAA SAMPLES (`Look::msaa`, key `msaa`, as Lost
 World's) picks 2X, 4X or 8X among the counts the card allows (lavapipe has only 4X); how they
 are drawn is in [the picture](video.md#3d-on-the-gpu-srcvideovk_rendererh-srcvideoshaders).
 
