@@ -392,7 +392,13 @@ private:
    * falls). m_caster_in: how much each one of this list casts, by key, 0 to 1 */
   static constexpr float CASTER_FADE = 20.f;
   std::unordered_map<uint64_t, float> m_caster_in;
-  struct GoneCaster { float w[4][3]; u8 window, corners; float in; };
+  /* SUN indoors: how much each caster of this list is not the ceiling (lamp_cast), by key, going
+   * from none to all over LAMP_FADE lists at the most; followed out of doors too, ready when the
+   * lamps come */
+  static constexpr float LAMP_FADE = 40.f;
+  std::unordered_map<uint64_t, float> m_lamp_in;
+  float lamp_cast(const float (*c)[3], int corners) const;
+  struct GoneCaster { float w[4][3]; u8 window, corners; float in, lamp; };
   std::vector<GoneCaster> m_casters_gone;
   void fade_casters();
   /* SUN indoors: inside the game's buildings, stations and trains, the game's own light and none
@@ -416,9 +422,12 @@ private:
   float roof_over(float ahead) const;
   /* SUN indoors with SUN SHADOWS: the shadows of the ceiling's lamps, a light fixed in the world
    * LAMP_ELEVATION degrees up (m_lamp_now: towards the scene, as m_sun_now); in their shadow a
-   * polygon keeps LAMP_SHADE of the game's light. LAMP_CEILING: how
-   * far over the eye (world units, about metres) a caster is the ceiling */
-  static constexpr float LAMP_ELEVATION = 70.f, LAMP_SHADE = 0.6f, LAMP_CEILING = 0.9f;
+   * polygon keeps LAMP_SHADE of the game's light. The ceiling, where the lamps are, casts none: a
+   * caster wholly higher over the eye than LAMP_CEILING_LOW (world units, about metres) casts less
+   * the higher it is, nothing from LAMP_CEILING (once all or nothing over 0.9: a stairway's
+   * sloping ceiling comes nearer the eye and goes farther again as the camera walks down the
+   * steps, and its shadow came and went over the whole landing at once) */
+  static constexpr float LAMP_ELEVATION = 70.f, LAMP_SHADE = 0.6f, LAMP_CEILING_LOW = 0.7f, LAMP_CEILING = 1.1f;
   /* going in: the sun's shadows whole while m_sun_share is over SUN_SHADOWS_WHOLE, the lamps' under
    * LAMPS_BELOW (and the game's dotted shadows with them) */
   static constexpr float SUN_SHADOWS_WHOLE = 0.4f, LAMPS_BELOW = 0.2f;
