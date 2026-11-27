@@ -247,6 +247,12 @@ target_link_libraries(VirtuaCop2 PRIVATE SDL3::SDL3-static Threads::Threads ${CM
 # The logo's video at launch, played by Windows' media engine (src/ui/splash_video.cpp);
 # without its header (older MinGW) the picture is shown instead
 if(WIN32)
+    # The icon (res/app.rc, made by tools/make_icon.py) is compiled in a target of
+    # its own, so rc.exe gets none of the include folders and defines of the game:
+    # with all of them (and a long folder path) the rc.exe of older Windows SDKs
+    # (10.0.19041) stops with "fatal error RC1107: invalid usage" (Sega Rally 2's issue #9)
+    add_library(VirtuaCop2_res OBJECT res/app.rc)
+    target_sources(VirtuaCop2 PRIVATE $<TARGET_OBJECTS:VirtuaCop2_res>)
     target_link_libraries(VirtuaCop2 PRIVATE hid)   # GUN TEST: the devices' product names (src/runtime/raw_mice.cpp)
     include(CheckIncludeFileCXX)
     check_include_file_cxx(mfmediaengine.h HAVE_MFMEDIAENGINE)
