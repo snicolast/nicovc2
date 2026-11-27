@@ -19,6 +19,10 @@
   <img src="res/menu/logo.png" alt="Nico VC2" width="360">
 </p>
 
+<p align="center">
+  <img src="docs/img/chase.jpg" alt="The car chase of the first stage in true widescreen, with HDR lighting and bloom on the explosions" width="100%">
+</p>
+
 > [!NOTE]
 > **Early preview.** The three stages play from start to end, by one or two players, with the
 > port's own renderer, menu and options. More of the enhanced picture options are on the way: the
@@ -35,6 +39,17 @@
 - **Two players**: a second mouse or light gun, or gamepads, join in as player 2.
 - **Arcade sound**, with the music and the effects on volumes of their own.
 - **PC EDITION or ARCADE ORIGINAL**: the new menus and graphics, or the cabinet as it was, from the SEGA logo and the attract.
+
+<table>
+  <tr>
+    <td><img src="docs/img/pier.jpg" alt="The pier of the second stage: the ship, the helicopter and the sky over the wide sides"></td>
+    <td><img src="docs/img/street.jpg" alt="A street of the first stage, with the sun's light and shadows"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/img/aim.jpg" alt="Aiming at a gangster: the game's own lock-on sight with the HD HUD"></td>
+    <td><img src="docs/img/jewelry.jpg" alt="The jewellery's shot-up shop window, on the first stage"></td>
+  </tr>
+</table>
 
 ## ⚠️ ROM not included
 
@@ -86,6 +101,10 @@ players' guns.
 
 F11 toggles fullscreen and F2 is the cabinet's test button (its settings menu: 9 moves, F2
 confirms). Everything else is in **Options**, kept in `settings.ini` next to the game.
+
+<p align="center">
+  <img src="docs/img/menu.jpg" alt="The main menu: PLAY, OPTIONS and QUIT" width="80%">
+</p>
 
 ## Performance
 
