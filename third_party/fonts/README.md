@@ -8,5 +8,7 @@ License 1.1 (they may be redistributed with the program):
   (`OFL-Barlow.txt`). The game's name, the rows and descriptions of the options, the key help.
 - `ShareTechMono-Regular.ttf`: Share Tech Mono, by Carrois Type Design
   (`OFL-ShareTechMono.txt`). Keycaps and small print.
+- `Anton-Regular.ttf`: Anton, by Vernon Adams (`OFL-Anton.txt`). Only for `tools/make_icon.py`:
+  the "VC2" of the program's icon (`res/app.ico`), as in the other ports' icons.
 
 The program looks for this folder next to itself.
