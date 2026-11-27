@@ -19,6 +19,10 @@
   <img src="res/menu/logo.png" alt="Nico VC2" width="360">
 </p>
 
+<p align="center">
+  <img src="docs/img/stage1_freeway_fire.jpg" alt="Burning police cars on the highway, in true widescreen with HDR lighting and bloom on the explosions" width="100%">
+</p>
+
 > [!NOTE]
 > **Early preview.** The three stages play from start to end, by one or two players, with the
 > port's own renderer, menu and options. More of the enhanced picture options are on the way: the
@@ -35,6 +39,16 @@
 - **Two players**: a second mouse or light gun, or gamepads, join in as player 2.
 - **Arcade sound**, with the music and the effects on volumes of their own.
 - **PC EDITION or ARCADE ORIGINAL**: the new menus and graphics, or the cabinet as it was, from the SEGA logo and the attract.
+
+<table>
+  <tr>
+    <td><img src="docs/img/stage1_street_aim.jpg" alt="Aiming at a gangster: the game's own lock-on sight with the HD HUD"></td>
+    <td><img src="docs/img/stage2_harbor.jpg" alt="The helicopter by the ship at the pier, with the sky over the wide sides"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/img/stage1_car_chase.jpg" alt="The car chase through downtown, from the police car"></td>
+  </tr>
+</table>
 
 ## ⚠️ ROM not included
 
