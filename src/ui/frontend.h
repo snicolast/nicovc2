@@ -264,6 +264,8 @@ private:
     void sight(int cx, int cy, int r, float alpha);
     // The light bar of a patrol car: a red half and a blue half, lit in the middle of each
     void light_bar(int cx, int y, int half_w, int h);
+    // The early preview release: police tape across the main menu's top-left corner
+    void police_tape();
     std::vector<std::wstring> wrap(Family f, int px, const std::wstring& s, int max_w);
 
     struct Picture {

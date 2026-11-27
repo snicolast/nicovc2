@@ -40,6 +40,10 @@ constexpr uint32_t SIREN_RED = 0xE8281E, SIREN_BLUE = 0x2A6CF0;
 constexpr uint32_t SIGHT_RING = 0xFFE830, SIGHT_TICK = 0xF03020;
 constexpr uint32_t DEBUG_TOP = 0xFF8A7A, DEBUG_BOTTOM = 0xD8402E;   // DEBUG: red, not part of the game (as Star Wars Trilogy's)
 
+// The early preview release: police tape across the main menu's top-left
+// corner says so (Frontend::police_tape). false for the full release
+constexpr bool PREVIEW_RELEASE = true;
+
 double now_seconds() {
     using namespace std::chrono;
     return duration<double>(steady_clock::now().time_since_epoch()).count();
@@ -1360,6 +1364,66 @@ void Frontend::light_bar(int cx, int y, int half_w, int h) {
     }
 }
 
+// Police tape across the top-left corner, rising to the right: PREVIEW VERSION •
+// WORK IN PROGRESS over and over, black on yellow between two black lines, with
+// a soft shadow under it. 1080p sizes: 78 high, its middle at (165, 165), 38°
+void Frontend::police_tape() {
+    const float sn = 0.61566147f, cs = 0.78801075f;   // sin, cos of 38°
+    const float cx = 165 * u_, cy = 165 * u_, half = 39 * u_;
+    const float shadow_t = (7 * sn + 10 * cs) * u_, soft = 9 * u_;   // shadow 7 right, 10 down
+    const float line0 = half - 9 * u_, line1 = half - 6 * u_;          // the black lines, from the middle
+    static const std::wstring SEG = L"PREVIEW VERSION   •   WORK IN PROGRESS   •   ";
+    const int px = std::max(8, int(40 * u_ + 0.5f));
+    const Mask& m = mask(LOGO, px, SEG, 0);
+    if (m.a.empty() || m.text_w <= 0) return;
+    int ink0 = m.h, ink1 = 0;   // the letters' rows, centred across the tape
+    for (int j = 0; j < m.h; j++)
+        for (int i = 0; i < m.w; i++)
+            if (m.a[size_t(j) * m.w + i]) { ink0 = std::min(ink0, j); ink1 = std::max(ink1, j + 1); break; }
+    const float seg_w = float(m.text_w), mid = float(ink0 + ink1) * 0.5f;
+    // PREVIEW VERSION in the middle of the part on screen
+    const float s0 = 40 * u_ - float(measure(LOGO, px, L"PREVIEW VERSION")) * 0.5f;
+    auto letters = [&](float x, float y) {   // bilinear coverage of the mask at (x, y)
+        x -= 0.5f, y -= 0.5f;
+        const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
+        const float fx = x - float(x0), fy = y - float(y0);
+        auto at = [&](int i, int j) {
+            return i < 0 || j < 0 || i >= m.w || j >= m.h ? 0.0f : float(m.a[size_t(j) * m.w + i]);
+        };
+        return ((at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) +
+                (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy) / 255.0f;
+    };
+    // each row: from the tape's upper edge to the shadow's lower one
+    const float t0 = -half - 1, t1 = shadow_t + half + soft;
+    const int y_end = std::min(h_, int((t1 + cx * sn + cy * cs) / cs) + 2);
+    for (int y = 0; y < y_end; y++) {
+        const float fy = float(y) + 0.5f - cy;
+        const int xa = std::max(0, int(cx + (t0 - fy * cs) / sn) - 1);
+        const int xb = std::min(w_, int(cx + (t1 - fy * cs) / sn) + 2);
+        for (int x = xa; x < xb; x++) {
+            const float fx = float(x) + 0.5f - cx;
+            const float t = fx * sn + fy * cs;   // across, down the letters
+            const float ts = std::abs(t - shadow_t);
+            if (std::abs(t) > half + 1 && ts > half + soft) continue;
+            const float shade = std::clamp((half - ts) / soft + 0.5f, 0.0f, 1.0f);
+            if (shade > 0) blend(x, y, 0x000000, 0.5f * shade);
+            const float cov = std::clamp(half - std::abs(t) + 0.5f, 0.0f, 1.0f);
+            if (cov <= 0) continue;
+            const float at = std::abs(t);
+            float ink = std::clamp(std::min(at - line0, line1 - at) + 0.5f, 0.0f, 1.0f);
+            const float s = fx * cs - fy * sn;   // along, to the right of the letters
+            float u = std::fmod(s - s0, seg_w);
+            if (u < 0) u += seg_w;
+            const float ly = t + mid;
+            ink = std::max(ink, std::min(1.0f, letters(u + float(m.pad), ly) + letters(u - seg_w + float(m.pad), ly)));
+            // yellow, a little darker towards the edges as a band that bends
+            const float k = at / half;
+            const uint32_t yellow = (uint32_t(255 - 30 * k) << 16) | (uint32_t(210 - 30 * k) << 8) | uint32_t(30 - 10 * k);
+            blend(x, y, mix(yellow, 0x0E0E0E, ink), cov);
+        }
+    }
+}
+
 // A picture with transparency, area-averaged down to w x h at x0, y0
 void Frontend::sprite(const Picture& p, int x0, int y0, int w, int h) {
     if (p.w <= 0 || w <= 0 || h <= 0) return;
@@ -1983,6 +2047,7 @@ bool Frontend::draw(int w, int h, std::vector<uint32_t>& out) {
     if (screen_ == Screen::Pause) fill(0, 0, w, h, 0x000000, 0.45f);   // the frozen game further back
     shade_backdrop();
     draw_side_menu(list);
+    if (PREVIEW_RELEASE && screen_ == Screen::Main) police_tape();
     dirty_ = slide_from_ >= 0 || gliding_;   // moving: drawn again every refresh
     return true;
 }
