@@ -16,11 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="res/menu/logo.png" alt="Nico VC2" width="360">
-</p>
-
-<p align="center">
-  <img src="docs/img/stage1_freeway_fire.jpg" alt="Burning police cars on the highway, in true widescreen with HDR lighting and bloom on the explosions" width="100%">
+  <img src="docs/img/stage1_street_aim.jpg" alt="Aiming at a gangster in a street of the first stage: the game's own lock-on sight, in true widescreen with the HD HUD" width="100%">
 </p>
 
 > [!NOTE]
@@ -42,11 +38,8 @@
 
 <table>
   <tr>
-    <td><img src="docs/img/stage1_street_aim.jpg" alt="Aiming at a gangster: the game's own lock-on sight with the HD HUD"></td>
-    <td><img src="docs/img/stage2_harbor.jpg" alt="The helicopter by the ship at the pier, with the sky over the wide sides"></td>
-  </tr>
-  <tr>
-    <td colspan="2"><img src="docs/img/stage1_car_chase.jpg" alt="The car chase through downtown, from the police car"></td>
+    <td><img src="docs/img/stage2_harbor.jpg" alt="The helicopter by the ship at the harbor of the second stage"></td>
+    <td><img src="docs/img/stage1_car_chase.jpg" alt="The car chase through downtown, from the police car"></td>
   </tr>
 </table>
 
