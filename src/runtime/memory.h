@@ -22,6 +22,11 @@ bool bus_load(const char *program);
 void bus_reset_ram();
 uint32_t bus_read(uint32_t a, int bytes);
 void bus_write(uint32_t a, uint32_t data, int bytes);
+/* Per 64 KB page, its bytes when the whole page is plain ROM or RAM (written to only if RAM),
+ * nullptr when reading or writing there needs the map above. Set by bus_reset_ram; the
+ * recompiled program's reads and writes look here first (i960_rt.h) */
+extern const uint8_t *rt_read_page[0x10000];
+extern uint8_t *rt_write_page[0x10000];
 /* a 32-bit read of ROM or RAM that touches no device */
 uint32_t bus_peek32(uint32_t a);
 /* the RAMs: work RAM, buffer RAM, CPU control, the 2A-CRX board's, texture RAM 0 and 1, tile and

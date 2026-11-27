@@ -5,6 +5,7 @@
 #include <cstring>
 #include <algorithm>
 #include <iterator>
+#include <bit>
 
 #define BIT(x, n) (((x) >> (n)) & 1)
 
@@ -18,14 +19,8 @@ u16 PACK(s32 val)
 {
 	int const sign = BIT(val, 23);
 	u32 temp = (val ^ (val << 1)) & 0xFFFFFF;
-	int exponent = 0;
-	for (int k = 0; k < 12; k++)
-	{
-		if (temp & 0x800000)
-			break;
-		temp <<= 1;
-		exponent += 1;
-	}
+	// the leading zeros of the 24-bit temp, at most 12
+	int const exponent = std::min(12, std::countl_zero(temp << 8));
 	if (exponent < 12)
 		val = (val << exponent) & 0x3FFFFF;
 	else
@@ -75,28 +70,130 @@ void SCSPDSP::Step()
 {
 	if (Stopped)
 		return;
+	if (!Decoded)
+		Decode();
 
 	std::fill(std::begin(EFREG), std::end(EFREG), 0);
-
-#if 0
-	int dump=0;
-	FILE *f=nullptr;
-	if(dump)
-		f=fopen("dsp.txt","wt");
-#endif
 
 	s32 ACC = 0;    //26 bit
 	s32 MEMVAL = 0;
 	s32 FRC_REG = 0;    //13 bit
 	s32 Y_REG = 0;      //24 bit
 	u32 ADRS_REG = 0;  //13 bit
+	// kept in locals: the sound RAM written below could be any of these as far as the compiler knows
+	u32 const dec = DEC;
+	u32 const ring = RBL - 1, base = RBP << 12;
+	s32 *const temp = TEMP, *const mems = MEMS;
+	s32 const *const mixs = MIXS;
+	s16 const *const coef = this->COEF;
+	u16 const *const madrs = MADRS;
+	s16 *const efreg = EFREG;
+	u8 *const ram = space->ram;
+	u32 const mask = space->mask & ~1u;
+	s32 const exts0 = EXTS[0] << 8, exts1 = EXTS[1] << 8;
 
-	for (int step = 0; step < /*128*/LastStep; ++step)
+	int const steps = std::min(LastStep, BadStep);
+	Op const *op = Ops;
+	for (int step = 0; step < steps; ++step, ++op)
 	{
-		u16 *const IPtr = MPRO + (step * 4);
+		//INPUTS RW
+		u32 const IRA = op->IRA;
+		s32 INPUTS; // 24-bit
+		if (IRA <= 0x1f)
+			INPUTS = mems[IRA];
+		else if (IRA <= 0x2F)
+			INPUTS = mixs[IRA - 0x20] << 4;  //MIXS is 20 bit
+		else
+			INPUTS = IRA == 0x30 ? exts0 : exts1;  //EXTS is 16 bit
+		INPUTS = sext(INPUTS, 24);
 
-		//if (!IPtr[0] && !IPtr[1] && !IPtr[2] && !IPtr[3])
-			//break;
+		if (op->IWX != 0x3f)
+		{
+			mems[op->IWX] = MEMVAL;  // MEMVAL was selected in previous MRD
+			if (op->IWSAME)
+				INPUTS = MEMVAL;
+		}
+
+		//Operand sel
+		s32 const TR = sext(temp[(op->TRA + dec) & 0x7f], 24);
+		s32 B = op->BSEL ? ACC : TR; // 26-bit
+		B = ((B ^ op->NEG) - op->NEG) & op->KEEPB;
+		s32 const X = op->XSEL ? INPUTS : TR; // 24-bit
+
+		s32 Y;  //13 bit
+		switch (op->YSEL)
+		{
+			case 0: Y = FRC_REG; break;
+			case 1: Y = coef[op->COEF] >> 3; break;   //COEF is 16 bits
+			case 2: Y = (Y_REG >> 11) & 0x1fff; break;
+			default: Y = (Y_REG >> 4) & 0x0fff; break;
+		}
+		if (op->YRL)
+			Y_REG = INPUTS;
+
+		//Shifter
+		s32 SHIFTED;    //24 bit
+		switch (op->SHIFT)
+		{
+			case 0: SHIFTED = std::clamp<s32>(ACC, -0x00800000, 0x007fffff); break;
+			case 1: SHIFTED = std::clamp<s32>(ACC * 2, -0x00800000, 0x007fffff); break;
+			case 2: SHIFTED = sext(ACC * 2, 24); break;
+			default: SHIFTED = sext(ACC, 24); break;
+		}
+
+		//ACCUM
+		Y = sext(Y, 13);
+		s64 const v = (s64(X) * s64(Y)) >> 12;
+		ACC = int(v + B);
+
+		if (op->TWT)
+			temp[(op->TWA + dec) & 0x7f] = SHIFTED;
+
+		if (op->FRCL)
+			FRC_REG = op->SHIFT == 3 ? SHIFTED & 0x0fff : (SHIFTED >> 11) & 0x1fff;
+
+		if (op->MRD || op->MWT) // memory only allowed on odd? DoA inserts NOPs on even
+		{
+			u32 ADDR = madrs[op->MASA];
+			if (!op->TABLE)
+				ADDR += dec;
+			ADDR += ADRS_REG & 0x0FFF & op->ADREB;
+			ADDR += op->NXADR;
+			ADDR &= op->TABLE ? 0xffff : ring;
+			ADDR = ((ADDR + base) << 1) & mask;
+			if (op->MRD)
+			{
+				u16 const w = u16(ram[ADDR] << 8 | ram[ADDR + 1]);
+				MEMVAL = op->NOFL ? w << 8 : UNPACK(w);
+			}
+			if (op->MWT)
+			{
+				u16 const w = op->NOFL ? u16(SHIFTED >> 8) : PACK(SHIFTED);
+				ram[ADDR] = u8(w >> 8);
+				ram[ADDR + 1] = u8(w);
+			}
+		}
+
+		if (op->ADRL)
+			ADRS_REG = op->SHIFT == 3 ? (SHIFTED >> 12) & 0xfff : INPUTS >> 16;
+
+		if (op->EWX != 16)
+			efreg[op->EWX] += SHIFTED >> 8;
+	}
+
+	if (steps < LastStep)  // an input that does not exist: MAME returns there
+		return;
+	--DEC;
+	std::fill(std::begin(MIXS), std::end(MIXS), 0);
+}
+
+void SCSPDSP::Decode()
+{
+	BadStep = 128;
+	for (int step = 0; step < 128; ++step)
+	{
+		u16 const *const IPtr = MPRO + (step * 4);
+		Op &op = Ops[step];
 
 		u32 const TRA   = (IPtr[0] >>  8) & 0x7f;
 		u32 const TWT   = (IPtr[0] >>  7) & 0x01;
@@ -128,165 +225,36 @@ void SCSPDSP::Step()
 		u32 const ADREB = (IPtr[3] >>  1) & 0x01;
 		u32 const NXADR = (IPtr[3] >>  0) & 0x01;
 
-		//operations are done at 24 bit precision
-#if 0
-		if (MASA)
-			int a=1;
-		if (NOFL)
-			int a=1;
-
-		//int dump=0;
-
-		if (f)
-		{
-#define DUMP(v) fprintf(f, " " #v ": %04X", v);
-			fprintf(f, "%d: ", step);
-			DUMP(ACC);
-			DUMP(SHIFTED);
-			DUMP(X);
-			DUMP(Y);
-			DUMP(B);
-			DUMP(INPUTS);
-			DUMP(MEMVAL);
-			DUMP(FRC_REG);
-			DUMP(Y_REG);
-			DUMP(ADDR);
-			DUMP(ADRS_REG);
-			fprintf(f, "\n");
-#undef DUMP
-		}
-#endif
-
-		//INPUTS RW
 		// colmns97 hits this
-		//assert(IRA < 0x32);
-		s32 INPUTS; // 24-bit
-		if (IRA <= 0x1f)
-			INPUTS = MEMS[IRA];
-		else if (IRA <= 0x2F)
-			INPUTS = MIXS[IRA - 0x20] << 4;  //MIXS is 20 bit
-		else if (IRA <= 0x31)
-			INPUTS = EXTS[IRA - 0x30] << 8;  //EXTS is 16 bit
-		else
-			return;
+		if (IRA > 0x31 && BadStep == 128)
+			BadStep = step;
 
-		INPUTS = sext(INPUTS, 24);
-
-		if (IWT)
-		{
-			MEMS[IWA] = MEMVAL;  // MEMVAL was selected in previous MRD
-			if (IRA == IWA)
-				INPUTS = MEMVAL;
-		}
-
-		//Operand sel
-		s32 B; // 26-bit
-		if (!ZERO)
-		{
-			if (BSEL)
-				B = ACC;
-			else
-				B = sext(TEMP[(TRA + DEC) & 0x7f], 24);
-			if (NEGB)
-				B = 0 - B;
-		}
-		else
-			B = 0;
-
-		s32 X; // 24-bit
-		if (XSEL)
-			X = INPUTS;
-		else
-			X = sext(TEMP[(TRA + DEC) & 0x7f], 24);
-
-		s32 Y = 0;  //13 bit
-		if (YSEL == 0)
-			Y = FRC_REG;
-		else if (YSEL == 1)
-			Y = this->COEF[COEF] >> 3;   //COEF is 16 bits
-		else if (YSEL == 2)
-			Y = (Y_REG >> 11) & 0x1fff;
-		else if (YSEL == 3)
-			Y = (Y_REG >> 4) & 0x0fff;
-
-		if (YRL)
-			Y_REG = INPUTS;
-
-		//Shifter
-		s32 SHIFTED = 0;    //24 bit
-		if (SHIFT == 0)
-			SHIFTED = std::clamp<s32>(ACC, -0x00800000, 0x007fffff);
-		else if (SHIFT == 1)
-			SHIFTED = std::clamp<s32>(ACC * 2, -0x00800000, 0x007fffff);
-		else if (SHIFT == 2)
-			SHIFTED = sext(ACC * 2, 24);
-		else if (SHIFT == 3)
-			SHIFTED = sext(ACC, 24);
-
-		//ACCUM
-		Y = sext(Y, 13);
-
-		s64 const v = (s64(X) * s64(Y)) >> 12;
-		ACC = int(v + B);
-
-		if (TWT)
-			TEMP[(TWA + DEC) & 0x7f] = SHIFTED;
-
-		if (FRCL)
-		{
-			if (SHIFT == 3)
-				FRC_REG = SHIFTED & 0x0fff;
-			else
-				FRC_REG = (SHIFTED >> 11) & 0x1fff;
-		}
-
-		if (MRD || MWT)
-		//if (0)
-		{
-			u32 ADDR = MADRS[MASA];
-			if (!TABLE)
-				ADDR += DEC;
-			if (ADREB)
-				ADDR += ADRS_REG & 0x0FFF;
-			if (NXADR)
-				ADDR++;
-			if (!TABLE)
-				ADDR &= RBL - 1;
-			else
-				ADDR &= 0xffff;
-			ADDR += RBP << 12;
-			ADDR <<= 1;
-			if (MRD && (step & 1)) //memory only allowed on odd? DoA inserts NOPs on even
-			{
-				if (NOFL)
-					MEMVAL = space->read_word(ADDR) << 8;
-				else
-					MEMVAL = UNPACK(space->read_word(ADDR));
-			}
-			if (MWT && (step & 1))
-			{
-				if (NOFL)
-					space->write_word(ADDR, SHIFTED >> 8);
-				else
-					space->write_word(ADDR, PACK(SHIFTED));
-			}
-		}
-
-		if (ADRL)
-		{
-			if (SHIFT == 3)
-				ADRS_REG = (SHIFTED >> 12) & 0xfff;
-			else
-				ADRS_REG = INPUTS >> 16;
-		}
-
-		if (EWT)
-			EFREG[EWA] += SHIFTED >> 8;
+		op.IRA = u8(IRA);
+		op.IWX = u8(IWT ? IWA : 0x3f);
+		op.IWSAME = IWT && IRA == IWA;
+		op.TRA = u8(TRA);
+		op.TWT = TWT;
+		op.TWA = u8(TWA);
+		op.XSEL = XSEL;
+		op.BSEL = BSEL;
+		op.NEG = NEGB ? ~0 : 0;
+		op.KEEPB = ZERO ? 0 : ~0;
+		op.YSEL = u8(YSEL);
+		op.COEF = u8(COEF);
+		op.YRL = YRL;
+		op.SHIFT = u8(SHIFT);
+		op.FRCL = FRCL;
+		op.ADRL = ADRL;
+		op.EWX = u8(EWT ? EWA : 16);
+		op.MRD = MRD && (step & 1);
+		op.MWT = MWT && (step & 1);
+		op.NOFL = NOFL;
+		op.TABLE = TABLE;
+		op.MASA = u8(MASA);
+		op.ADREB = ADREB ? ~0 : 0;
+		op.NXADR = NXADR;
 	}
-	--DEC;
-	std::fill(std::begin(MIXS), std::end(MIXS), 0);
-	//if (f)
-		//fclose(f);
+	Decoded = true;
 }
 
 void SCSPDSP::SetSample(s32 sample, int SEL, int MXL)

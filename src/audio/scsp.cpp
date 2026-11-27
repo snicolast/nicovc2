@@ -882,6 +882,7 @@ void Scsp::w16(u32 addr, u16 val)
 		else if (addr < 0xC00)
 		{
 			*((uint16_t *) (m_DSP.MPRO + (addr - 0x800) / 2)) = val;
+			m_DSP.Decoded = false;
 
 			if (addr == 0xBF0)
 			{

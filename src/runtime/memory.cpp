@@ -62,6 +62,34 @@ static Region *region_of(uint32_t a)
 
 static bool is_rom(uint32_t a) { return a >= ROM_BASE && a < ROM_END; }
 
+/* The shortcut for the accesses that touch only ROM or RAM, nearly all of them (memory.h):
+ * per 64 KB page, its bytes when the whole page is one memory (program or data ROM, or a RAM
+ * with its mirrors folded). Pages with a device, a smaller RAM or nothing in them stay
+ * empty and go the long way, so what is read or written is the same either way. */
+const uint8_t *rt_read_page[0x10000];
+uint8_t *rt_write_page[0x10000];
+
+static void map_pages()
+{
+  for (uint32_t p = 0; p < 0x10000; p++)
+  {
+    const uint32_t first = p << 16, last = first | 0xffff;
+    uint8_t *bytes = nullptr;
+    bool ram = false;
+    if (is_rom(first) && is_rom(last)) bytes = g_rom.data() + (first - ROM_BASE);
+    else if (first >= DATA_BASE && last < DATA_END && last - DATA_BASE < g_data.size())
+      bytes = g_data.data() + (first - DATA_BASE);
+    else if (Region *r = region_of(first))
+    {
+      const size_t at = offset_in(r, first);
+      if (region_of(last) == r && canon(last) - canon(first) == 0xffff && at + 0x10000 <= r->data->size())
+        bytes = r->data->data() + at, ram = true;
+    }
+    rt_read_page[p] = bytes;
+    rt_write_page[p] = ram ? bytes : nullptr;
+  }
+}
+
 bool bus_load(const char *program)
 {
   const bool ok = files::read(program, g_rom) && !g_rom.empty();
@@ -90,6 +118,7 @@ void bus_reset_ram()
   g_board.power_on();                                  /* the board too, its wiring kept */
   g_board.wiring.bufferram = g_bufferram.data(); g_board.wiring.tgp_tables = g_tgp_tables.data();
   g_board.connect();
+  map_pages();
 }
 
 std::vector<uint8_t> &bus_ram(Ram which) { return *REGIONS[size_t(which)].data; }
@@ -97,6 +126,16 @@ const std::vector<uint8_t> &bus_data() { return g_data; }
 
 uint32_t bus_read(uint32_t a, int bytes)
 {
+  if (const uint8_t *page = rt_read_page[a >> 16]; page && (a & 0xffff) + uint32_t(bytes) <= 0x10000)
+  {
+    const uint8_t *b = page + (a & 0xffff);
+    switch (bytes)
+    {
+      case 1: return b[0];
+      case 2: return uint32_t(b[0]) | uint32_t(b[1]) << 8;
+      case 4: return uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24;
+    }
+  }
   uint32_t v = 0;
   if (!is_rom(a) && !region_of(a) && g_board.read(a, bytes, v)) return v;
   for (int i = 0; i < bytes; i++)
@@ -127,6 +166,12 @@ uint32_t bus_peek32(uint32_t a)
 
 void bus_write(uint32_t a, uint32_t data, int bytes)
 {
+  if (uint8_t *page = rt_write_page[a >> 16]; page && (a & 0xffff) + uint32_t(bytes) <= 0x10000)
+  {
+    uint8_t *b = page + (a & 0xffff);
+    for (int i = 0; i < bytes; i++) b[i] = uint8_t(data >> (8 * i));
+    return;
+  }
   if (!is_rom(a) && !region_of(a) && g_board.write(a, data, bytes)) return;
   for (int i = 0; i < bytes; i++)
     if (Region *r = region_of(a + i)) (*r->data)[offset_in(r, a + i)] = uint8_t(data >> (8 * i));

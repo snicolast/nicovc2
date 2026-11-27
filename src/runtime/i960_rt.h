@@ -48,16 +48,27 @@ void rt_set_input(Ctx &c, int line, int state);
 void rt_check_immediate(Ctx &c);
 void rt_check_pending(Ctx &c);
 
-/* ---- memory (unaligned accesses go byte by byte, as in MAME) ---- */
-inline uint32_t rd8(uint32_t a) { return mem_read(a, 1) & 0xff; }
+/* ---- memory (unaligned accesses go byte by byte, as in MAME) ----
+ * Plain ROM and RAM straight from the host's page table (memory.h), the rest through
+ * mem_read / mem_write: the same bytes, without two calls for each one */
+extern const uint8_t *rt_read_page[0x10000];
+extern uint8_t *rt_write_page[0x10000];
+inline uint32_t rd8(uint32_t a)
+{
+  if (const uint8_t *p = rt_read_page[a >> 16]) return p[a & 0xffff];
+  return mem_read(a, 1) & 0xff;
+}
 inline uint32_t rd16(uint32_t a)
 {
   if (a & 1) return rd8(a) | (rd8(a + 1) << 8);
+  if (const uint8_t *p = rt_read_page[a >> 16]) { p += a & 0xffff; return uint32_t(p[0]) | uint32_t(p[1]) << 8; }
   return mem_read(a, 2) & 0xffff;
 }
 inline uint32_t rd32(uint32_t a)
 {
   if (a & 3) return rd8(a) | (rd8(a + 1) << 8) | (rd8(a + 2) << 16) | (rd8(a + 3) << 24);
+  if (const uint8_t *p = rt_read_page[a >> 16])
+  { p += a & 0xffff; return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
   return mem_read(a, 4);
 }
 /* A wide picture: the guns reach its sides. The game clamps a gun's x to its calibrated range
@@ -80,15 +91,22 @@ void rt_wide_intro_scenery(Ctx &c);
 extern bool rt_steady_turns;
 void rt_turn_heading(Ctx &c);
 void rt_turn_lean(Ctx &c);
-inline void wr8(uint32_t a, uint32_t v) { mem_write(a, v & 0xff, 1); }
+inline void wr8(uint32_t a, uint32_t v)
+{
+  if (uint8_t *p = rt_write_page[a >> 16]) { p[a & 0xffff] = uint8_t(v); return; }
+  mem_write(a, v & 0xff, 1);
+}
 inline void wr16(uint32_t a, uint32_t v)
 {
   if (a & 1) { wr8(a, v); wr8(a + 1, v >> 8); return; }
+  if (uint8_t *p = rt_write_page[a >> 16]) { p += a & 0xffff; p[0] = uint8_t(v); p[1] = uint8_t(v >> 8); return; }
   mem_write(a, v & 0xffff, 2);
 }
 inline void wr32(uint32_t a, uint32_t v)
 {
   if (a & 3) { wr8(a, v); wr8(a + 1, v >> 8); wr8(a + 2, v >> 16); wr8(a + 3, v >> 24); return; }
+  if (uint8_t *p = rt_write_page[a >> 16])
+  { p += a & 0xffff; p[0] = uint8_t(v); p[1] = uint8_t(v >> 8); p[2] = uint8_t(v >> 16); p[3] = uint8_t(v >> 24); return; }
   mem_write(a, v, 4);
 }
 /* ldl/ldt/ldq and stl/stt/stq: the address only advances inside burst regions */
