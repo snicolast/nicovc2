@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/chase.jpg" alt="The car chase of the first stage in true widescreen, with HDR lighting and bloom on the explosions" width="100%">
+  <img src="docs/img/police_cars.jpg" alt="Burning police cars on the highway, in true widescreen with HDR lighting and bloom on the explosions" width="100%">
 </p>
 
 > [!NOTE]
@@ -42,12 +42,11 @@
 
 <table>
   <tr>
-    <td><img src="docs/img/pier.jpg" alt="The pier of the second stage: the ship, the helicopter and the sky over the wide sides"></td>
-    <td><img src="docs/img/street.jpg" alt="A street of the first stage, with the sun's light and shadows"></td>
+    <td><img src="docs/img/aim.jpg" alt="Aiming at a gangster: the game's own lock-on sight with the HD HUD"></td>
+    <td><img src="docs/img/pier.jpg" alt="The helicopter by the ship at the pier, with the sky over the wide sides"></td>
   </tr>
   <tr>
-    <td><img src="docs/img/aim.jpg" alt="Aiming at a gangster: the game's own lock-on sight with the HD HUD"></td>
-    <td><img src="docs/img/jewelry.jpg" alt="The jewellery's shot-up shop window, on the first stage"></td>
+    <td colspan="2"><img src="docs/img/downtown.jpg" alt="The car chase through downtown, from the police car"></td>
   </tr>
 </table>
 
