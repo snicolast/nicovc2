@@ -8,7 +8,7 @@
 layout(location = 0) in vec2 f_uv;
 layout(location = 0) out vec4 o_color;
 layout(set = 0, binding = 0) uniform sampler2D u_pic;
-layout(set = 0, binding = 1) uniform sampler2D u_small;   // an eighth of its size, box-filtered
+layout(set = 0, binding = 1) uniform sampler2D u_small;   // an eighth of its size, box-filtered (also where the sirens light)
 layout(push_constant) uniform Params {
   float t;               // seconds
   float screen_aspect;   // width / height of the window
@@ -108,8 +108,16 @@ void main()
   // in turn, about 1.3 times a second, each with a soft light around it
   float beat = t * 1.3;
   float blue_on = pow(0.5 + 0.5 * sin(TAU * beat), 3.0), red_on = pow(0.5 + 0.5 * sin(TAU * beat + 3.14159), 3.0);
-  float blue_px = smoothstep(0.05, 0.35, pic.b - max(pic.r, pic.g)) * (1.0 - smoothstep(0.15, 0.40, length((p - vec2(0.05, 0.12)) * vec2(1.6, 1.0))));
-  float red_px = smoothstep(0.05, 0.35, pic.r - max(pic.g, pic.b)) * (1.0 - smoothstep(0.12, 0.40, length((p - vec2(0.92, 0.82)) * vec2(1.6, 1.0))));
+  // Where the light falls comes from the colour of the small blurred picture, not from each
+  // pixel: the picture is a JPEG (colour kept at half size in 8x8 blocks) with fine dark lines
+  // across it, and its per-pixel colour turned those into dark speckles along the stripes when
+  // they lit up. How much each pixel takes comes from its brightness against the blur around it
+  // (the JPEG keeps brightness clean), so the stripes keep their sharp edges and the dark gaps.
+  vec3 near = smooth_sample(p);
+  const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+  float lit = min(dot(pic, LUMA) / max(dot(near, LUMA), 0.03), 1.5);
+  float blue_px = smoothstep(0.05, 0.35, near.b - max(near.r, near.g)) * lit * (1.0 - smoothstep(0.15, 0.40, length((p - vec2(0.05, 0.12)) * vec2(1.6, 1.0))));
+  float red_px = smoothstep(0.05, 0.35, near.r - max(near.g, near.b)) * lit * (1.0 - smoothstep(0.12, 0.40, length((p - vec2(0.92, 0.82)) * vec2(1.6, 1.0))));
   float blue_air = exp(-pow(length((p - vec2(0.04, 0.08)) * vec2(pc.pic_aspect, 1.0)) / 0.45, 2.0));
   float red_air = exp(-pow(length((p - vec2(0.95, 0.88)) * vec2(pc.pic_aspect, 1.0)) / 0.45, 2.0));
   col += vec3(0.25, 0.55, 1.0) * blue_on * (blue_px * 0.9 + blue_air * 0.22);
