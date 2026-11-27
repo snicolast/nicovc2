@@ -46,7 +46,7 @@ struct FrontendSettings {
         int aspect = AspectId::R16_9;   // ASPECT: AUTO (fills the window), 32:9, 21:9, 16:9, 4:3 (the cabinet's)
         int scale_3d = 0;      // 3D RESOLUTION: 0 AUTO (the window's), else this many times the board's 496 x 384
         bool smooth = true;    // FILTER: the picture stretched smoothly to the window (false: sharp pixels)
-        int aa = Aa::MSAA;     // ANTI-ALIASING (Aa)
+        int aa = Aa::FXAA;     // ANTI-ALIASING (Aa); FXAA on a first start (no settings.ini yet)
         int msaa = 4;          // MSAA SAMPLES: 2, 4 or 8 per pixel (with ANTI-ALIASING MSAA; at most what the card does)
         int saturation = 100;  // colour saturation in % (100 = original)
         int gamma = 100;       // gamma x 100 (100 = original, higher = brighter)
