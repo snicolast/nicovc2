@@ -58,7 +58,7 @@ downloads, builds, updates and starts the game for you. No Visual Studio, nothin
    - **[NicoLauncher-setup.exe](https://github.com/snicolast/NicoLauncher-Hub/releases/latest/download/NicoLauncher-setup.exe)**, the installer: run it.
    - **[NicoLauncher-portable.zip](https://github.com/snicolast/NicoLauncher-Hub/releases/latest/download/NicoLauncher-portable.zip)**, everything in one folder: unzip it anywhere and run `NicoLauncher.exe`
      ([portable mode](https://github.com/snicolast/NicoLauncher-Hub/blob/main/docs/portable.md)).
-2. In the launcher, open **Virtua Cop 2**, press **Install** and choose your `vcop2.zip` when it asks.
+2. In the launcher, open **Nico VC2**, press **Install** and choose your `vcop2.zip` when it asks.
 3. Press **Play**.
 
 ### Update
