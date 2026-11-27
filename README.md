@@ -104,8 +104,6 @@ Running slow? In OPTIONS, try these in order:
 
 ## More
 
-- Command-line options: `--aspect auto|32:9|21:9|16:9|4:3` for one run, `--no-menu` straight
-  to the cabinet's own screens, `--one-mouse` without a second mouse. More in [the window page](docs/window.md).
 - **Your own HUD**: `--dump-hud` writes the HUD the game shows as sheets in `out\hud\`; a repainted
   sheet in `textures\hud\` with its `.txt` replaces it. The `.txt` holds only hashes: the game
   reads the pixels from your own ROM. See [the picture](docs/video.md).
