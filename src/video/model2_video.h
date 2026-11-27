@@ -51,6 +51,10 @@ struct Model2Video
    * down) and comes back reaching the 4:3 screen has still shown */
   static constexpr uint32_t EXTRA_SHOWN = 8;
   std::unordered_map<uint32_t, uint32_t> m_extra_shown;
+  /* this list's extra objects cut to the sides until the list is whole (judge_aside): which one,
+   * its polygons (the copies for the other side too), the 4:3 screen across */
+  struct Judged { uint32_t id; u32 first, end; float left43, right43; };
+  std::vector<Judged> m_extra_judged;
   uint32_t m_extra_list = 0;
   uint64_t m_extra_kept = 0, m_extra_left = 0, m_extra_sides = 0;   /* objects, for tests */
   /* SUN shadows: the extra scenery the game's own list had (screen::EXTRA_WAS_OWN once) and the
@@ -428,6 +432,7 @@ private:
   const u32 *geo_nop(geo_state &geo, u32 opcode, const u32 *input);
   const u32 *geo_object_data(geo_state &geo, u32 opcode, const u32 *input);
   void keep_if_aside(u32 first);
+  void judge_aside();
   void keep_casters_aside(bool kept);
   const u32 *geo_direct_data(geo_state &geo, u32 opcode, const u32 *input);
   const u32 *geo_window_data(geo_state &geo, u32 opcode, const u32 *input);

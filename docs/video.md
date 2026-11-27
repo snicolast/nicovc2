@@ -328,7 +328,14 @@ stretch would otherwise go from the side for the few frames until its stretch be
 game's own list has it, and come back, a blink at the side. So does one the game's own list
 had the frame before (`screen::EXTRA_WAS_OWN`), left at a stretch's end as it goes out of sight
 at the side, if it reaches no more than 48 board pixels into the 4:3 screen (further in, the
-game took it away where it was seen). A stage's intro (the camera turning around the players'
+game took it away where it was seen). Any other one that reaches the 4:3 screen is judged once
+the list is whole (`Model2Video::judge_aside`): if what of it is on the 4:3 screen lies behind
+the game's own scenery there at every point of a grid (glass and other checkered polygons are
+seen through), it stays at the sides and counts as shown; if it would be seen, it goes. Without
+that, an object far behind a wall (FILE 2's hall, snap_3384: another stretch's walls behind the
+upper floor's windows) was left out until a zoom took it wholly beside the 4:3 screen, then
+kept, so the windows at the side went from the sky to those walls and back as the camera moved.
+A stage's intro (the camera turning around the players'
 car) sends its scenery another way (0x30eb0, HOOKS at 0x30eb0 and 0x30f5c): a list of its own,
 20-byte entries (model, x y z, a turn about x). Stage 1's has three, by the intro's frames
 (0x50a2cc: up to 60, up to 150, then the last), each without what the 4:3 screen does not see
