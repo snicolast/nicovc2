@@ -3290,16 +3290,30 @@ float Model2Video::roof_over(float ahead) const
   return best;
 }
 
+float Model2Video::lamp_cast(const float (*c)[3], int corners) const
+{
+  if (!m_cam.ok) return 1.f;
+  const float *up = m_cam.axis + 3;
+  float low = 1e30f;
+  for (int i = 0; i < corners; i++) low = std::min(low, c[i][0] * up[0] + c[i][1] * up[1] + c[i][2] * up[2]);
+  const float k = std::clamp((low - LAMP_CEILING_LOW) / (LAMP_CEILING - LAMP_CEILING_LOW), 0.f, 1.f);
+  return 1.f - k * k * (3.f - 2.f * k);
+}
+
 void Model2Video::fade_casters()
 {
   const float step = 1.f / CASTER_FADE;
-  std::unordered_map<uint64_t, float> was;
+  std::unordered_map<uint64_t, float> was, lamp_was;
   was.swap(m_caster_in);
+  lamp_was.swap(m_lamp_in);
   const bool at_once = m_cam_cut || !m_cam.ok || !m_cam_was.ok || was.empty();
   for (const Caster &c : m_casters)
   {
     const auto it = was.find(c.key);
     m_caster_in[c.key] = at_once ? 1.f : it == was.end() ? step : std::min(1.f, it->second + step);
+    const float lamp = lamp_cast(c.c, c.corners);
+    const auto l = lamp_was.find(c.key);
+    m_lamp_in[c.key] = at_once || l == lamp_was.end() ? lamp : l->second + std::clamp(lamp - l->second, -1.f / LAMP_FADE, 1.f / LAMP_FADE);
   }
   /* the gone ones, kept where they were in the world; none across a cut */
   for (GoneCaster &g : m_casters_gone) g.in -= step;
@@ -3314,7 +3328,8 @@ void Model2Video::fade_casters()
       if (it == m_casters_was.end()) continue;
       const Caster &c = it->second;
       GoneCaster g;
-      g.window = c.window, g.corners = c.corners, g.in = in - step;
+      const auto l = lamp_was.find(key);
+      g.window = c.window, g.corners = c.corners, g.in = in - step, g.lamp = l == lamp_was.end() ? 1.f : l->second;
       for (int i = 0; i < c.corners; i++) to_world(m_cam_was, c.c[i], g.w[i]);
       m_casters_gone.push_back(g);
     }
@@ -3329,20 +3344,20 @@ void Model2Video::export_casters(std::vector<GpuVertex> &out, float t) const
    * (more than a quarter of its distance and 4 units: its key went to another one, an enemy
    * thrown back by a shot), which a caster stretched from there to here would shade all along */
   const bool blend = t < 1.f && !m_cam_cut && !m_casters_was.empty();
-  /* SUN indoors: the ceiling and what hangs from it (all of it higher than LAMP_CEILING over
-   * the eye) is where the lamps are, and casts nothing: it would shade the whole room */
+  /* SUN indoors: the ceiling and what hangs from it is where the lamps are, and casts nothing
+   * (m_lamp_in): it would shade the whole room */
   const bool lamps = m_sun_share < LAMPS_BELOW && m_cam.ok;
-  const float *up = m_cam.axis + 3;
   GpuVertex d{};
   d.sun = 0x200;
   for (const Caster &c : m_casters)
   {
     if (c.window != m_sun_window) continue;
+    float lamp = 1.f;
     if (lamps)
     {
-      float low = 1e30f;
-      for (int i = 0; i < c.corners; i++) low = std::min(low, c.c[i][0] * up[0] + c.c[i][1] * up[1] + c.c[i][2] * up[2]);
-      if (low > LAMP_CEILING) continue;
+      const auto l = m_lamp_in.find(c.key);
+      if (l != m_lamp_in.end()) lamp = l->second;
+      if (lamp <= 0.f) continue;
     }
     const Caster *was = nullptr;
     if (blend)
@@ -3361,7 +3376,7 @@ void Model2Video::export_casters(std::vector<GpuVertex> &out, float t) const
       }
     }
     const auto in = m_caster_in.find(c.key);
-    d.sun = 0x200 | int32_t(std::clamp(in == m_caster_in.end() ? 1.f : in->second, 0.f, 1.f) * 255.f + 0.5f) << 12;
+    d.sun = 0x200 | int32_t(std::clamp((in == m_caster_in.end() ? 1.f : in->second) * lamp, 0.f, 1.f) * 255.f + 0.5f) << 12;
     for (int k = 2; k < c.corners; k++)
       for (int i : {0, k - 1, k})
       {
@@ -3374,7 +3389,7 @@ void Model2Video::export_casters(std::vector<GpuVertex> &out, float t) const
   if (!m_cam.ok) return;
   for (const GoneCaster &g : m_casters_gone)
   {
-    if (g.window != m_sun_window) continue;
+    if (g.window != m_sun_window || (lamps && g.lamp <= 0.f)) continue;
     float cam[4][3];
     for (int i = 0; i < g.corners; i++)
     {
@@ -3386,13 +3401,7 @@ void Model2Video::export_casters(std::vector<GpuVertex> &out, float t) const
         for (int j = 0; j < 3; j++) cam[i][j] = b[j] + (cam[i][j] - b[j]) * t;
       }
     }
-    if (lamps)
-    {
-      float low = 1e30f;
-      for (int i = 0; i < g.corners; i++) low = std::min(low, cam[i][0] * up[0] + cam[i][1] * up[1] + cam[i][2] * up[2]);
-      if (low > LAMP_CEILING) continue;
-    }
-    d.sun = 0x200 | int32_t(std::clamp(g.in, 0.f, 1.f) * 255.f + 0.5f) << 12;
+    d.sun = 0x200 | int32_t(std::clamp(g.in * (lamps ? g.lamp : 1.f), 0.f, 1.f) * 255.f + 0.5f) << 12;
     for (int k = 2; k < g.corners; k++)
       for (int i : {0, k - 1, k})
       {
