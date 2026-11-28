@@ -13,7 +13,7 @@
 
 [2] 2026-11-28
 - Older graphics cards and drivers without Vulkan 1.3: the game no longer shows a black screen, and the main menu has its picture
-- With an Intel graphics chip, update its driver from Intel's site for the full picture
+- Without Vulkan 1.3 the picture is the arcade's own, with no enhancements: a newer graphics driver may bring them
 
 [1] 2026-11-28
 - First early preview: the three stages play from start to end, by one or two players
