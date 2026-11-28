@@ -125,6 +125,7 @@ void SdlFront::apply_settings()
   music_gain = float(std::clamp(s.music, 0, 10)) / 10.f;      /* each a part of VOLUME (sound_host.h) */
   fx_gain = float(std::clamp(s.effects, 0, 10)) / 10.f;
   guns.sight_speed = GunInputs::SIGHT_SPEED * float(std::clamp(s.pad_speed, 1, 10)) / 5.f;
+  if (s.crosshair_style != crosshair_style) load_crosshairs();   /* CROSSHAIR STYLE */
   sun = g.sun || getenv("VC2_SUN") != nullptr;                 /* SUN (VC2_SUN: on whatever the settings say) */
   if (win.use_gpu)
   {
@@ -166,12 +167,37 @@ void SdlFront::fit_cursor()
   const SDL_Rect r = win.picture();
   const float k = std::round(float(r.h) / float(H) * 4.f) / 4.f;
   const int player = slots.mouse_player();
-  if (r.h <= 0 || (cursor_cross && k == cursor_k && player == cursor_player)) return;
+  const bool refit = r.h > 0 && r.h != crosshair_fit_h;
+  if (refit)                                       /* the crosshair pictures: their pixels at 1080 lines */
+  {
+    crosshair_fit_h = r.h;
+    for (int p = 0; p < 2; p++)
+    {
+      crosshair_fit[p] = Crosshairs::scaled(crosshairs.pic[p], float(r.h) / 1080.f);
+      if (win.use_gpu) win.vk.set_sight(p, crosshair_fit[p].empty() ? nullptr : crosshair_fit[p].px.data(), crosshair_fit[p].w, crosshair_fit[p].h);
+    }
+  }
+  if (r.h <= 0 || (cursor_cross && !refit && k == cursor_k && player == cursor_player)) return;
   SDL_Cursor *old = cursor_cross;
-  cursor_cross = GameWindow::sight_cursor(k, player);
+  const Crosshairs::Picture &own = crosshair_fit[player & 1];
+  cursor_cross = own.empty() ? nullptr : GameWindow::picture_cursor(own.px.data(), own.w, own.h);
+  if (!cursor_cross) cursor_cross = GameWindow::sight_cursor(k, player);
   cursor_k = k; cursor_player = player;
   pointer();
   if (old) SDL_DestroyCursor(old);
+}
+
+void SdlFront::load_crosshairs()
+{
+  crosshair_style = fe.settings.crosshair_style;
+  crosshairs.load(crosshair_style == 1);
+  for (int p = 0; p < 2; p++)                      /* the menu shows them (its preview) */
+  {
+    const Crosshairs::Picture &f = crosshairs.file[p];
+    fe.set_crosshair(p, crosshairs.own[p], f.px, f.w, f.h);
+  }
+  crosshair_fit_h = -1;                            /* fit_cursor scales them again, and makes the pointer */
+  fe.invalidate();
 }
 
 void SdlFront::pointer()
@@ -298,8 +324,25 @@ void SdlFront::menu_actions()
     case Frontend::Action::QuitToMenu: case Frontend::Action::Restart: quit = restart = true; break;
     case Frontend::Action::SettingsChanged: apply_settings(); save_settings(); break;
     case Frontend::Action::DisplayChanged: apply_display(); save_settings(); break;
+    case Frontend::Action::PickCrosshair: crosshairs.pick(win.window, fe.crosshair_pick); break;
     default: break;
     }
+  if (const int got = crosshairs.picked())         /* PLAYER 1 / 2 PICTURE: copied beside the game; shown from now on */
+  {
+    const int p = crosshairs.picked_for;
+    const std::wstring name = p ? L"crosshair_p2.png" : L"crosshair.png";
+    if (got > 0)
+    {
+      fe.settings.crosshair_style = 1;
+      load_crosshairs();
+      save_settings();
+      const Crosshairs::Picture &f = crosshairs.file[p];
+      fe.crosshair_note[p] = L"Saved as " + name + L" (" + std::to_wstring(f.w) + L" x " + std::to_wstring(f.h) +
+                             L").  Player " + std::to_wstring(p + 1) + L"'s crosshair from now on, as shown here";
+    }
+    else fe.crosshair_note[p] = L"That file is not a picture the game can read: " + name + L" stays as it was.  Pick a PNG";
+    fe.invalidate();
+  }
 }
 
 bool SdlFront::launching() const
@@ -519,6 +562,8 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
   v.video->m_steady_cockpit = !check.on;         /* STEADY COCKPIT: both editions */
   v.video->m_heli_front = !check.on;             /* HELICOPTER IN FRONT: both editions, as REAL DEPTH */
   const bool sights = fe.settings.crosshair && !fe.active();
+  /* players whose sight is their own picture, drawn by the GPU over the picture (not in the HUD) */
+  const unsigned own_sights = win.use_gpu ? (win.vk.sight_ok[0] ? 1u : 0u) | (win.vk.sight_ok[1] ? 2u : 0u) : 0u;
   if (win.use_gpu)
   {
     VkRenderer &vk = win.vk;
@@ -565,7 +610,7 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
       if (hud_ref_ok) hud_ref.resize(hud.size());
       wide_hud::spread(v.front.data(), hud.data(), win.hud_shift(), v.flash, hud_ref_ok ? v.front_ref.data() : nullptr, hud_ref_ok ? hud_ref.data() : nullptr);
       if (sights && hud_ref_ok) hud_before = hud;
-      if (sights) guns.draw_sights(hud.data() + wide_hud::MARGIN, wide_hud::WIDTH, win.wide());
+      if (sights) guns.draw_sights(hud.data() + wide_hud::MARGIN, wide_hud::WIDTH, win.wide(), own_sights);
       if (sights && hud_ref_ok)                    /* the sights over the HUD's pictures */
         for (size_t i = 0; i < hud.size(); i++) if (hud[i] != hud_before[i]) hud_ref[i] = 0;
     }
@@ -574,6 +619,15 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
       char name[512];
       snprintf(name, sizeof name, shot_pattern.c_str(), (unsigned long long)b.frames);
       shot_file = name;
+    }
+    {                                              /* the crosshair pictures, where the guns aim now (window pixels) */
+      const SDL_Rect s = win.screen();
+      for (int p = 0; p < 2; p++)
+      {
+        const GunInputs::Sight &g = guns.sight[p];
+        vk.sight_at[p] = {sights && (own_sights >> p & 1) && g.shown, int(std::lround(float(s.x) + g.x * float(s.w))),
+                          int(std::lround(float(s.y) + g.y * float(s.h)))};
+      }
     }
     const bool shot = !shot_file.empty() && b.frames >= shot_frame;    /* the window as it is about to be shown */
     vk.backdrop_time = float(double(SDL_GetTicks()) / 1000.0);

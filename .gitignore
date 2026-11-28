@@ -13,3 +13,6 @@ third_party/downloads/
 missing_code.txt
 *.nv
 settings.ini
+# the players' own crosshair pictures (OPTIONS > CONTROLS > PLAYER 1 / 2 PICTURE)
+crosshair.png
+crosshair_p2.png

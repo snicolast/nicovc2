@@ -70,8 +70,9 @@ struct VkRenderer
   VkDescriptorPool descriptors = VK_NULL_HANDLE;
   /* the passes: the 3D picture (with depth), the join of the layers, the menu blended over
    * them and the main menu's moving background, BLOOM's reducing and blurring and HDR
-   * LIGHTING's measure of the exposure; each with its images and its pipeline */
-  enum { POLYGONS, JOIN, OVERLAY, BACKDROP, BLOOM, MEASURE, PASSES };
+   * LIGHTING's measure of the exposure, and the players' own crosshair pictures; each with its
+   * images and its pipeline */
+  enum { POLYGONS, JOIN, OVERLAY, BACKDROP, BLOOM, MEASURE, SIGHT, PASSES };
   struct Pass
   {
     VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
@@ -182,6 +183,15 @@ struct VkRenderer
   Image overlay_image;
   Buffer overlay_staging;
   bool overlay_on = false, overlay_new = false;
+  /* the players' own crosshair pictures (runtime/crosshairs.h), already at the window's scale and
+   * premultiplied, drawn pixel for pixel over the game's picture centred on sight_at (window
+   * pixels) when shown; player 2's descriptor set is sight_set2 (player 1's the pass's own) */
+  struct SightAt { bool shown = false; int x = 0, y = 0; };
+  SightAt sight_at[2];
+  Image sight_image[2];
+  Buffer sight_staging[2];
+  bool sight_new[2] = {}, sight_ok[2] = {};
+  VkDescriptorSet sight_set2 = VK_NULL_HANDLE;
   /* the main menu's moving background (shaders/backdrop.frag), in place of the game: the picture
    * and a small blurred copy of it (behind the options) */
   Image backdrop_image, backdrop_small;
@@ -294,6 +304,10 @@ struct VkRenderer
    * colours multiplied by the alpha. nullptr: none. Only call it when the picture changed. */
   /* rows from, to: only those changed since the last picture of the same size (-1: all) */
   bool set_overlay(const uint32_t *px, int w, int h, int from = -1, int to = -1);
+
+  /* Player 0 or 1's own crosshair picture (0xAARRGGBB premultiplied, the size it is shown at);
+   * nullptr: none (that player's sight stays drawn in the HUD). Only when it changed */
+  bool set_sight(int player, const uint32_t *px, int w, int h);
 
   /* HD HUD: the pack's pictures on the GPU, once (the game's frames wait meanwhile). False when
    * they do not fit; the HUD then stays the board's */

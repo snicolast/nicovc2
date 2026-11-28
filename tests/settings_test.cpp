@@ -43,7 +43,7 @@ int main()
     FrontendSettings a;
     a.experience = 1, a.display_mode = FrontendSettings::Mode::BORDERLESS, a.res_w = 2560, a.res_h = 1440;
     a.vsync = true, a.volume = 7, a.music = 3, a.effects = 8, a.mice = false, a.crosshair = false;
-    a.pad_speed = 9, a.pad_player = 2;
+    a.pad_speed = 9, a.pad_player = 2, a.crosshair_style = 0;
     a.debug_menu = true, a.debug_stage = 2, a.debug_area = 1, a.debug_wave = 7, a.debug_invincible = true;
     a.gun_p1 = "\\\\?\\HID#VID_16C0&PID_0F38#7&1", a.gun_p2 = "\\\\?\\HID#VID_16C0&PID_0F39#7&2";
     FrontendSettings::Look &l = a.look[0];
@@ -59,6 +59,7 @@ int main()
     check(b.look[0].aspect == FrontendSettings::AspectId::R21_9 && b.look[1].aspect == FrontendSettings::AspectId::R16_9,
           "PC EDITION's look and [arcade]'s are kept apart");
     check(b.res_w == 2560 && b.res_h == 1440 && b.pad_player == 2 && !b.mice, "plain values read back");
+    check(b.crosshair_style == 0 && FrontendSettings().crosshair_style == 1, "CROSSHAIR STYLE reads back (CUSTOM by default)");
     check(b.debug_menu && b.debug_stage == 2 && b.debug_area == 1 && b.debug_wave == 7 && b.debug_invincible,
           "DEBUG's menu switch and last choice read back");
   }

@@ -91,6 +91,12 @@ START on another gamepad, joins in as player 2. **OPTIONS > CONTROLS > GUN TEST*
 and gun Windows sees: fire player 1's gun and then player 2's there to keep them as those
 players' guns.
 
+Want your own crosshair? In **OPTIONS > CONTROLS**, **PLAYER 1 PICTURE** picks a PNG (with
+transparency), copied next to the game as `crosshair.png`; **PLAYER 2 PICTURE** gives player 2 their
+own (`crosshair_p2.png`, otherwise they use player 1's). It is centred on the gun, and its size is
+in pixels of a 1080p screen (it scales with the window). **CROSSHAIR STYLE: DEFAULT** goes back to
+the drawn sights.
+
 F11 toggles fullscreen and F2 is the cabinet's test button (its settings menu: 9 moves, F2
 confirms). Everything else is in **Options**, kept in `settings.ini` next to the game.
 

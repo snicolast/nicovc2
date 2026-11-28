@@ -1,6 +1,7 @@
 // Draws the pages of the PC menu (src/ui/frontend.*) to PPM files, with no
 // window: over a plain backdrop that stands for the game's picture.
 //   menu_shots FONT_DIR RES_DIR OUT_DIR [WIDTH HEIGHT]
+#include <cmath>
 #include <cstdlib>
 #include "frontend.h"
 
@@ -125,6 +126,27 @@ int main(int argc, char** argv) {
     shot(fe, "gun_test_picked");
     fe.key(MenuKey::Back);
     shot(fe, "controls_after_gun_test");
+    {   // the crosshair rows' preview: player 1's own picture (a drawn ring), player 2 with player 1's
+        const int n = 72;
+        std::vector<uint32_t> ring(size_t(n) * n);
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++) {
+                const float r = std::hypot(x - n / 2 + 0.5f, y - n / 2 + 0.5f);
+                ring[size_t(y) * n + x] = r > 24 && r < 28 ? 0xFFFFD640 : r > 22 && r < 30 ? 0xE0000000 : r < 3 ? 0xFFFF3028 : 0;
+            }
+        fe.set_crosshair(0, true, ring, n, n);
+        fe.set_crosshair(1, false, ring, n, n);
+        fe.key(MenuKey::Down);
+        fe.key(MenuKey::Down);
+        shot(fe, "controls_crosshair_style");
+        fe.key(MenuKey::Down);
+        fe.crosshair_note[0] = L"Saved as crosshair.png (72 x 72).  Player 1's crosshair from now on, as shown here";
+        shot(fe, "controls_crosshair_p1");
+        fe.crosshair_note[0].clear();
+        fe.key(MenuKey::Up);
+        fe.key(MenuKey::Up);
+        fe.key(MenuKey::Up);
+    }
     fe.open(Frontend::Screen::Pause);
     shot(fe, "pause");
     fe.settings.running = 1;   // ARCADE ORIGINAL's
