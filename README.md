@@ -7,7 +7,7 @@
 
 > [!IMPORTANT]
 > **Unofficial fan project.** Not affiliated with, endorsed or sponsored by SEGA. Nothing from the
-> original game is in this repository: no ROM, no code, no graphics, music or voices. To play you
+> original game is in this repository: no ROM, no code, no music or voices. To play you
 > need your own copy of the arcade game (`vcop2.zip`), and the game is built from it on your PC.
 
 <p align="center">
@@ -130,6 +130,7 @@ The code in this repository is under the [MIT License, with additional terms](LI
 libraries and fonts in `third_party/` keep their own licenses, and so do the parts taken from MAME
 (BSD-3-Clause, named in each file). The gamepad button pictures in `res/pad/` are
 [Controller Input Icons](https://opengameart.org/content/controller-input-icons) by ElDuderino (CC0).
+The menu music (`res/menu/music.mp3`) was made with Suno for this port.
 The game itself (ROM, code, data, music and voices) is not included and stays the property of its
 owners: you need your own copy of `vcop2.zip`.
 
