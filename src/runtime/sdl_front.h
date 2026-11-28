@@ -202,6 +202,9 @@ struct SdlFront
    * its demo), out of sight. The pause would show it, so ESC and the pad's Back leave PLAY
    * instead (cancel_play) and the game's TEST and SERVICE are not pressed */
   bool launching() const;
+  /* The main menu's background in place of the game: -1 the game, 0 the background, 1 blurred
+   * (OPTIONS); also for an attract not to be seen, or DEBUG's ride to its wave */
+  int backdrop_mode() const;
   /* PLAY given up during LOADING: the machine reset, back to the main menu (as QUIT TO MAIN
    * MENU), so a credit already put in does not start a game behind it */
   void cancel_play();

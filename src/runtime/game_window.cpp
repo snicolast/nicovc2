@@ -133,14 +133,70 @@ bool GameWindow::set_overlay_cpu(const std::vector<uint32_t> &px, int w, int h)
   return overlay_texture != nullptr;
 }
 
-void GameWindow::present_cpu(const uint32_t *frame, bool show_game, bool menu)
+bool GameWindow::set_backdrop_cpu(const std::vector<uint32_t> &px, int w, int h)
+{
+  if (w < 8 || h < 8 || px.size() < size_t(w) * h) return false;
+  const int sw = w / 8, sh = h / 8;
+  std::vector<uint32_t> small(size_t(sw) * sh);
+  for (int y = 0; y < sh; y++)                     /* box-filtered, as VkRenderer::set_backdrop */
+    for (int x = 0; x < sw; x++)
+    {
+      uint32_t sum[3] = {0, 0, 0};
+      for (int v = 0; v < 8; v++)
+        for (int u = 0; u < 8; u++)
+        {
+          const uint32_t c = px[size_t(y * 8 + v) * w + x * 8 + u];
+          for (int m = 0; m < 3; m++) sum[m] += (c >> (16 - 8 * m)) & 0xff;
+        }
+      small[size_t(y) * sw + x] = 0xff000000u | (sum[0] / 64) << 16 | (sum[1] / 64) << 8 | sum[2] / 64;
+    }
+  backdrop_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
+  backdrop_small = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, sw, sh);
+  if (!backdrop_texture || !backdrop_small) return false;
+  SDL_UpdateTexture(backdrop_texture, nullptr, px.data(), w * 4);
+  SDL_UpdateTexture(backdrop_small, nullptr, small.data(), sw * 4);
+  for (SDL_Texture *t : {backdrop_texture, backdrop_small})
+  {
+    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
+    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+  }
+  SDL_SetTextureColorMod(backdrop_small, 153, 153, 153);   /* backdrop.frag's 0.6 behind OPTIONS */
+  return true;
+}
+
+void GameWindow::present_cpu(const uint32_t *frame, bool show_game, bool menu, int backdrop)
 {
   SDL_UpdateTexture(texture, nullptr, frame, W * 4);
   SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
   SDL_RenderClear(renderer);
-  const SDL_Rect r = picture();
-  const SDL_FRect to{float(r.x), float(r.y), float(r.w), float(r.h)};
-  if (show_game) SDL_RenderTexture(renderer, texture, nullptr, &to);
+  if (backdrop >= 0 && backdrop_texture)
+  {
+    /* backdrop.frag's framing at rest: the picture covers the window, cut at the top and bottom
+     * or at the sides (keeping ANCHOR_X of the cut on the left), zoomed 1.05 about (0.3, 0.3);
+     * behind OPTIONS the small one, zoomed 1.08 about the middle */
+    int ww, wh;
+    output_size(ww, wh);
+    float pw, ph;
+    SDL_GetTextureSize(backdrop_texture, &pw, &ph);
+    const float sa = float(ww) / float(std::max(wh, 1)), pa = pw / ph, anchor = 0.15f;
+    const bool blurred = backdrop == 1;
+    const float zoom = blurred ? 1.08f : 1.05f, cx = blurred ? 0.5f : 0.3f, cy = blurred ? 0.5f : 0.3f;
+    auto cover_x = [&](float s) { return sa > pa ? s : anchor * (1.f - sa / pa) + s * sa / pa; };
+    auto cover_y = [&](float s) { return sa > pa ? 0.5f + (s - 0.5f) * pa / sa : s; };
+    const float x0 = cover_x(cx - cx / zoom), x1 = cover_x(cx + (1.f - cx) / zoom);
+    const float y0 = cover_y(cy - cy / zoom), y1 = cover_y(cy + (1.f - cy) / zoom);
+    SDL_Texture *pic = blurred && backdrop_small ? backdrop_small : backdrop_texture;
+    float tw, th;
+    SDL_GetTextureSize(pic, &tw, &th);
+    const SDL_FRect from{x0 * tw, y0 * th, (x1 - x0) * tw, (y1 - y0) * th};
+    SDL_RenderTexture(renderer, pic, &from, nullptr);
+  }
+  else if (show_game)
+  {
+    const SDL_Rect r = picture();
+    const SDL_FRect to{float(r.x), float(r.y), float(r.w), float(r.h)};
+    SDL_RenderTexture(renderer, texture, nullptr, &to);
+  }
   if (menu && overlay_texture) SDL_RenderTexture(renderer, overlay_texture, nullptr, nullptr);
   SDL_RenderPresent(renderer);
 }
@@ -171,6 +227,8 @@ void GameWindow::close()
 {
   if (use_gpu) vk.stop();
   if (overlay_texture) SDL_DestroyTexture(overlay_texture);
+  if (backdrop_texture) SDL_DestroyTexture(backdrop_texture);
+  if (backdrop_small) SDL_DestroyTexture(backdrop_small);
   if (texture) SDL_DestroyTexture(texture);
   if (renderer) SDL_DestroyRenderer(renderer);
   if (window) SDL_DestroyWindow(window);

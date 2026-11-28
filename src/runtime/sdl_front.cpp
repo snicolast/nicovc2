@@ -66,11 +66,12 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
   if (!win.open(scale, want_gpu, aspect)) return false;
   cursor_arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
   fe.gpu = win.use_gpu;
-  if (menu && win.use_gpu)                                       /* the main menu's moving background */
+  if (menu)                                                      /* the main menu's background: moving on the GPU, still on the CPU */
   {
     int bw = 0, bh = 0;
     const std::vector<uint32_t> &px = fe.backdrop_pixels(bw, bh);
-    if (bw > 0 && !win.vk.set_backdrop(px.data(), bw, bh)) printf("vulkan: no menu background\n");
+    if (bw > 0 && win.use_gpu && !win.vk.set_backdrop(px.data(), bw, bh)) printf("vulkan: no menu background\n");
+    if (bw > 0 && !win.use_gpu && !win.set_backdrop_cpu(px, bw, bh)) printf("no menu background: %s\n", SDL_GetError());
   }
   fe.has.widescreen = fe.has.color = fe.has.sharpen = win.use_gpu;   /* what the renderer does today; the rest shows as coming */
   fe.has.sun = true;                                             /* SUN: the geometry's light, either picture */
@@ -308,9 +309,14 @@ bool SdlFront::launching() const
          ((hide_attract && (slots.play_asked || starting > 0 || slots.auto_start[0] >= 0)) || debug_jump::busy());
 }
 
+int SdlFront::backdrop_mode() const
+{
+  return !menu ? -1 : fe.backdrop() >= 0 ? fe.backdrop() : (hide_attract || debug_jump::busy()) && !fe.over_game() ? 0 : -1;
+}
+
 bool SdlFront::loading() const
 {
-  return win.use_gpu && !fe.active() && launching();
+  return !fe.active() && launching();
 }
 
 void SdlFront::cancel_play()
@@ -352,6 +358,7 @@ bool SdlFront::menu_draw()
     if (w <= 0 || h <= 0) return false;
     if (!fe.draw_loading(w, h, overlay)) return false;
     if (win.use_gpu) overlay_shown = win.vk.set_overlay(overlay.data(), w, h, fe.loading_rows[0], fe.loading_rows[1]);
+    else overlay_shown = win.set_overlay_cpu(overlay, w, h);
     return true;
   }
   if (!fe.active())
@@ -512,8 +519,7 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
   if (win.use_gpu)
   {
     VkRenderer &vk = win.vk;
-    /* the main menu, or an attract not to be seen (or DEBUG's ride to its wave): its background in place of the game */
-    vk.backdrop_mode = !menu ? -1 : fe.backdrop() >= 0 ? fe.backdrop() : (hide_attract || debug_jump::busy()) && !fe.over_game() ? 0 : -1;
+    vk.backdrop_mode = backdrop_mode();
     /* The game out of sight behind it: its planes, its 3D and its HUD are not made for this
      * picture (the menu at launch is drawn while the power-on checks run behind it, and they
      * took most of its time), and the first picture that shows the game makes them again */
@@ -583,7 +589,7 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
       shot_file.clear();
     }
     t_drawn = SDL_GetPerformanceCounter();
-    win.present_cpu(v.frame.data(), !hide_attract && !debug_jump::busy(), overlay_shown);
+    win.present_cpu(v.frame.data(), !hide_attract && !debug_jump::busy(), overlay_shown, backdrop_mode());
   }
   t_draw += t_drawn - t_in;
   shown++;

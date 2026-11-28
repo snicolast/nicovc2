@@ -18,6 +18,8 @@ struct GameWindow
   SDL_Renderer *renderer = nullptr;         /* (CPU path) */
   SDL_Texture *texture = nullptr;           /* (CPU path) the board's picture */
   SDL_Texture *overlay_texture = nullptr;   /* (CPU path) the menu */
+  SDL_Texture *backdrop_texture = nullptr;  /* (CPU path) the main menu's background, still */
+  SDL_Texture *backdrop_small = nullptr;    /* (CPU path) ... an eighth of its size, for behind OPTIONS */
   int overlay_w = 0, overlay_h = 0;
   VkRenderer vk;                            /* Vulkan: the 3D picture is drawn by the GPU */
   bool use_gpu = false;
@@ -46,8 +48,11 @@ struct GameWindow
   void apply_display(const FrontendSettings &s);
   /* (CPU path) the menu's picture, w x h, premultiplied by its alpha; false without it */
   bool set_overlay_cpu(const std::vector<uint32_t> &px, int w, int h);
-  /* (CPU path) the board's picture (if show_game) and the menu over it (if menu) */
-  void present_cpu(const uint32_t *frame, bool show_game, bool menu);
+  /* (CPU path) the main menu's background (backdrop.frag's picture, without its movement) */
+  bool set_backdrop_cpu(const std::vector<uint32_t> &px, int w, int h);
+  /* (CPU path) the board's picture (if show_game) or the main menu's background (backdrop 0, or 1
+   * blurred and darker behind OPTIONS, as vk_renderer's backdrop_mode), and the menu over it (if menu) */
+  void present_cpu(const uint32_t *frame, bool show_game, bool menu, int backdrop = -1);
   /* The pointer as the sight the picture draws for a gun without one (GunInputs::draw_sights):
    * its arms 3 to 9 board pixels from the middle, a board pixel thick with a black edge one board
    * pixel wide, a dot in the middle, in the player's colour; `k` screen pixels to a board pixel.
