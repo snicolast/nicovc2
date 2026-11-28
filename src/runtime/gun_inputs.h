@@ -68,6 +68,7 @@ struct GunInputs
   int stick() const;
   /* the sights of the guns that have no system pointer, on a 496x384 picture whose rows are
    * `stride` pixels apart (0 is transparent) with `margin` pixels more at each side */
-  void draw_sights(uint32_t *px, int stride, int margin = 0) const;
+  /* skip: bit p, player p's sight is drawn elsewhere (the GPU's crosshair picture) */
+  void draw_sights(uint32_t *px, int stride, int margin = 0, unsigned skip = 0) const;
   void close();
 };

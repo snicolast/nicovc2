@@ -242,11 +242,12 @@ int GunInputs::stick() const
   return std::fabs(x) < 0.6f && std::fabs(y) < 0.6f ? -1 : std::fabs(y) >= std::fabs(x) ? (y < 0 ? 0 : 1) : (x < 0 ? 2 : 3);
 }
 
-void GunInputs::draw_sights(uint32_t *px, int stride, int margin) const
+void GunInputs::draw_sights(uint32_t *px, int stride, int margin, unsigned skip) const
 {
   constexpr int W = Model2Video::WIDTH, H = Model2Video::HEIGHT;
   for (int p = 0; p < 2; p++)
   {
+    if (skip & (1u << p)) continue;
     const float reach = float(margin) / float(W);
     if (!sight[p].shown || sight[p].x < -reach || sight[p].x > 1 + reach || sight[p].y < 0 || sight[p].y > 1) continue;
     const int cx = int(std::floor(sight[p].x * (W - 1) + 0.5f)), cy = int(sight[p].y * (H - 1) + 0.5f);

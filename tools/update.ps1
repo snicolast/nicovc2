@@ -4,8 +4,9 @@
 #
 # What it never touches: anything that is not part of the repository, so the
 # ROM (vcop2.zip, data\), settings.ini, vcop2.nv (the cabinet's settings and
-# high scores), build\, out\, VirtuaCop2.exe, third_party\downloads\ and your
-# own HUD sheets in textures\hud\ with names of their own.
+# high scores), build\, out\, VirtuaCop2.exe, third_party\downloads\, your
+# crosshair pictures (crosshair.png, crosshair_p2.png) and your own HUD sheets
+# in textures\hud\ with names of their own.
 #
 # A repository file you changed yourself (a HUD sheet you repainted with the
 # same name, an edited source file) is copied to out\update_backup\<date>\ before

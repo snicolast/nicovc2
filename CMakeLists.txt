@@ -161,11 +161,12 @@ set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
 set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
-# the parts of SDL the game does not use
+# the parts of SDL the game does not use (DIALOG it does: the file dialog of PLAYER 1 / 2 PICTURE)
 # (Linux: nor does it need every X11 extension's development package)
-foreach(sub GPU CAMERA POWER DIALOG TRAY X11_XTEST X11_XSCRNSAVER)
+foreach(sub GPU CAMERA POWER TRAY X11_XTEST X11_XSCRNSAVER)
     set(SDL_${sub} OFF CACHE BOOL "" FORCE)
 endforeach()
+set(SDL_DIALOG ON CACHE BOOL "" FORCE)   # (on again in a build folder made when it was off)
 vc2_dep(SDL3)
 FetchContent_Declare(SDL3
     URL ${SDL3_URL}
@@ -221,7 +222,7 @@ endif()
 set(VC2_MACHINE_SOURCES src/runtime/machine.cpp src/audio/sound_host.cpp src/video/video_host.cpp src/video/snapshot.cpp)
 set(VC2_WINDOW_SOURCES
     src/runtime/sdl_front.cpp src/runtime/game_window.cpp src/runtime/gun_inputs.cpp src/runtime/player_slots.cpp
-    src/runtime/frame_pacer.cpp src/runtime/gpu_check.cpp src/runtime/raw_mice.cpp src/video/vk_renderer.cpp)
+    src/runtime/frame_pacer.cpp src/runtime/gpu_check.cpp src/runtime/raw_mice.cpp src/runtime/crosshairs.cpp src/video/vk_renderer.cpp)
 
 set(VC2_OWN_SOURCES
     src/runtime/main_game.cpp src/runtime/main_headless.cpp ${VC2_MACHINE_SOURCES} ${VC2_WINDOW_SOURCES}

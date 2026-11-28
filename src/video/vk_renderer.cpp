@@ -348,7 +348,7 @@ bool VkRenderer::make_pipeline(int kind, VkFormat color_format)
   depth_state.depthTestEnable = polygons; depth_state.depthWriteEnable = polygons; depth_state.depthCompareOp = VK_COMPARE_OP_LESS;
   VkPipelineColorBlendAttachmentState blend{};
   blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-  if (kind == OVERLAY)                             /* colours already multiplied by their alpha */
+  if (kind == OVERLAY || kind == SIGHT)            /* colours already multiplied by their alpha */
   {
     blend.blendEnable = VK_TRUE; blend.colorBlendOp = blend.alphaBlendOp = VK_BLEND_OP_ADD;
     blend.srcColorBlendFactor = blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -451,7 +451,7 @@ bool VkRenderer::make_resources()
 
   const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 48};
   VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-  pi.maxSets = PASSES; pi.poolSizeCount = 1; pi.pPoolSizes = &size;
+  pi.maxSets = PASSES + 1; pi.poolSizeCount = 1; pi.pPoolSizes = &size;   /* (SIGHT's second set) */
   if (!ok(vkCreateDescriptorPool(device, &pi, nullptr, &descriptors), "vkCreateDescriptorPool")) return false;
   /* SUN shadows: the map, read with the comparison (1 where nothing is nearer the sun); beyond
    * its edges, no shadow */
@@ -468,7 +468,13 @@ bool VkRenderer::make_resources()
   if (!make_image(glow, 1, 1, GLOW_FORMAT, to_draw)) return false;
   for (Image &im : bloom_image) if (!make_image(im, 1, 1, GLOW_FORMAT, to_draw)) return false;
   if (!make_layout(11, passes[POLYGONS]) || !make_layout(13, passes[JOIN]) || !make_layout(1, passes[OVERLAY]) ||
-      !make_layout(2, passes[BACKDROP]) || !make_layout(4, passes[BLOOM]) || !make_layout(3, passes[MEASURE])) return false;
+      !make_layout(2, passes[BACKDROP]) || !make_layout(4, passes[BLOOM]) || !make_layout(3, passes[MEASURE]) ||
+      !make_layout(1, passes[SIGHT])) return false;
+  {
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool = descriptors; ai.descriptorSetCount = 1; ai.pSetLayouts = &passes[SIGHT].set_layout;
+    if (!ok(vkAllocateDescriptorSets(device, &ai, &sight_set2), "vkAllocateDescriptorSets")) return false;
+  }
   for (int i = 0; i < 2; i++)
   {
     bind_image(passes[POLYGONS].set, 8 + i, exposure[i], nearest); bind_image(passes[JOIN].set, 11 + i, exposure[i], nearest);
@@ -551,6 +557,25 @@ bool VkRenderer::set_overlay(const uint32_t *px, int w, int h, int from, int to)
   if (from < 0 || to > h || from > to) from = 0, to = h;
   memcpy(static_cast<uint8_t *>(overlay_staging.data) + size_t(from) * w * 4, px + size_t(from) * w, size_t(to - from) * w * 4);
   return overlay_new = true;
+}
+
+bool VkRenderer::set_sight(int player, const uint32_t *px, int w, int h)
+{
+  player &= 1;
+  sight_ok[player] = false;
+  if (!px || w <= 0 || h <= 0 || !device) return true;
+  if (sight_image[player].w != w || sight_image[player].h != h)
+  {
+    vkDeviceWaitIdle(device);
+    free_image(sight_image[player]); free_buffer(sight_staging[player]);
+    if (!make_image(sight_image[player], w, h, COLOR_FORMAT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+        !make_buffer(sight_staging[player], VkDeviceSize(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) return false;
+    bind_image(player ? sight_set2 : passes[SIGHT].set, 0, sight_image[player], nearest);
+  }
+  else wait_gpu();                                 /* (the staging buffer may still be read) */
+  memcpy(sight_staging[player].data, px, size_t(w) * h * 4);
+  sight_new[player] = true;
+  return sight_ok[player] = true;
 }
 
 bool VkRenderer::set_hud(const hud_pack::Pack &pack)
@@ -717,7 +742,7 @@ bool VkRenderer::make_swapchain()
   }
   if (join_format != swap_format)
   {
-    for (int kind : {JOIN, OVERLAY, BACKDROP})
+    for (int kind : {JOIN, OVERLAY, BACKDROP, SIGHT})
       if (!make_pipeline(kind, swap_format)) return false;
     join_format = swap_format;
   }
@@ -1136,6 +1161,8 @@ bool VkRenderer::present(const uint32_t *back, const uint32_t *front, int x, int
   const bool menu = overlay_on && overlay_image.view;
   if (menu && overlay_new) { upload(overlay_image, 0, overlay_staging.buffer); overlay_new = false; }
   const bool backdrop = backdrop_mode >= 0 && backdrop_image.view && passes[BACKDROP].pipeline;
+  for (int p = 0; p < 2; p++)
+    if (sight_ok[p] && sight_new[p]) { upload(sight_image[p], 0, sight_staging[p].buffer); sight_new[p] = false; }
   if (backdrop_image.view && backdrop_new)
   {
     upload(backdrop_image, 0, backdrop_staging.buffer);
@@ -1168,6 +1195,23 @@ bool VkRenderer::present(const uint32_t *back, const uint32_t *front, int x, int
                             sky_wide ? sky_shift[0] : 0.f, sky_wide ? sky_shift[1] : 0.f, sky_wide ? sky_zoom : 1.f};
     use(JOIN, look, sizeof look);
     vkCmdDraw(cmd, 3, 1, 0, 0);
+    /* the players' own crosshair pictures, pixel for pixel, kept within the game's picture */
+    for (int p = 0; p < 2; p++)
+    {
+      if (!sight_ok[p] || !sight_at[p].shown || !passes[SIGHT].pipeline) continue;
+      const Image &im = sight_image[p];
+      const int x0 = std::max({x, 0, sight_at[p].x - im.w / 2}), y0 = std::max({y, 0, sight_at[p].y - im.h / 2});
+      const int x1 = std::min({x + w, int(extent.width), sight_at[p].x - im.w / 2 + im.w});
+      const int y1 = std::min({y + h, int(extent.height), sight_at[p].y - im.h / 2 + im.h});
+      if (x1 <= x0 || y1 <= y0) continue;
+      const VkViewport vp{float(sight_at[p].x - im.w / 2), float(sight_at[p].y - im.h / 2), float(im.w), float(im.h), 0.f, 1.f};
+      const VkRect2D sc{{x0, y0}, {uint32_t(x1 - x0), uint32_t(y1 - y0)}};
+      vkCmdSetViewport(cmd, 0, 1, &vp);
+      vkCmdSetScissor(cmd, 0, 1, &sc);
+      use(SIGHT);
+      if (p) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, passes[SIGHT].layout, 0, 1, &sight_set2, 0, nullptr);
+      vkCmdDraw(cmd, 3, 1, 0, 0);
+    }
   }
   if (menu)
   {
@@ -1210,10 +1254,10 @@ void VkRenderer::stop()
   {
     vkDeviceWaitIdle(device);
     free_swapchain();
-    for (Image *im : {&sheet[0], &sheet[1], &luma_image, &color_image, &back_image, &front_image, &target, &depth, &target_ms, &overlay_image, &backdrop_image, &backdrop_small,
+    for (Image *im : {&sheet[0], &sheet[1], &luma_image, &color_image, &back_image, &front_image, &target, &depth, &target_ms, &overlay_image, &backdrop_image, &backdrop_small, &sight_image[0], &sight_image[1],
                       &hud_pens_image, &hud_rest_image, &hud_table_image, &ref_image, &palette_image, &shadow_map,
                       &exposure[0], &exposure[1], &glow, &glow_ms, &bloom_image[0], &bloom_image[1], &bloom_image[2]}) free_image(*im);
-    for (Buffer *b : {&staging, &vertex_buffer, &readback, &overlay_staging, &backdrop_staging}) free_buffer(*b);
+    for (Buffer *b : {&staging, &vertex_buffer, &readback, &overlay_staging, &backdrop_staging, &sight_staging[0], &sight_staging[1]}) free_buffer(*b);
     for (Pass &p : passes)
     {
       for (VkPipeline made : {p.pipeline, p.checker_depth, p.checker_blend, p.shadow, p.real, p.edges})

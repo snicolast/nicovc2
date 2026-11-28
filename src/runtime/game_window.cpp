@@ -223,6 +223,22 @@ SDL_Cursor *GameWindow::sight_cursor(float k, int player)
   return c ? c : SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
 }
 
+SDL_Cursor *GameWindow::picture_cursor(const uint32_t *px, int w, int h)
+{
+  SDL_Surface *s = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_ARGB8888);
+  if (!s) return nullptr;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++)
+    {
+      const uint32_t c = px[size_t(y) * w + x], a = c >> 24;     /* the pointer's colours: straight alpha */
+      auto un = [&](int sh) { return a ? std::min(255u, (((c >> sh) & 255u) * 255u + a / 2) / a) : 0u; };
+      static_cast<uint32_t *>(s->pixels)[size_t(y) * (s->pitch / 4) + x] = a << 24 | un(16) << 16 | un(8) << 8 | un(0);
+    }
+  SDL_Cursor *c = SDL_CreateColorCursor(s, w / 2, h / 2);
+  SDL_DestroySurface(s);
+  return c;
+}
+
 void GameWindow::close()
 {
   if (use_gpu) vk.stop();

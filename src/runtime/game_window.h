@@ -58,5 +58,8 @@ struct GameWindow
    * pixel wide, a dot in the middle, in the player's colour; `k` screen pixels to a board pixel.
    * The system's crosshair if it cannot be made */
   static SDL_Cursor *sight_cursor(float k, int player);
+  /* The pointer as a crosshair picture (0xAARRGGBB premultiplied, its size on the screen),
+   * centred on the mouse; nullptr if it cannot be made */
+  static SDL_Cursor *picture_cursor(const uint32_t *px, int w, int h);
   void close();
 };

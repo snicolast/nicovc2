@@ -39,6 +39,7 @@
 #include <vector>
 #include "game_window.h"
 #include "gun_inputs.h"
+#include "crosshairs.h"
 #include "player_slots.h"
 #include "frame_pacer.h"
 #include "gpu_check.h"
@@ -117,6 +118,13 @@ struct SdlFront
   SDL_Cursor *cursor_cross = nullptr, *cursor_arrow = nullptr;
   float cursor_k = 0.f;                   /* the pointer's sight: the picture's scale and the mouse's player it was made for */
   int cursor_player = -1;
+  /* CROSSHAIR STYLE CUSTOM: the players' own pictures (crosshairs.h), the style they were read
+   * for, and each at the picture's present size (fit_cursor: for the pointer and the GPU) */
+  Crosshairs crosshairs;
+  int crosshair_style = -1;
+  Crosshairs::Picture crosshair_fit[2];
+  int crosshair_fit_h = -1;               /* the picture's height they were scaled for (-1: again) */
+  void load_crosshairs();
   /* PC EDITION never shows the attract: the main menu's background instead (and no sound of it),
    * while the game boots, after PLAY until the game has taken the credit (starting), and the
    * main menu again when a game over takes the game back to it */
@@ -181,7 +189,8 @@ struct SdlFront
   void apply_display();
   /* everything else, whenever one changes */
   void apply_settings();
-  /* the pointer's sight at the picture's present scale and for the mouse's player */
+  /* the pointer's sight at the picture's present scale and for the mouse's player (the
+   * crosshair pictures too) */
   void fit_cursor();
   /* the system pointer: an arrow in the menu, the sight of player 1 in the game unless every
    * gun draws its own or CROSSHAIRS is off */
