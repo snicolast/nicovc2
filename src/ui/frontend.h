@@ -71,7 +71,7 @@ struct FrontendSettings {
     Look look[2];              // [0] PC EDITION's, [1] ARCADE ORIGINAL's
     Look& cur() { return look[running]; }
     const Look& cur() const { return look[running]; }
-    bool vsync = false;        // VSYNC: pictures in step with the monitor (off: at once; the sound paces the game)
+    bool vsync = true;         // VSYNC: pictures in step with the monitor (off: at once; the sound paces the game)
     int volume = 5;            // 0..10 (output gain)
     int music = 10;            // MUSIC: 0..10, the music's part of VOLUME
     int effects = 10;          // EFFECTS: 0..10, the effects' and voices' part of VOLUME

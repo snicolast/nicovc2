@@ -415,7 +415,7 @@ std::vector<Frontend::Item> Frontend::items() const {
             {OPT_RESOLUTION, L"RESOLUTION", res, RES_HINTS[mode], mode != Mode::BORDERLESS && !resolutions.empty()},
             {OPT_VSYNC, L"VSYNC", on_off(settings.vsync),
              settings.vsync ? L"Pictures in step with the monitor's refreshes: no tearing"
-                            : L"Each picture goes out at once: less latency for the gun; it may tear without G-SYNC or FreeSync"},
+                            : L"Each picture goes out at once: less latency for the gun; it may tear without G-SYNC or FreeSync, and full screen hides the Sinden border"},
             {OPT_SCALE, L"3D RESOLUTION", scale, scale_hint, gpu},
             {OPT_MOTION, L"MOTION", gpu ? (g.motion ? L"SMOOTH" : L"ORIGINAL") : L"N/A",
              !gpu ? L"Needs the 3D drawn by the graphics card"
