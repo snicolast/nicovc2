@@ -21,6 +21,7 @@ void Crosshairs::load(bool custom)
     if (own[p]) printf("crosshair: player %d's picture, %dx%d\n", p + 1, c.w, c.h);
   }
   if (!own[1] && own[0]) pic[1] = pic[0];          /* player 2 without one: player 1's */
+  file[0] = pic[0]; file[1] = pic[1];
   if (!custom) pic[0] = pic[1] = Picture();
 }
 
@@ -88,17 +89,18 @@ void Crosshairs::answer(void *self, const char *const *files, int)
   else c.chosen_for = -1;
 }
 
-bool Crosshairs::picked()
+int Crosshairs::picked()
 {
   std::string from;
   int player;
   {
     std::lock_guard<std::mutex> g(lock);
-    if (chosen.empty() || chosen_for < 0) return false;
+    if (chosen.empty() || chosen_for < 0) return 0;
     from.swap(chosen);
     player = chosen_for;
     chosen_for = -1;
   }
+  picked_for = player;
   /* through a copy beside the program, so the game finds it on the next start too; only
    * a picture that loads takes the place of the one there */
   const std::string to = path(player), tmp = to + ".new";
@@ -107,8 +109,8 @@ bool Crosshairs::picked()
   {
     printf("crosshair: %s is not a picture that can be used (%s)\n", from.c_str(), SDL_GetError());
     SDL_RemovePath(tmp.c_str());
-    return false;
+    return -1;
   }
   printf("crosshair: %s copied as %s\n", from.c_str(), to.c_str());
-  return true;
+  return 1;
 }

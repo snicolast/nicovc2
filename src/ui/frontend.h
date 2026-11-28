@@ -168,7 +168,12 @@ public:
     bool pad_prompts = false;   // a gamepad drives the menu: its buttons in the key help, not the keyboard's
     bool mice_available = true; // SECOND MOUSE can be turned on here (Windows)
     int crosshair_pick = 0;     // PickCrosshair's player (0, 1)
-    bool crosshair_own[2] = {}; // crosshair.png / crosshair_p2.png are beside the game (the window fills it in)
+    bool crosshair_own[2] = {}; // crosshair.png / crosshair_p2.png are beside the game (set_crosshair)
+    std::wstring crosshair_note[2];   // what came of the last PLAYER 1 / 2 PICTURE (the window: saved, or not a picture)
+    // A player's crosshair picture with CROSSHAIR STYLE CUSTOM (0xAARRGGBB straight alpha; empty:
+    // none), shown under the description of the crosshair rows at its size on a 1080-line screen;
+    // own: the player's own file (player 2 without one: player 1's picture)
+    void set_crosshair(int player, bool own, const std::vector<uint32_t>& px, int w, int h);
     bool gpu = true;            // the GPU draws the 3D (else the CPU, at the board's resolution: no 3D RESOLUTION)
     bool can_quit_to_menu = true;
     // DEBUG (testing, red): in the main menu, a game started further on in a stage. Hidden unless
@@ -279,6 +284,9 @@ private:
         int w = 0, h = 0;
     };
     Picture credit_;
+    Picture crosshair_pic_[2];     // set_crosshair: the players' crosshair pictures, for the preview
+    // The preview of the crosshair rows: the pictures centred in a dark box from py down
+    void crosshair_preview(Id id, int x, int py, int inner, int bottom);
     Picture logo_;                 // res/menu/logo.png, over the main menu's column
     Picture backdrop_;             // res/menu/background.jpg, the main menu's background
     // The logo at launch (PC EDITION): splash_snicolast.mp4 played by Windows, else

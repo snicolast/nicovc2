@@ -191,7 +191,11 @@ void SdlFront::load_crosshairs()
 {
   crosshair_style = fe.settings.crosshair_style;
   crosshairs.load(crosshair_style == 1);
-  for (int p = 0; p < 2; p++) fe.crosshair_own[p] = crosshairs.own[p];
+  for (int p = 0; p < 2; p++)                      /* the menu shows them (its preview) */
+  {
+    const Crosshairs::Picture &f = crosshairs.file[p];
+    fe.set_crosshair(p, crosshairs.own[p], f.px, f.w, f.h);
+  }
   crosshair_fit_h = -1;                            /* fit_cursor scales them again, and makes the pointer */
   fe.invalidate();
 }
@@ -323,11 +327,21 @@ void SdlFront::menu_actions()
     case Frontend::Action::PickCrosshair: crosshairs.pick(win.window, fe.crosshair_pick); break;
     default: break;
     }
-  if (crosshairs.picked())                         /* PLAYER 1 / 2 PICTURE: copied beside the game; shown from now on */
+  if (const int got = crosshairs.picked())         /* PLAYER 1 / 2 PICTURE: copied beside the game; shown from now on */
   {
-    fe.settings.crosshair_style = 1;
-    load_crosshairs();
-    save_settings();
+    const int p = crosshairs.picked_for;
+    const std::wstring name = p ? L"crosshair_p2.png" : L"crosshair.png";
+    if (got > 0)
+    {
+      fe.settings.crosshair_style = 1;
+      load_crosshairs();
+      save_settings();
+      const Crosshairs::Picture &f = crosshairs.file[p];
+      fe.crosshair_note[p] = L"Saved as " + name + L" (" + std::to_wstring(f.w) + L" x " + std::to_wstring(f.h) +
+                             L").  Player " + std::to_wstring(p + 1) + L"'s crosshair from now on, as shown here";
+    }
+    else fe.crosshair_note[p] = L"That file is not a picture the game can read: " + name + L" stays as it was.  Pick a PNG";
+    fe.invalidate();
   }
 }
 

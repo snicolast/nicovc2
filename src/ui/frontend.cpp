@@ -248,6 +248,15 @@ bool Frontend::init(const std::string& font_dir, const std::string& res_dir) {
     return ok;
 }
 
+void Frontend::set_crosshair(int player, bool own, const std::vector<uint32_t>& px, int w, int h) {
+    player &= 1;
+    crosshair_own[player] = own;
+    crosshair_pic_[player].px = px;
+    crosshair_pic_[player].w = px.empty() ? 0 : w;
+    crosshair_pic_[player].h = px.empty() ? 0 : h;
+    dirty_ = true;
+}
+
 // A PNG file as BGRA with straight alpha
 bool Frontend::load_image(const std::string& path, std::vector<uint32_t>& px, int& w_out, int& h_out) {
     int w = 0, h = 0, n = 0;
@@ -510,11 +519,17 @@ std::vector<Frontend::Item> Frontend::items() const {
              : crosshair_own[0] || crosshair_own[1] ? L"Your own pictures (crosshair.png and crosshair_p2.png beside the game) in place of the drawn sights"
                                                     : L"Your own pictures in place of the drawn sights: choose one below (crosshair.png beside the game)",
              settings.crosshair},
-            {OPT_CROSS_P1, L"PLAYER 1 PICTURE", L"CHOOSE PNG...",
-             L"Pick a PNG for player 1's crosshair.  It is copied beside the game as crosshair.png, at its own size in pixels at 1080p",
+            {OPT_CROSS_P1, L"PLAYER 1 PICTURE", crosshair_own[0] ? L"CHANGE PNG..." : L"CHOOSE PNG...",
+             !crosshair_note[0].empty() ? crosshair_note[0]
+             : crosshair_own[0] ? L"crosshair.png, beside the game, shown here at its size at 1080p.  Pick another PNG to change it"
+                                : L"Pick a PNG for player 1's crosshair.  It is copied beside the game as crosshair.png, at its own size in pixels at 1080p",
              settings.crosshair},
-            {OPT_CROSS_P2, L"PLAYER 2 PICTURE", L"CHOOSE PNG...",
-             L"Pick a PNG for player 2's crosshair (crosshair_p2.png).  Without one, player 2 uses player 1's picture", settings.crosshair},
+            {OPT_CROSS_P2, L"PLAYER 2 PICTURE", crosshair_own[1] ? L"CHANGE PNG..." : L"CHOOSE PNG...",
+             !crosshair_note[1].empty() ? crosshair_note[1]
+             : crosshair_own[1] ? L"crosshair_p2.png, beside the game, shown here at its size at 1080p.  Pick another PNG to change it"
+             : crosshair_own[0] ? L"Player 2 uses player 1's picture (shown here).  Pick a PNG to give player 2 their own (crosshair_p2.png)"
+                                : L"Pick a PNG for player 2's crosshair (crosshair_p2.png).  Without one, player 2 uses player 1's picture",
+             settings.crosshair},
             {OPT_PAD_SPEED, L"GAMEPAD SPEED", std::to_wstring(settings.pad_speed),
              L"How fast the gamepad's stick and the arrow keys move their sight"},
         };
@@ -1447,6 +1462,36 @@ void Frontend::police_tape() {
 }
 
 // A picture with transparency, area-averaged down to w x h at x0, y0
+void Frontend::crosshair_preview(Id id, int x, int py, int inner, int bottom) {
+    auto U = [&](float v) { return int(v * u_ + 0.5f); };
+    const bool both = id == OPT_CROSS_STYLE;
+    const int first = id == OPT_CROSS_P2 ? 1 : 0, count = both ? 2 : 1;
+    int pw = 0, ph = 0;   // the largest picture as shown (1080-line pixels, the menu's scale)
+    for (int p = first; p < first + count; p++) {
+        pw = std::max(pw, int(crosshair_pic_[p].w * u_ + 0.5f));
+        ph = std::max(ph, int(crosshair_pic_[p].h * u_ + 0.5f));
+    }
+    if (pw <= 0) return;   // no pictures: nothing to show
+    const int label = U(30), box_h = std::min(std::max(ph, U(60)) + U(40), bottom - py - label);
+    const int box_w = both ? (inner - U(16)) / 2 : inner;
+    if (box_h < U(60)) return;
+    for (int k = 0; k < count; k++) {
+        const int p = first + k, bx = x + k * (box_w + U(16));
+        text(ROW_MEDIUM, U(20), p ? L"PLAYER 2" : L"PLAYER 1", bx, py, 0, {GROUP, GROUP});
+        const int by = py + label;
+        // a dark ground and a lighter one, as the picture shows over the game's
+        fill(bx, by, bx + box_w / 2, by + box_h, 0x1A2533, 1);
+        fill(bx + box_w / 2, by, bx + box_w, by + box_h, 0x8C939B, 1);
+        frame(bx, by, bx + box_w, by + box_h, std::max(1, U(1)), PAGE_LINE, 1);
+        const Picture& pic = crosshair_pic_[p];
+        if (pic.w <= 0) continue;
+        int w = std::max(1, int(pic.w * u_ + 0.5f)), h = std::max(1, int(pic.h * u_ + 0.5f));
+        const float fit = std::min({1.0f, float(box_w - U(8)) / float(w), float(box_h - U(8)) / float(h)});   // a very large one: smaller, to fit
+        w = std::max(1, int(w * fit)), h = std::max(1, int(h * fit));
+        sprite(pic, bx + (box_w - w) / 2, by + (box_h - h) / 2, w, h);
+    }
+}
+
 void Frontend::sprite(const Picture& p, int x0, int y0, int w, int h) {
     if (p.w <= 0 || w <= 0 || h <= 0) return;
     float sx = float(p.w) / w, sy = float(p.h) / h;
@@ -1958,6 +2003,7 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
             text(BODY, U(24), line, x, py, 0, {0xD6DEEA, 0xD6DEEA});
             py += U(34);
         }
+        if (it.id == OPT_CROSS_STYLE || it.id == OPT_CROSS_P1 || it.id == OPT_CROSS_P2) crosshair_preview(it.id, x, py + U(20), inner, bottom - U(16));
     }
 
     // The key help along the bottom

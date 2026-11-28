@@ -20,6 +20,7 @@ struct Crosshairs
     bool empty() const { return w <= 0 || h <= 0; }
   };
   Picture pic[2];               /* what each player is drawn with (none: the drawn sight) */
+  Picture file[2];              /* what each player would be drawn with in CUSTOM (the menu's preview) */
   bool own[2] = {};             /* crosshair.png / crosshair_p2.png are there */
 
   /* where player 0 or 1's own picture lives (whether or not it exists) */
@@ -32,8 +33,10 @@ struct Crosshairs
 
   /* The file dialog for player 0 or 1's picture; it answers later, on another thread */
   void pick(SDL_Window *window, int player);
-  /* A picture picked since the last call was copied into place: true (load() again) */
-  bool picked();
+  /* A picture picked since the last call: 1 copied into place (load() again), -1 not a
+   * picture that can be used, 0 none */
+  int picked();
+  int picked_for = -1;          /* the player of the last picked() */
 
 private:
   std::mutex lock;
