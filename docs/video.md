@@ -302,6 +302,10 @@ RELOAD are polygons in a window of their own: `export_polygons` finds it by the 
 texture (`m_hud_texture`) and moves its polygons the same way (`m_hud_shift`). The shot flash
 is a frame whose front planes are one opaque colour (`VideoHost::flash`): it covers the whole
 picture, and SHOT FLASH off (`VideoHost::no_flash`) shows the last front planes without it.
+The game also flashes at every stage's start, where the FILE screen ends (the gun loaded), and
+then shows a frame or two of one colour or of the sky alone before the scene's first list; with
+SHOT FLASH off `SdlFront::holds_start` keeps the FILE screen on until the scene comes
+(`vc2::stage_begins()`, states 5 and 6, until a second list with polygons, 8 frames at most).
 
 The guns reach the sides too. `Model2Board::aim()` takes x from -`aim_side` to 1 + `aim_side`
 (the gun board's 10 bits go on beyond the 4:3 screen's values; the off-screen flag is then the
