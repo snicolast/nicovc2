@@ -5,6 +5,12 @@
 #include "gun_inputs.h"
 #include "../video/wide_hud.h"
 #include "../ui/frontend.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>                   /* keep_composited */
+#endif
 
 bool GameWindow::open(int scale, bool want_gpu, int aspect)
 {
@@ -114,6 +120,32 @@ void GameWindow::apply_display(const FrontendSettings &s)
     SDL_SetWindowFullscreen(window, true);
   }
   SDL_SyncWindow(window);
+  keep_composited();
+}
+
+void GameWindow::keep_composited()
+{
+#ifdef _WIN32
+  /* SDL's full screen window is a popup (WS_POPUP) over the whole monitor. Drawn with Vulkan, the
+   * graphics driver then takes the monitor for itself (exclusive full screen, past the Windows
+   * compositor) and windows on top of the game, such as the Sinden light gun's border, are not
+   * seen (SDL issues 12791 and 14391). The same window without WS_POPUP, as Lost World's and
+   * Star Wars Trilogy's are, stays with the compositor. SDL sets the style again whenever it
+   * puts the window in full screen (back from Alt+Tab too): see SdlFront::events() */
+  if (!use_gpu || !window || !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)) return;
+  if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) return;
+  HWND hwnd = HWND(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+  if (!hwnd) return;
+  const LONG style = GetWindowLongW(hwnd, GWL_STYLE);
+  if (!(style & WS_POPUP)) return;
+  MONITORINFO mi{};
+  mi.cbSize = sizeof mi;
+  if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return;
+  SetWindowLongW(hwnd, GWL_STYLE, style & ~WS_POPUP);
+  const RECT &m = mi.rcMonitor;
+  SetWindowPos(hwnd, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+  printf("window: full screen without WS_POPUP (the compositor keeps the windows on top)\n");
+#endif
 }
 
 bool GameWindow::set_overlay_cpu(const std::vector<uint32_t> &px, int w, int h)
