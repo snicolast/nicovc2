@@ -91,6 +91,7 @@ void rt_wide_intro_scenery(Ctx &c);
 extern bool rt_steady_turns;
 void rt_turn_heading(Ctx &c);
 void rt_turn_lean(Ctx &c);
+void rt_turn_path(Ctx &c);
 inline void wr8(uint32_t a, uint32_t v)
 {
   if (uint8_t *p = rt_write_page[a >> 16]) { p[a & 0xffff] = uint8_t(v); return; }

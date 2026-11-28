@@ -20,6 +20,17 @@
  *    route) takes its first one at once;
  *  - a change of heading of more than JUMP does not go into the lean's history.
  *
+ * A vehicle that follows a path of points instead (0x25a90 and two like it: the van of stage 1
+ * that turns off into the docks) is put on its path's point of the frame and turned toward the
+ * next one (0x2e), and leans by twice the change of heading (0x30). Its path has a point every
+ * frame but turns only every other one (two points in a line, then a turn): the van turned a
+ * degree, then none, and leaned two degrees, then none, frame after frame; seen at 60 frames a
+ * second, the van shook, its outline doubled. With STEADY TURNS on:
+ *
+ *  - its heading is the one between this frame's and the previous frame's (half a frame late),
+ *    so that it turns by the same in every frame, unless the two are more than JUMP apart;
+ *  - it leans by twice the change of that heading, the same in every frame.
+ *
  * It changes the game's memory (these headings only): the tests that compare it with the
  * cabinet run without it. */
 #include "i960_rt.h"
@@ -39,6 +50,13 @@ struct Turn
   bool kept = false;                             /* its heading was kept then */
 };
 std::unordered_map<uint32_t, Turn> turns;        /* by object */
+
+struct PathTurn
+{
+  uint64_t frame = 0;                            /* the frame it was put on its path in, + 1 */
+  uint16_t heading = 0;                          /* the heading its path gave it then */
+};
+std::unordered_map<uint32_t, PathTurn> path_turns;   /* by object */
 
 int32_t change(uint32_t to, uint32_t from) { return int16_t(uint16_t(to - from)); }
 
@@ -64,4 +82,23 @@ void rt_turn_lean(Ctx &c)
   if (!rt_steady_turns) return;
   const int32_t d = int16_t(uint16_t(c.r[12]));
   if (d > JUMP || d < -JUMP) c.r[12] = 0;
+}
+
+/* 0x257d0, 0x25bd0, 0x3f19c (stis r12, 0x30(g13)): the path's heading is in 0x2e(g13), the
+ * heading of the frame before in r11 (as it was stored: STEADY TURNS's own), and r12 is twice the
+ * change, the lean */
+void rt_turn_path(Ctx &c)
+{
+  if (!rt_steady_turns) return;
+  const uint64_t now = bus_board().frames + 1;
+  const uint32_t at = c.r[29] + 0x2e;
+  const uint16_t path = uint16_t(rd16(at)), before = uint16_t(c.r[11]);
+  PathTurn &t = path_turns[c.r[29]];
+  const bool fresh = t.frame == 0 || now - t.frame != 1;
+  const int32_t d = change(path, t.heading);
+  const uint16_t heading = fresh || d > JUMP || d < -JUMP ? path : uint16_t(t.heading + d / 2);
+  t.frame = now;
+  t.heading = path;
+  wr16(at, heading);
+  c.r[12] = uint32_t(2 * change(heading, before));
 }

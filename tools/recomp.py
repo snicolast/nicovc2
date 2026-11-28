@@ -33,7 +33,9 @@ HOOKS = {0x1939c: "rt_gun_x(c, 0);", 0x19458: "rt_gun_x(c, 1);",
          0x27a40: "rt_wide_screen_box(c);",
          0x30eb0: "rt_wide_intro_begin(c);", 0x30f5c: "rt_wide_intro_scenery(c);",
          # a vehicle on a route: its heading and lean through a stretch change (src/runtime/steady_turns.cpp)
-         0x44cd4: "rt_turn_heading(c);", 0x44cec: "rt_turn_lean(c);"}
+         0x44cd4: "rt_turn_heading(c);", 0x44cec: "rt_turn_lean(c);",
+         # a vehicle on a path of points (the van into the docks): its heading every frame, its lean steady
+         0x257d0: "rt_turn_path(c);", 0x25bd0: "rt_turn_path(c);", 0x3f19c: "rt_turn_path(c);"}
 FILE_SHIFT = 13            # generated files group functions by address >> FILE_SHIFT
 
 COND_MASK = {"g": 1, "e": 2, "ge": 3, "l": 4, "ne": 5, "le": 6, "o": 7, "no": 0}
