@@ -137,7 +137,7 @@ bool GameWindow::set_backdrop_cpu(const std::vector<uint32_t> &px, int w, int h)
 {
   if (w < 8 || h < 8 || px.size() < size_t(w) * h) return false;
   const int sw = w / 8, sh = h / 8;
-  std::vector<uint32_t> small(size_t(sw) * sh);
+  std::vector<uint32_t> blur(size_t(sw) * sh);   /* (not `small`: a macro on Windows) */
   for (int y = 0; y < sh; y++)                     /* box-filtered, as VkRenderer::set_backdrop */
     for (int x = 0; x < sw; x++)
     {
@@ -148,13 +148,13 @@ bool GameWindow::set_backdrop_cpu(const std::vector<uint32_t> &px, int w, int h)
           const uint32_t c = px[size_t(y * 8 + v) * w + x * 8 + u];
           for (int m = 0; m < 3; m++) sum[m] += (c >> (16 - 8 * m)) & 0xff;
         }
-      small[size_t(y) * sw + x] = 0xff000000u | (sum[0] / 64) << 16 | (sum[1] / 64) << 8 | sum[2] / 64;
+      blur[size_t(y) * sw + x] = 0xff000000u | (sum[0] / 64) << 16 | (sum[1] / 64) << 8 | sum[2] / 64;
     }
   backdrop_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
   backdrop_small = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, sw, sh);
   if (!backdrop_texture || !backdrop_small) return false;
   SDL_UpdateTexture(backdrop_texture, nullptr, px.data(), w * 4);
-  SDL_UpdateTexture(backdrop_small, nullptr, small.data(), sw * 4);
+  SDL_UpdateTexture(backdrop_small, nullptr, blur.data(), sw * 4);
   for (SDL_Texture *t : {backdrop_texture, backdrop_small})
   {
     SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
