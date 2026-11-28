@@ -109,8 +109,6 @@ Running slow? In OPTIONS, try these in order:
   reads the pixels from your own ROM. See [the picture](docs/video.md).
 - **Graphics problem?** F9 saves a snapshot of the second before and after in `out\snap\`: attach
   it to an issue.
-- **Linux**: Python 3.10, CMake, Ninja and a C++20 compiler, then
-  `python3 tools/romtool.py vcop2.zip data`, `bash tools/build.sh` and `./build/cmake/VirtuaCop2`.
 - [How it works](docs/ARCHITECTURE.md): the hardware and the three recompilers (the i960 program,
   the geometry processor's and the sound board's 68000), with a page each for the
   [recompilers](docs/recompilers.md), the [picture](docs/video.md), the [sound](docs/sound.md) and
