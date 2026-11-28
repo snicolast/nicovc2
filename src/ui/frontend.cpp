@@ -100,6 +100,7 @@ FrontendSettings::Look FrontendSettings::Look::arcade() {
     a.saturation = a.gamma = 100;
     a.sharpen = a.sun = a.shadows = a.hdr = a.ao = a.reflections = a.hd_hud = a.alpha_blending = a.cutouts = a.sky = a.textures = false;
     a.bloom = a.ray_tracing = 0;
+    a.shot_flash = true;         // the cabinet's white flash at each shot
     return a;
 }
 

@@ -49,7 +49,7 @@ int main()
     FrontendSettings::Look &l = a.look[0];
     l.aspect = FrontendSettings::AspectId::R21_9, l.scale_3d = 3, l.smooth = false, l.aa = FrontendSettings::Aa::FXAA;
     l.msaa = 8, l.saturation = 120, l.gamma = 130, l.sharpen = false, l.shadows = false, l.hdr = false, l.ao = false;
-    l.bloom = 3, l.ray_tracing = 1, l.reflections = false, l.hd_hud = false, l.shot_flash = false, l.motion = false;
+    l.bloom = 3, l.ray_tracing = 1, l.reflections = false, l.hd_hud = false, l.shot_flash = true, l.motion = false;
     l.alpha_blending = false, l.cutouts = false;
     a.look[1] = FrontendSettings::Look::arcade();
     a.look[1].aspect = FrontendSettings::AspectId::R16_9, a.look[1].bloom = 1;
@@ -84,6 +84,8 @@ int main()
     check(!FrontendSettings::Look::arcade().alpha_blending, "ARCADE ORIGINAL keeps the dots");
     check(!read("cutout_edges = sharp\n").look[0].cutouts && read("").look[0].cutouts, "CUTOUT EDGES: sharp, smooth by default");
     check(!FrontendSettings::Look::arcade().cutouts, "ARCADE ORIGINAL keeps the board's cutouts");
+    check(!read("").look[0].shot_flash && read("shot_flash = 1\n").look[0].shot_flash, "SHOT FLASH: off on a first start, a saved one kept");
+    check(FrontendSettings::Look::arcade().shot_flash, "ARCADE ORIGINAL keeps the cabinet's shot flash");
     check(!FrontendSettings::Look::arcade().sky && FrontendSettings().look[0].sky, "the smooth sky: PC EDITION's, not ARCADE ORIGINAL's");
     check(read("[arcade]\nvolume = 2\n").volume == FrontendSettings().volume, "[arcade] holds only the look");
   }
