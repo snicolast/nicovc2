@@ -381,6 +381,8 @@ private:
     // GUN TEST: each device a row (its number, name, kind, buttons and player) and a mark where it points
     void draw_gun_test(bool over_game);
     std::vector<uint32_t> loading_base_;   // LOADING without its siren light (draw_loading)
+    std::vector<uint32_t> side_base_;      // a side menu without its entries (draw)
+    int side_base_w_ = 0, side_base_h_ = 0, side_base_kind_ = -1;   // its size; 1: Pause's, 2: Main's with PREVIEW's tape, 0: the others
     std::wstring loading_base_hint_;
     int gun_step_ = 0;   // 0 watching, 1 waiting for player 1's gun to fire, 2 for player 2's
     int gun_player(const GunView& g, bool& picked) const;   // whose gun it is, and whether GUN TEST picked it

@@ -596,6 +596,7 @@ void SdlFront::pause(VideoHost &v, Model2Board &b)
   if (audio) SDL_ClearAudioStream(audio);
   guns.mice.join_allowed = false;                  /* a gun's click in the menu is no player 2 joining */
   bool fresh = true;
+  uint64_t next = SDL_GetPerformanceCounter();
   for (int idle = 0; fe.over_game() && !quit;)
   {
     const bool changed = menu_draw();
@@ -604,7 +605,7 @@ void SdlFront::pause(VideoHost &v, Model2Board &b)
       if (!show(v, b, fresh, SDL_GetPerformanceCounter())) return;
       fresh = false; idle = 0;
     }
-    SDL_Delay(8);
+    wait_refresh(next);                            /* the entries moving at the monitor's rate, as the main menu's */
     events();
   }
   guns.input_tick = 0;
@@ -650,7 +651,6 @@ bool SdlFront::getting_ready(const Model2Board &b) const
 
 void SdlFront::hold(VideoHost &v, Model2Board &b)
 {
-  const uint64_t freq = SDL_GetPerformanceFrequency();
   uint64_t next = SDL_GetPerformanceCounter();
   std::vector<int16_t> none;
   while (menu_alone(b))
@@ -658,18 +658,24 @@ void SdlFront::hold(VideoHost &v, Model2Board &b)
     menu_draw();
     if (!show(v, b, false, SDL_GetPerformanceCounter())) return;
     play(none, true);                              /* the tune alone */
-    next += uint64_t(double(freq) / FramePacer::refresh_hz(win.window));
-    uint64_t now = SDL_GetPerformanceCounter();
-    if (now > next + freq / 10) next = now;       /* late: no catching up */
-    while (now < next)
-    {
-      const uint64_t left_ms = (next - now) * 1000 / freq;
-      if (left_ms > 1) SDL_Delay(uint32_t(left_ms - 1)); else SDL_DelayPrecise(50000);
-      now = SDL_GetPerformanceCounter();
-    }
+    wait_refresh(next);
     events();
   }
   guns.input_tick = 0; pacer.next_tick = 0;
+}
+
+void SdlFront::wait_refresh(uint64_t &next)
+{
+  const uint64_t freq = SDL_GetPerformanceFrequency();
+  next += uint64_t(double(freq) / FramePacer::refresh_hz(win.window));
+  uint64_t now = SDL_GetPerformanceCounter();
+  if (now > next + freq / 10) next = now;         /* late: no catching up */
+  while (now < next)
+  {
+    const uint64_t left_ms = (next - now) * 1000 / freq;
+    if (left_ms > 1) SDL_Delay(uint32_t(left_ms - 1)); else SDL_DelayPrecise(50000);
+    now = SDL_GetPerformanceCounter();
+  }
 }
 
 void SdlFront::watch_attract(Model2Board &b)

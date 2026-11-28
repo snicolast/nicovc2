@@ -16,3 +16,4 @@
 - True widescreen, smooth motion at high refresh rates, sun shadows, HDR lighting and an HD HUD
 - Light guns that work as a mouse (Sinden and others), mice and gamepads
 - More of the picture options are on the way: the menu shows them as COMING SOON until they are done
+- A few fixes

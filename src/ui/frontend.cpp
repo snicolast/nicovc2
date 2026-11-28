@@ -2028,7 +2028,15 @@ bool Frontend::draw(int w, int h, std::vector<uint32_t>& out) {
     }
     if (!dirty_ && out.size() == size_t(w) * h) return false;
     gliding_ = false;
-    out.assign(size_t(w) * h, 0);   // clear: the game shows through
+    // Main, Pause, DEBUG: what is under the entries (the paused game's darkening, the shade, the
+    // logo) is the same picture after picture, made once (it took most of each picture's time,
+    // so the entries moved at a low rate while they slid and glided)
+    const bool side = screen_ != Screen::Options && screen_ != Screen::GunTest;
+    const int base_kind = screen_ == Screen::Pause ? 1 : PREVIEW_RELEASE && screen_ == Screen::Main ? 2 : 0;
+    const bool base_ok = side && side_base_w_ == w && side_base_h_ == h && side_base_kind_ == base_kind &&
+                         side_base_.size() == size_t(w) * h;
+    if (base_ok) out = side_base_;
+    else out.assign(size_t(w) * h, 0);   // clear: the game shows through
     px_ = out.data();
     hit_.clear();
     values_.clear();
@@ -2045,10 +2053,14 @@ bool Frontend::draw(int w, int h, std::vector<uint32_t>& out) {
         dirty_ = false;
         return true;
     }
-    if (screen_ == Screen::Pause) fill(0, 0, w, h, 0x000000, 0.45f);   // the frozen game further back
-    shade_backdrop();
+    if (!base_ok) {
+        if (screen_ == Screen::Pause) fill(0, 0, w, h, 0x000000, 0.45f);   // the frozen game further back
+        shade_backdrop();
+        if (base_kind == 2) police_tape();   // (at the top left, away from the entries)
+        side_base_ = out;
+        side_base_w_ = w, side_base_h_ = h, side_base_kind_ = base_kind;
+    }
     draw_side_menu(list);
-    if (PREVIEW_RELEASE && screen_ == Screen::Main) police_tape();
     dirty_ = slide_from_ >= 0 || gliding_;   // moving: drawn again every refresh
     return true;
 }

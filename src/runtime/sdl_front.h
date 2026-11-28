@@ -236,6 +236,7 @@ struct SdlFront
    * blank after a GAME OVER): it runs at full speed meanwhile */
   bool getting_ready(const Model2Board &b) const;
   void hold(VideoHost &v, Model2Board &b);
+  void wait_refresh(uint64_t &next);             /* until `next` plus one refresh of the monitor (pause, hold) */
   /* PC EDITION: the attract kept out of sight (hide_attract) */
   void watch_attract(Model2Board &b);
   void frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples);
