@@ -28,6 +28,10 @@ inline bool anyone_playing() { return playing(0) || playing(1); }
  * on showed it 4:3 with black bars for its first third of a second. (The attract goes through 3
  * too, with nobody playing, for a scene of its demonstration: that one is left as it was) */
 inline bool stage_with_file() { return in_stage() || (state() == 3 && anyone_playing()); }
+/* The FILE screen's end and the stage's first frames (states 5 and 6): the game flashes the
+ * screen white there as for a shot (the gun loaded), then shows a frame or two of one colour or
+ * of the sky alone before the scene's first 3D list (SdlFront::show, SHOT FLASH) */
+inline bool stage_begins() { const uint32_t s = state(); return s == 5 || s == 6; }
 /* A coin and start do something: while someone plays (to join or continue) and in the attract,
  * but not while the cabinet boots (0), nor on the GAME OVER screen (10) and the blank after it
  * (0 again, some five seconds), where both go unnoticed and are lost */

@@ -111,6 +111,7 @@ int main(int argc, char **argv)
       front.bloom = !strcmp(n, "off") ? 0 : !strcmp(n, "low") ? 1 : !strcmp(n, "high") ? 3 : 2;
     }
     else if (!strcmp(argv[i], "--alpha-blending") && i + 1 < argc) front.alpha_blending = strcmp(argv[++i], "off") != 0;   /* --alpha-blending on|off */
+    else if (!strcmp(argv[i], "--shot-flash") && i + 1 < argc) front.shot_flash = strcmp(argv[++i], "off") != 0;   /* --shot-flash on|off */
     else if (!strcmp(argv[i], "--cutouts") && i + 1 < argc) front.cutouts = strcmp(argv[++i], "sharp") != 0;   /* --cutouts smooth|sharp */
     else if (!strcmp(argv[i], "--sky") && i + 1 < argc) front.sky = strcmp(argv[++i], "original") != 0;   /* --sky smooth|original */
     else if (!strcmp(argv[i], "--textures") && i + 1 < argc) front.textures = strcmp(argv[++i], "original") != 0;   /* --textures filtered|original */

@@ -51,6 +51,7 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
   if (aspect >= 0) fe.settings.cur().aspect = aspect;
   if (hd_hud >= 0) fe.settings.cur().hd_hud = hd_hud != 0;
   if (alpha_blending >= 0) fe.settings.cur().alpha_blending = alpha_blending != 0;
+  if (shot_flash >= 0) fe.settings.cur().shot_flash = shot_flash != 0;
   if (cutouts >= 0) fe.settings.cur().cutouts = cutouts != 0;
   if (sun_light >= 0) fe.settings.cur().sun = sun_light != 0;
   if (sun_shadows >= 0) fe.settings.cur().shadows = sun_shadows != 0;
@@ -484,6 +485,20 @@ void SdlFront::play(std::vector<int16_t> &samples, bool turbo)
   samples.clear();
 }
 
+/* SHOT FLASH off: from the FILE screen to the stage's scene the game flashes the screen white
+ * (the gun loaded, as for a shot) and then shows a frame or two of one colour or of the sky alone,
+ * a blink at every stage's start. The picture before it (the FILE screen) stays until a second
+ * list with polygons in it (the first can come a frame before the scene's picture); a few frames
+ * at most, in case the game ever waits there */
+bool SdlFront::holds_start(const VideoHost &v, bool fresh)
+{
+  if (!fresh) return start_held > 0;               /* the pictures between frames as the frame's */
+  const bool polys = v.video->polygon_count() != 0;
+  const bool hold = v.no_flash && vc2::stage_begins() && (!polys || !start_polys) && start_held < START_HOLD_MAX;
+  start_held = hold ? start_held + 1 : 0; start_polys = polys;
+  return hold;
+}
+
 bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
 {
   if (fresh) fit_cursor();
@@ -503,7 +518,8 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
      * picture (the menu at launch is drawn while the power-on checks run behind it, and they
      * took most of its time), and the first picture that shows the game makes them again */
     const bool unseen = vk.backdrop_mode >= 0;
-    const bool compose = !unseen && (fresh || planes_stale);
+    const bool hold_start = holds_start(v, fresh);
+    const bool compose = !unseen && !hold_start && (fresh || planes_stale);
     if (fresh && unseen) planes_stale = true;
     if (compose) planes_stale = false;
     v.back_side = win.wide();                      /* the back planes as wide as the picture */
@@ -528,7 +544,7 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
     const bool new_list = v.parsed != last_parsed || !vk.have_3d;   /* a new list since the last 3D picture */
     const float t = interp_on ? interp_t : 1.f;
     v.sky_between(t, vk.sky_shift, vk.sky_zoom);   /* SKY TURN between frames, as the 3D */
-    if (fine && !unseen && (new_list || t != drawn_t))
+    if (fine && !unseen && !hold_start && (new_list || t != drawn_t))
     {
       fine = vk.draw_3d(*v.video, v.tex0.data(), v.tex1.data(), v.luma.data(), t, !new_list);
       if (fine && check.on && v.parsed != last_parsed) check.compare(vk, v, b);
@@ -559,7 +575,8 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
   }
   else
   {
-    if (fresh) { v.compose(); if (sights) guns.draw_sights(v.frame.data(), W); }
+    const bool hold_start = holds_start(v, fresh);
+    if (fresh && !hold_start) { v.compose(); if (sights) guns.draw_sights(v.frame.data(), W); }
     if (!shot_file.empty() && b.frames >= shot_frame)               /* the F9 picture (the GPU's comes from present()) */
     {
       files::write_ppm(shot_file, W, H, [&](int x, int y) { return v.frame[size_t(y) * W + x]; });

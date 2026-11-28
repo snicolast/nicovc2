@@ -55,6 +55,7 @@ struct SdlFront
   static constexpr int W = Model2Video::WIDTH, H = Model2Video::HEIGHT;
   static constexpr uint64_t BOOT_FRAMES = PlayerSlots::BOOT_FRAMES;
   static constexpr double TURBO_SHARE = 0.8;    /* at full speed: the game's share of each refresh (frame) */
+  static constexpr int START_HOLD_MAX = 8;      /* SHOT FLASH off: game frames a stage's start may keep the FILE screen (show) */
   static constexpr double FRAME_HZ = Model2Board::FRAME_HZ;
 
   GameWindow win;
@@ -72,6 +73,7 @@ struct SdlFront
   int sun_light = -1, sun_shadows = -1;
   int hdr = -1, bloom = -1;               /* --hdr on|off, --bloom off|low|medium|high: HDR LIGHTING and BLOOM, whatever the settings say */   /* --sun / --sun-shadows on|off: SUN and SUN SHADOWS, whatever the settings say */
   int alpha_blending = -1;         /* --alpha-blending on|off: ALPHA BLENDING, whatever the settings say */
+  int shot_flash = -1;             /* --shot-flash on|off: SHOT FLASH, whatever the settings say */
   int cutouts = -1;                /* --cutouts smooth|sharp: SMOOTH CUTOUTS, whatever the settings say */
   int sky = -1;                    /* --sky smooth|original: the smooth sky on or off, whatever the experience */
   int textures = -1;               /* --textures filtered|original: TEXTURE FILTERING on or off, whatever the experience */
@@ -108,6 +110,9 @@ struct SdlFront
   std::vector<uint32_t> hud_ref, hud_before;
   bool hud_ref_ok = false;
   bool planes_stale = false;              /* a new frame came while the game was out of sight: its planes not made yet */
+  int start_held = 0;                     /* SHOT FLASH off: game frames the stage's start kept the picture before it (holds_start) */
+  bool start_polys = true;                /* the last game frame's list had polygons (holds_start) */
+  bool holds_start(const VideoHost &v, bool fresh);
   uint64_t last_parsed = ~0ull;           /* the list the last 3D picture came from */
   SDL_Cursor *cursor_cross = nullptr, *cursor_arrow = nullptr;
   float cursor_k = 0.f;                   /* the pointer's sight: the picture's scale and the mouse's player it was made for */
