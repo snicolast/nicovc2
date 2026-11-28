@@ -11,11 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
-[2] 2026-11-28
-- A few fixes
-
 [1] 2026-11-28
 - First early preview: the three stages play from start to end, by one or two players
 - True widescreen, smooth motion at high refresh rates, sun shadows, HDR lighting and an HD HUD
 - Light guns that work as a mouse (Sinden and others), mice and gamepads
 - More of the picture options are on the way: the menu shows them as COMING SOON until they are done
+- A few fixes
