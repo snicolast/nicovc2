@@ -35,6 +35,7 @@ bool GameWindow::open(int scale, bool want_gpu, int aspect)
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, W, H);
     if (!texture) { printf("SDL_CreateTexture: %s\n", SDL_GetError()); return false; }
     SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR);
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);   /* the 3D's pixels carry no alpha (0x00RRGGBB): drawn as they are, not blended away */
   }
   return true;
 }
