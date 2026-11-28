@@ -402,6 +402,9 @@ void SdlFront::events()
       fe.invalidate();
     }
     if (e.type == SDL_EVENT_DISPLAY_ADDED || e.type == SDL_EVENT_DISPLAY_REMOVED || e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) win.list_resolutions(fe);
+    if (e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_RESTORED || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
+        e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED)
+      win.keep_composited();
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat)
     {
       if (e.key.key == SDLK_PLUS || e.key.key == SDLK_KP_PLUS || e.key.key == SDLK_EQUALS) set_volume(fe.settings.volume + 1);

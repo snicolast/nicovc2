@@ -46,6 +46,10 @@ struct GameWindow
   void list_resolutions(Frontend &fe) const;
   /* MODE and RESOLUTION, on the window */
   void apply_display(const FrontendSettings &s);
+  /* (Windows, Vulkan) full screen as a plain window, not a popup, so the graphics driver does not
+   * take the monitor for itself and windows on top (the Sinden border) are seen; again after SDL
+   * puts the window in full screen by itself (back from Alt+Tab) */
+  void keep_composited();
   /* (CPU path) the menu's picture, w x h, premultiplied by its alpha; false without it */
   bool set_overlay_cpu(const std::vector<uint32_t> &px, int w, int h);
   /* (CPU path) the main menu's background (backdrop.frag's picture, without its movement) */
