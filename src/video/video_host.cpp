@@ -416,6 +416,7 @@ void VideoHost::report() const
          (unsigned long long)parsed, (unsigned long long)max_polys, (unsigned long long)video->errors,
          (unsigned long long)written);
   if (video->m_extra_kept || video->m_extra_left)                    /* a wide picture's scenery (tests) */
-    printf("wide scenery: %llu objects beside the 4:3 screen, %llu at its sides only, %llu left out\n",
-           (unsigned long long)video->m_extra_kept, (unsigned long long)video->m_extra_sides, (unsigned long long)video->m_extra_left);
+    printf("wide scenery: %llu objects beside the 4:3 screen, %llu at its sides only, %llu left out, %llu left behind and whole\n",
+           (unsigned long long)video->m_extra_kept, (unsigned long long)video->m_extra_sides, (unsigned long long)video->m_extra_left,
+           (unsigned long long)video->m_extra_filled);
 }
