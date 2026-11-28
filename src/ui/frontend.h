@@ -59,7 +59,7 @@ struct FrontendSettings {
         int ray_tracing = 2;   // traced through the scene: 0 off, 1 shadows, 2 also ambient occlusion
         bool reflections = true;   // the scene mirrored on glass and metal (ray tracing)
         bool hd_hud = true;    // redrawn HUD and screens (false: the ROM's own graphics)
-        bool shot_flash = true;    // the cabinet's white flash over the screen at each shot
+        bool shot_flash = false;   // the cabinet's white flash over the screen at each shot (off on a first start: no settings.ini yet; ARCADE ORIGINAL's on)
         bool alpha_blending = true;   // ALPHA BLENDING: shadows, glass and car windows blended half over what is behind (off: on every other pixel, as on the cabinet)
         bool cutouts = true;   // SMOOTH CUTOUTS: trees, palms, fences and signs (the see-through textures) with smooth outlines blended over what is behind (false: cut out on whole pixels, as the board drew them)
         bool sky = true;       // the sky stretched over the picture with a soft filter, no pixels or bands (false: the board's pixels); not a menu row: PC EDITION's always, off in ARCADE ORIGINAL
