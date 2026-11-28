@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[2] 2026-11-28
+- Older graphics cards and drivers without Vulkan 1.3: the game no longer shows a black screen, and the main menu has its picture
+
 [1] 2026-11-28
 - First early preview: the three stages play from start to end, by one or two players
 - True widescreen, smooth motion at high refresh rates, sun shadows, HDR lighting and an HD HUD
