@@ -506,7 +506,7 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
   v.no_flash = !fe.settings.cur().shot_flash;     /* SHOT FLASH */
   v.video->m_sun.on = sun;                       /* SUN, for the lists from now on */
   v.video->m_steady_light = !fe.settings.running && !check.on;   /* STEADY LIGHT: PC EDITION's */
-  v.video->m_steady_cockpit = !check.on;         /* STEADY COCKPIT: both editions (Sergi) */
+  v.video->m_steady_cockpit = !check.on;         /* STEADY COCKPIT: both editions */
   v.video->m_heli_front = !check.on;             /* HELICOPTER IN FRONT: both editions, as REAL DEPTH */
   const bool sights = fe.settings.crosshair && !fe.active();
   if (win.use_gpu)
@@ -526,7 +526,7 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
     v.back_stretch = vc2::stage_with_file();       /* from the FILE screen's first frame */
     vk.fx_scene = v.back_stretch;                  /* HDR LIGHTING, BLOOM: in a stage, not on the title, the menus or the attract's screens */
     v.back_smooth = !check.on && fe.settings.cur().sky;     /* the smooth sky (PC EDITION) */
-    v.sky_world = !check.on && sky_turn != 0;      /* SKY TURN: both experiences, always (Sergi, 2026-11-25) */
+    v.sky_world = !check.on && sky_turn != 0;      /* SKY TURN: both experiences, always */
     const bool hd = !hd_pack.empty() && fe.settings.cur().hd_hud;      /* HD HUD */
     v.hud = hd ? &hd_pack : nullptr;
     if (compose) v.compose(false);                 /* 2D planes and packed texture RAM */
