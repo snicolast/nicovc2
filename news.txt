@@ -11,6 +11,10 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[4] 2026-11-29
+- Your own crosshair pictures (PNG), in Options > Controls
+- Sinden border now shows in BORDERLESS and FULLSCREEN
+
 [3] 2026-11-28
 - VSYNC is now on when the game starts for the first time
 
