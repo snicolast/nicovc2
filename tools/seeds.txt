@@ -4,3 +4,5 @@
 00047e84  # jump from 0x000036bc, 931647530 instructions (FILE 2, area 2: found with --debug-jump 2 3 10)
 00047f0c  # jump from 0x000036bc, 1685290714 instructions (FILE 2, area 3)
 0002cd8c  # jump from 0x000036bc, 2060804545 instructions (FILE 2, area 3)
+000469c0  # jump from 0x000036bc, 1765912762 instructions (FILE 2, right-hand route, area 3: issue #39)
+0004f928  # handler in the same object table as 0x469c0 (0xa6738), preceded by float constants too
