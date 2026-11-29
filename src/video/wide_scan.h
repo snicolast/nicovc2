@@ -6,8 +6,9 @@
  *
  * from the scene's polygons as export_polygons gives them (the window's picture, before
  * textures), drawn here as their nearest 1/z at half the board's resolution:
- *   holeL/R   the share of the left/right side with no polygon under one in its column: a
- *             hole, as the sky is never under a building or a ceiling;
+ *   holeL/R   the share of the left/right side with no polygon where the sky cannot be: below
+ *             the horizon the 4:3 screen shows beside it (its sky's lowest row), or, with no sky
+ *             on the 4:3 screen, under something in its column (a building, a ceiling);
  *   emptyL/R  the share of the side with no polygon at all (the sky, or a hole);
  *   edgeL/R   the share of the 4:3 screen's 16 columns next to that side with a polygon (a side
  *             empty beside an edge all covered: a room the game never built beyond what the 4:3

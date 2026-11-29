@@ -97,25 +97,40 @@ void WideScan::frame(const Model2Video &video, unsigned long long frame, unsigne
     if ((a > 0.f) != (b > 0.f)) return true;
     return a > 0.f && std::fabs(a - b) > JUMP * std::max(a, b);
   };
-  /* a hole: nothing at a pixel with something above it in its column (the sky is never under a
-   * building or a ceiling) */
-  const auto hole = [&](int c0, int c1) {
+  /* a hole: nothing at a pixel where the sky cannot be. The sky's lowest row on the 4:3 screen
+   * beside that side (its EDGE columns; else the whole 4:3 screen) is the horizon as the game
+   * shows it: nothing below it at the side is a hole. With no sky on the 4:3 screen, nothing
+   * under something THICK rows tall in its column (not under a wire, a lamp's arm) */
+  const auto sky_line = [&](int c0, int c1) {
+    int low = -1;
+    for (int py = 0; py < h; py++)
+      for (int px = c0; px < c1; px++)
+        if (m_depth[size_t(py) * w + px] <= 0.f) { low = py; break; }
+    return low;
+  };
+  const int middle_sky = sky_line(side, w - side);
+  const auto hole = [&](int c0, int c1, int e0, int e1) {
     if (c1 <= c0) return 0.f;
+    int line = sky_line(e0, e1);
+    if (line < 0) line = middle_sky;
+    constexpr int THICK = 4;
     int n = 0;
     for (int px = c0; px < c1; px++)
     {
-      bool above = false;
+      int run = 0;
+      bool under = false;
       for (int py = 0; py < h; py++)
       {
         const bool on = m_depth[size_t(py) * w + px] > 0.f;
-        n += above && !on;
-        above |= on;
+        run = on ? run + 1 : 0;
+        if (run >= THICK) under = true;
+        if (!on) n += line >= 0 ? py > line + 2 : under;
       }
     }
     return float(n) / float((c1 - c0) * h);
   };
   fprintf(m_out, "%llu %u %u %u  %.4f %.4f  %.4f %.4f  %.4f %.4f  %.4f %.4f %.4f\n", frame, stage, route, stretch,
-          hole(0, side), hole(w - side, w), share(0, side, empty), share(w - side, w, empty),
+          hole(0, side, side, side + edge), hole(w - side, w, w - side - edge, w - side), share(0, side, empty), share(w - side, w, empty),
           share(side, side + edge, covered), share(w - side - edge, w - side, covered),
           share(0, side, jumped), share(w - side, w, jumped), share(side, w - side, jumped));
 }

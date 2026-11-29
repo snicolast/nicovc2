@@ -5,8 +5,8 @@ sides of a wide picture, per stage and route, and the frames where they are.
     python3 tools/wide_scan.py SCAN.txt [...]          one summary line per file and its spans
     python3 tools/wide_scan.py --brief SCAN.txt [...]  the summary lines only
 
-A hole: a side with HOLE or more of its pixels empty under something in their column (the sky is
-never under a building or a ceiling), or EMPTY or more of it empty while the 4:3 columns next to
+A hole: a side with HOLE or more of its pixels empty where the sky cannot be (below the horizon
+the 4:3 screen shows, or under a building or a ceiling: wide_scan.h), or EMPTY or more of it empty while the 4:3 columns next to
 it are covered (EDGE_FULL or more: a room the game never built beyond what the 4:3 screen sees).
 A pop: a side with POP_SIDE or more of its pixels changed from one frame to the next while the
 4:3 middle changed POP_MIDDLE or less (not a camera cut, not a flash)."""

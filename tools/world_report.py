@@ -36,6 +36,7 @@ MODELS, LAST_MODEL = 0x4C8000, 0xBB2   # the models' table in the data ROM (RAM 
 STAGES = 3                              # stage index (0x502010) 0..2; index 3 is no stage
 FILE_OF = {0: 1, 2: 2, 1: 3}            # the stage select's FILE 1, 2, 3 are the stages 0, 2, 1 (debug_jump.h)
 ENTRY = 24
+NEAR, JUMP, HUGE = 40.0, 15.0, 150.0                 # the plan: what is this near the camera's ride; a cut
 
 
 class Rom:
@@ -205,11 +206,16 @@ def hue(t):
 def plan(path_png, lists, span, boxes, conflicts, cam, marks=([], [])):
     from PIL import Image, ImageDraw
     feet = [f for b in boxes.values() if b for f in ([b[1]] if b[1] else [[(b[0][0], b[0][2]), (b[0][3], b[0][2]), (b[0][3], b[0][5]), (b[0][0], b[0][5])]])]
-    pts = [p for f in feet for p in f] + [(c[0], c[2]) for c in cam]
-    xs, zs = sorted(p[0] for p in pts), sorted(p[1] for p in pts)
-    # 1% of the points each side left out: a few far things (sky domes) would shrink the rest
-    cut = len(xs) // 100
-    x0, x1, z0, z1 = xs[cut], xs[-1 - cut], zs[cut], zs[-1 - cut]
+    if cam:
+        # the camera's ride and what stands near it
+        xs, zs = [c[0] for c in cam], [c[2] for c in cam]
+        x0, x1, z0, z1 = min(xs) - NEAR, max(xs) + NEAR, min(zs) - NEAR, max(zs) + NEAR
+    else:
+        pts = [p for f in feet for p in f]
+        xs, zs = sorted(p[0] for p in pts), sorted(p[1] for p in pts)
+        # 1% of the points each side left out: a few far things (sky domes) would shrink the rest
+        cut = len(xs) // 100
+        x0, x1, z0, z1 = xs[cut], xs[-1 - cut], zs[cut], zs[-1 - cut]
     size = 2000
     scale = (size - 80) / max(x1 - x0, z1 - z0, 1.0)
     W, H = int((x1 - x0) * scale) + 80, int((z1 - z0) * scale) + 80
@@ -222,14 +228,21 @@ def plan(path_png, lists, span, boxes, conflicts, cam, marks=([], [])):
             continue
         foot = b[1] or [(b[0][0], b[0][2]), (b[0][3], b[0][2]), (b[0][3], b[0][5]), (b[0][0], b[0][5])]
         col = hue(span[e][0] / n)
-        d.polygon([P(*p) for p in foot], fill=col + (70,), outline=col + (220,))
+        huge = max(b[0][3] - b[0][0], b[0][5] - b[0][2]) > HUGE   # the sea, the sky's planes: outlined only
+        d.polygon([P(*p) for p in foot], fill=None if huge else col + (70,), outline=col + (90 if huge else 220,))
     for a, b, _ in conflicts:
         for e in (a, b):
             bb = boxes[e]
             foot = bb[1] or [(bb[0][0], bb[0][2]), (bb[0][3], bb[0][2]), (bb[0][3], bb[0][5]), (bb[0][0], bb[0][5])]
             d.polygon([P(*p) for p in foot], outline=(255, 255, 255, 255))
-    if cam:
-        d.line([P(c[0], c[2]) for c in cam], fill=(255, 255, 0, 255), width=3)
+    run = []
+    for c in cam + [None]:   # a jump (a cut to another place) ends a line
+        if c is None or (run and math.hypot(c[0] - run[-1][0], c[2] - run[-1][2]) > JUMP):
+            if len(run) > 1:
+                d.line([P(r[0], r[2]) for r in run], fill=(255, 255, 0, 255), width=3)
+            run = []
+        if c is not None:
+            run.append(c)
     for kind, col in ((0, (255, 140, 0, 255)), (1, (255, 0, 255, 255))):   # holes orange, pops magenta
         for c in marks[kind]:
             px, pz = P(c[0], c[2])
@@ -242,6 +255,7 @@ def plan(path_png, lists, span, boxes, conflicts, cam, marks=([], [])):
             cz = sum((b[0][2] + b[0][5]) / 2 for b in own) / len(own)
             px, pz = P(cx, cz)
             d.text((px, pz), str(k), fill=(255, 255, 255, 255))
+    d.text((10, 8), 'boxes: first stretch blue (start) to red (end)   yellow: camera   orange: holes at the sides   magenta: pops at the sides   white: redressing', fill=(255, 255, 255, 255))
     img.save(path_png)
 
 
