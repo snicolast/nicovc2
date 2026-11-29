@@ -219,7 +219,7 @@ endif()
 # Warnings for our own code. The ports of MAME (model2_video.cpp, mb86233.cpp, scsp*.cpp, the
 # i960 interpreter) keep the code as upstream has it, warnings included
 # The machine as both programs run it (machine.h), and the game's window around it
-set(VC2_MACHINE_SOURCES src/runtime/machine.cpp src/runtime/game_outputs.cpp src/audio/sound_host.cpp src/video/video_host.cpp src/video/snapshot.cpp)
+set(VC2_MACHINE_SOURCES src/runtime/machine.cpp src/runtime/game_outputs.cpp src/audio/sound_host.cpp src/video/video_host.cpp src/video/snapshot.cpp src/video/wide_scan.cpp)
 set(VC2_WINDOW_SOURCES
     src/runtime/sdl_front.cpp src/runtime/game_window.cpp src/runtime/gun_inputs.cpp src/runtime/player_slots.cpp
     src/runtime/frame_pacer.cpp src/runtime/gpu_check.cpp src/runtime/raw_mice.cpp src/runtime/crosshairs.cpp src/video/vk_renderer.cpp)

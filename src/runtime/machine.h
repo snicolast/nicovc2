@@ -21,9 +21,14 @@
  *   [--dump-hud [DIR]] (every tile of the front planes and texture of the HUD's polygons seen
  *                      in the run, as new sheets DIR/hud_NN.png and hud_NN.txt at the end;
  *                      out/hud by default. hud_pack.h)
+ *   [--world-path FILE] (each frame of a stage: stage, route, stretch, the camera's eye, the
+ *                      frame; tools/world_report.py --path draws it on the plan)
+ *   [--wide-scan FILE] (with --aim-side: the picture made as wide, and its sides measured each
+ *                      frame of a stage: holes and pops, wide_scan.h; tools/wide_scan.py)
  *
  * --dump writes the machine state as tests/i960_ref/harness.cpp does, to compare the two. */
 #pragma once
+#include "wide_scan.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -73,6 +78,8 @@ struct Machine
   const char *replay = nullptr;            /* --replay FILE */
   const char *poly_dump = nullptr;         /* --poly-dump DIR */
   const char *hud_dir = nullptr;           /* --dump-hud DIR */
+  FILE *world_path = nullptr;              /* --world-path FILE: the camera's ride (tools/world_report.py) */
+  std::unique_ptr<WideScan> wide_scan;     /* --wide-scan FILE (wide_scan.h), with --aim-side */
   hud_pack::Dumper hud_dumper;
   uint64_t replay_marked = 0;              /* the replayed film's F9 frame */
   bool batch = false;                      /* --steps, --dump or --shots: a run without a window */
