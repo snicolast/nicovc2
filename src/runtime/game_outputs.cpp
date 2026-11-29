@@ -6,6 +6,9 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef NOMINMAX
+#define NOMINMAX                        /* (windows.h's min and max macros break std::min) */
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 using Sock = SOCKET;
@@ -60,7 +63,7 @@ void Outputs::frame(const Game &g)
     /* a bullet fired: fewer bullets than a frame ago, the player in the game then and now (a
      * new game, a CONTINUE, the stage's own reload change them otherwise) */
     if (playing && last_status[p] == 1 && last_ammo[p] > g.ammo[p])
-      recoil[p].queued = std::min(QUEUE_MAX, recoil[p].queued + (last_ammo[p] - g.ammo[p]));
+      recoil[p].queued = (std::min)(QUEUE_MAX, recoil[p].queued + (last_ammo[p] - g.ammo[p]));
     /* a life lost: the last one too, where the player goes on to CONTINUE? in that frame */
     if (last_status[p] == 1 && g.status[p] != 0 && last_lives[p] > g.lives[p]) damaged[p].queued = 1;
     last_status[p] = g.status[p]; last_ammo[p] = g.ammo[p]; last_lives[p] = g.lives[p];

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <string>
 #ifdef _WIN32
+#define NOMINMAX
 #include <winsock2.h>
 #else
 #include <arpa/inet.h>
