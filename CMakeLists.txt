@@ -224,7 +224,11 @@ set(VC2_WINDOW_SOURCES
     src/runtime/sdl_front.cpp src/runtime/game_window.cpp src/runtime/gun_inputs.cpp src/runtime/player_slots.cpp
     src/runtime/frame_pacer.cpp src/runtime/gpu_check.cpp src/runtime/raw_mice.cpp src/runtime/crosshairs.cpp src/video/vk_renderer.cpp)
 
+# WORLD MAP (src/world/world.h): no game in it, for the engine to take over
+set(VC2_WORLD_SOURCES src/world/world.cpp src/world/view.cpp src/world/m2_model.cpp)
+
 set(VC2_OWN_SOURCES
+    ${VC2_WORLD_SOURCES} tests/world_test.cpp
     src/runtime/main_game.cpp src/runtime/main_headless.cpp ${VC2_MACHINE_SOURCES} ${VC2_WINDOW_SOURCES}
     src/runtime/i960_rt.cpp src/runtime/wide_scenery.cpp src/runtime/steady_turns.cpp src/runtime/debug_jump.cpp src/runtime/memory.cpp src/runtime/model2_board.cpp
     src/runtime/model2_tgp.cpp src/video/frame_motion.cpp src/video/sys24_tiles.cpp src/video/hud_pack.cpp src/audio/sound_board.cpp
@@ -339,6 +343,10 @@ if(VC2_TESTS)
     endif()
     add_test(NAME gun_outputs COMMAND gun_outputs_test)
     # F9 snapshots: chunks shared from frame to frame, the ring, the file and back (no ROM)
+    add_executable(world_test tests/world_test.cpp ${VC2_WORLD_SOURCES})
+    target_include_directories(world_test PRIVATE src/world)
+    add_test(NAME world COMMAND world_test)
+
     add_executable(snapshot_test tests/snapshot_test.cpp src/video/snapshot.cpp)
     target_include_directories(snapshot_test PRIVATE src/video)
     add_test(NAME snapshot COMMAND snapshot_test)
