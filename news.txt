@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[5] 2026-11-29
+- Shots near the top or bottom of the screen no longer reload (new EDGE RELOAD option in Options > Controls)
+
 [4] 2026-11-29
 - Your own crosshair pictures (PNG), in Options > Controls
 - Sinden border now shows in BORDERLESS and FULLSCREEN

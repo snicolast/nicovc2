@@ -63,6 +63,11 @@ struct Model2Board
    * the screen too (the gun board's 10 bits go on beyond the 4:3 screen's values) */
   float aim_side = 0.f;
   bool offscreen[2] = {false, false};
+  /* lightgun_offscreen_r, what the game reads for it: bit 0 / 1 player 1 / 2 off the screen. MAME
+   * counts a 5 % border as off too, as a light gun that misses the picture; here the guns are
+   * aimed where they point (aim()), so off the screen is only off it (with the border, in 4:3 a
+   * shot near the top or near the HUD at the bottom was a reload: issue #34) */
+  uint8_t offscreen_bits() const { return uint8_t(0xfc | (offscreen[0] ? 1 : 0) | (offscreen[1] ? 2 : 0)); }
   void aim(int player, float x, float y)
   {
     const bool off = !(x >= -aim_side && x <= 1 + aim_side && y >= 0 && y <= 1);   /* NaN: off too */

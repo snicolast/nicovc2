@@ -211,12 +211,20 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
   b.aim_side = side;
   rt_gun_wide = side > 0;
   rt_wide_side = side;                            /* and the scenery the game leaves out there */
-  /* a shot outside the picture or on its very edge, where a light gun puts a shot that misses
-   * the screen, reloads as on the cabinet (Lost World's shot_outside_reloads) */
+  /* EDGE RELOAD: a shot outside the picture or on its very edge, where a light gun puts a shot
+   * that misses the screen, reloads as on the cabinet (Lost World's shot_outside_reloads). Off: a
+   * mouse or gun's shot there is a shot, at the picture's edge; only the reload buttons reload */
+  if (!edge_reload)
+    for (int p = 0; p < 2; p++)
+      if (pointing[p])
+      {
+        sight[p].x = std::clamp(sight[p].x, -side, 1.f + side);
+        sight[p].y = std::clamp(sight[p].y, 0.f, 1.f);
+      }
   const float ex = r.w > 0 ? 1.5f * float(ww) / float(std::max(lw, 1)) / float(r.w) : 0.f;
   const float ey = r.h > 0 ? 1.5f * float(wh) / float(std::max(lh, 1)) / float(r.h) : 0.f;
   for (int p = 0; p < 2; p++)
-    if (pointing[p] && trigger[p] && (sight[p].x <= -side + ex || sight[p].x >= 1.f + side - ex || sight[p].y <= ey || sight[p].y >= 1.f - ey))
+    if (edge_reload && pointing[p] && trigger[p] && (sight[p].x <= -side + ex || sight[p].x >= 1.f + side - ex || sight[p].y <= ey || sight[p].y >= 1.f - ey))
       reload[p] = true;
   /* the click or button that left the menu is not a shot */
   if (hold_fire && (trigger[0] || trigger[1] || reload[0] || reload[1])) trigger[0] = trigger[1] = reload[0] = reload[1] = false;

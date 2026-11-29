@@ -137,12 +137,15 @@ int main(int argc, char** argv) {
         fe.set_crosshair(0, true, ring, n, n);
         fe.set_crosshair(1, false, ring, n, n);
         fe.key(MenuKey::Down);
+        shot(fe, "controls_edge_reload");   // EDGE RELOAD (issue #34)
+        fe.key(MenuKey::Down);
         fe.key(MenuKey::Down);
         shot(fe, "controls_crosshair_style");
         fe.key(MenuKey::Down);
         fe.crosshair_note[0] = L"Saved as crosshair.png (72 x 72).  Player 1's crosshair from now on, as shown here";
         shot(fe, "controls_crosshair_p1");
         fe.crosshair_note[0].clear();
+        fe.key(MenuKey::Up);
         fe.key(MenuKey::Up);
         fe.key(MenuKey::Up);
         fe.key(MenuKey::Up);

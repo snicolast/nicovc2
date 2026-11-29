@@ -181,6 +181,7 @@ void FrontendSettings::load(const char* path) {
         else if (k == "music") music = std::clamp(atoi(value), 0, 10);
         else if (k == "effects") effects = std::clamp(atoi(value), 0, 10);
         else if (k == "second_mouse") mice = on;
+        else if (k == "edge_reload") edge_reload = on;
         else if (k == "crosshairs") crosshair = on;
         else if (k == "crosshair_style") crosshair_style = v == "default" ? 0 : 1;
         else if (k == "gamepad_speed") pad_speed = std::clamp(atoi(value), 1, 10);
@@ -205,8 +206,8 @@ std::string FrontendSettings::text() const {
     char buf[512];
     snprintf(buf, sizeof(buf),
              "experience = %s\ndisplay_mode = %s\nresolution = %dx%d\nvsync = %d\nvolume = %d\n"
-             "music = %d\neffects = %d\nsecond_mouse = %d\ncrosshairs = %d\ncrosshair_style = %s\ngamepad_speed = %d\ngamepads = %s\n",
-             experience ? "arcade" : "pc", MODES[std::clamp(display_mode, 0, Mode::COUNT - 1)], res_w, res_h, vsync, volume, music, effects, mice, crosshair,
+             "music = %d\neffects = %d\nsecond_mouse = %d\nedge_reload = %d\ncrosshairs = %d\ncrosshair_style = %s\ngamepad_speed = %d\ngamepads = %s\n",
+             experience ? "arcade" : "pc", MODES[std::clamp(display_mode, 0, Mode::COUNT - 1)], res_w, res_h, vsync, volume, music, effects, mice, edge_reload, crosshair,
              crosshair_style ? "custom" : "default", pad_speed, pad_player == 1 ? "1" : pad_player == 2 ? "2" : "auto");
     std::string guns;   // GUN TEST's picks, when there are
     if (!gun_p1.empty()) guns += "gun_p1 = " + gun_p1 + "\n";
@@ -292,7 +293,7 @@ const Frontend::OptionTab Frontend::OPTION_TABS[] = {
     {OPT_RT, GRAPHICS_TAB, L"RAY TRACING"}, {OPT_REFLECT, GRAPHICS_TAB},
     {OPT_HUD, GRAPHICS_TAB, L"ARCADE ART"}, {OPT_FLASH, GRAPHICS_TAB}, {OPT_ALPHA, GRAPHICS_TAB}, {OPT_CUTOUTS, GRAPHICS_TAB},
     {OPT_VOLUME, AUDIO_TAB, L"VOLUME"}, {OPT_MUSIC, AUDIO_TAB}, {OPT_EFFECTS, AUDIO_TAB},
-    {OPT_CONNECTED, CONTROLS_TAB, L"DEVICES"}, {OPT_PAD_PLAYER, CONTROLS_TAB}, {OPT_MICE, CONTROLS_TAB}, {OPT_GUN_TEST, CONTROLS_TAB},
+    {OPT_CONNECTED, CONTROLS_TAB, L"DEVICES"}, {OPT_PAD_PLAYER, CONTROLS_TAB}, {OPT_MICE, CONTROLS_TAB}, {OPT_GUN_TEST, CONTROLS_TAB}, {OPT_EDGE_RELOAD, CONTROLS_TAB},
     {OPT_CROSSHAIR, CONTROLS_TAB, L"SIGHTS"}, {OPT_CROSS_STYLE, CONTROLS_TAB}, {OPT_CROSS_P1, CONTROLS_TAB}, {OPT_CROSS_P2, CONTROLS_TAB},
     {OPT_PAD_SPEED, CONTROLS_TAB},
 };
@@ -511,6 +512,9 @@ std::vector<Frontend::Item> Frontend::items() const {
              : !settings.mice ? L"Turn SECOND MOUSE on first: then every mouse and light gun shows here"
                               : L"Every mouse and light gun Windows sees and what each one does; fire player 1's gun and then player 2's to keep them as those players' guns",
              mice_available && settings.mice},
+            {OPT_EDGE_RELOAD, L"EDGE RELOAD", on_off(settings.edge_reload),
+             settings.edge_reload ? L"A shot at the very edge of the picture reloads, as a light gun pointed off the screen.  The right button always reloads"
+                                  : L"A shot at the edge of the picture is a shot.  Only the right button (or a gun's reload button) reloads"},
             {OPT_CROSSHAIR, L"CROSSHAIRS", on_off(settings.crosshair),
              settings.crosshair ? L"A sight shows where each gun aims" : L"No sights on the picture, as with the cabinet's light guns"},
             // (as Lost World's): the players' own pictures, crosshair.png and crosshair_p2.png beside the game
@@ -786,6 +790,7 @@ void Frontend::activate(const Item& it, int dir) {
         push(Action::SettingsChanged);
         break;
     case OPT_GUN_TEST: if (settings.mice) { open(Screen::GunTest); gun_step_ = 0; } break;
+    case OPT_EDGE_RELOAD: settings.edge_reload = !settings.edge_reload; push(Action::SettingsChanged); break;
     case OPT_CROSSHAIR: settings.crosshair = !settings.crosshair; push(Action::SettingsChanged); break;
     case OPT_CROSS_STYLE: settings.crosshair_style ^= 1; push(Action::SettingsChanged); break;
     case OPT_CROSS_P1:
@@ -1051,6 +1056,7 @@ bool Frontend::first_value(Id id) {
     case OPT_EFFECTS: s.effects = 0; break;
     case OPT_PAD_PLAYER: s.pad_player = 0; break;
     case OPT_MICE: s.mice = true; break;
+    case OPT_EDGE_RELOAD: s.edge_reload = true; break;
     case OPT_CROSSHAIR: s.crosshair = true; break;
     case OPT_CROSS_STYLE: s.crosshair_style = 0; break;
     case OPT_PAD_SPEED: s.pad_speed = 1; break;

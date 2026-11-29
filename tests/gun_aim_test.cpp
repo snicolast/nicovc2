@@ -36,6 +36,16 @@ int main()
   b.aim(0, 0.5f, NAN);
   check(b.offscreen[0], "y NaN: off");
 
+  /* the board's off-screen flag (port 0x0c with the mux at 8): only off the screen, not MAME's
+   * 5 % border, so a shot near the top or the HUD is a shot in 4:3 too (issue #34) */
+  auto off_flag = [&]() { return (b.offscreen_bits() & 1) != 0; };
+  b.aim(0, 0.5f, 0.02f);
+  check(!off_flag(), "4:3, near the top: on the screen");
+  b.aim(0, 0.98f, 0.98f);
+  check(!off_flag(), "4:3, near the bottom right: on the screen");
+  b.aim(0, 0.5f, 1.01f);
+  check(off_flag(), "4:3, below the screen: off");
+
   b.aim_side = 0.5f;   /* a 32:9-like picture: half a screen at each side */
   b.aim(0, -0.25f, 0.5f);
   check(!b.offscreen[0] && b.gun[1] == 14, "wide: on the left side band, x below the screen's minimum");
