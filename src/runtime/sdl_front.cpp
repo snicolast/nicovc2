@@ -10,6 +10,7 @@
 #include "../video/video_host.h"
 #include "../common/files.h"
 #include "game_state.h"
+#include "game_outputs.h"
 #include "debug_jump.h"
 #include "memory.h"
 
@@ -160,7 +161,35 @@ void SdlFront::apply_settings()
   if (s.mice && !mice.on) { if (!mice.start(win.window)) s.mice = false; }
   else if (!s.mice && mice.on) { mice.stop(); guns.sight[0].shown = false; }
   if (mice.on) mice.set_saved(s.gun_p1, s.gun_p2);           /* the guns GUN TEST picked */
+  /* GUN OUTPUTS: the server for the guns' force-feedback programs (not closed when the
+   * command line opened it: --outputs-port) */
+  gun_outputs::Server &server = gun_outputs::live().server;
+  outputs_error.clear();
+  if (s.gun_outputs && !server.is_open())
+  {
+    std::string why;
+    if (server.open(OUTPUTS_PORT, why)) printf("GUN OUTPUTS: serving MAME network outputs on 127.0.0.1:%d\n", OUTPUTS_PORT);
+    else { outputs_error = why; printf("GUN OUTPUTS: %s\n", why.c_str()); }
+  }
+  else if (!s.gun_outputs && server.is_open() && !outputs_by_option) server.close();
+  outputs_clients = -1;
+  outputs_note();
   pointer();
+}
+
+/* GUN OUTPUTS' line in the menu: what its server does now */
+void SdlFront::outputs_note()
+{
+  const gun_outputs::Server &server = gun_outputs::live().server;
+  const int n = server.is_open() ? server.clients() : -2;
+  if (n == outputs_clients) return;
+  outputs_clients = n;
+  std::wstring note;
+  if (!outputs_error.empty()) note = L"Not available: " + std::wstring(outputs_error.begin(), outputs_error.end());
+  else if (n == 0) note = L"Waiting on port 8000 for Hook Of The Reaper or QMamehook (MAME network outputs, game \"vcop2\")";
+  else if (n > 0) note = L"Connected: " + std::to_wstring(n) + (n == 1 ? L" program receives" : L" programs receive") +
+                         L" the recoil, hits, bullets and lives (game \"vcop2\")";
+  if (note != fe.outputs_note) { fe.outputs_note = note; fe.invalidate(); }
 }
 
 void SdlFront::fit_cursor()
@@ -658,6 +687,7 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
 void SdlFront::pause(VideoHost &v, Model2Board &b)
 {
   if (audio) SDL_ClearAudioStream(audio);
+  gun_outputs::live().quiet();                     /* GUN OUTPUTS: no recoil or rumble left on in the menu */
   guns.mice.join_allowed = false;                  /* a gun's click in the menu is no player 2 joining */
   bool fresh = true;
   uint64_t next = SDL_GetPerformanceCounter();
@@ -671,6 +701,8 @@ void SdlFront::pause(VideoHost &v, Model2Board &b)
     }
     wait_refresh(next);                            /* the entries moving at the monitor's rate, as the main menu's */
     events();
+    gun_outputs::live().quiet();                   /* (and a program that connects now welcomed) */
+    outputs_note();
   }
   guns.input_tick = 0;
 }
@@ -781,6 +813,7 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
   if (fe.over_game() && !quit) { pause(v, b); samples.clear(); t_in = SDL_GetPerformanceCounter(); held = true; }
   if (quit) return;
   watch_attract(b);
+  outputs_note();
   if (menu_alone(b)) { hold(v, b); samples.clear(); t_in = SDL_GetPerformanceCounter(); held = true; if (quit) return; }
   inputs(b);
   if (snap_key)                                    /* F9: the film around this frame, and the window's picture of it */

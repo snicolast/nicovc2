@@ -84,6 +84,10 @@ struct SdlFront
   bool one_mouse = false;                 /* --one-mouse: SECOND MOUSE off */
   bool debug_menu = false;                /* --debug: DEBUG in the main menu, whatever settings.ini says */
   bool unthrottled = false;               /* draw every frame without waiting (speed measurements) */
+  static constexpr int OUTPUTS_PORT = 8000;   /* GUN OUTPUTS: MAME's network outputs' port */
+  bool outputs_by_option = false;         /* --outputs-port opened GUN OUTPUTS' server: the settings leave it open */
+  std::string outputs_error;              /* why GUN OUTPUTS could not open its port */
+  int outputs_clients = -1;               /* the programs connected when the note was made (-2 closed) */
   std::string shot_file;                  /* --window-shot FILE FRAME: one picture of the window */
   uint64_t shot_frame = 0;
   uint64_t shot_every = 0;                /* --window-shots PATTERN FIRST EVERY: one every so many frames (PATTERN has a %llu) */
@@ -189,6 +193,7 @@ struct SdlFront
   void apply_display();
   /* everything else, whenever one changes */
   void apply_settings();
+  void outputs_note();                    /* GUN OUTPUTS' line in the menu (fe.outputs_note) */
   /* the pointer's sight at the picture's present scale and for the mouse's player (the
    * crosshair pictures too) */
   void fit_cursor();

@@ -22,6 +22,7 @@
 #include "machine.h"
 #include "memory.h"
 #include "sdl_front.h"
+#include "game_outputs.h"
 #include "i960_rt.h"
 #include "../common/files.h"
 #include <SDL3/SDL_main.h>     /* on Windows, the WinMain that calls main() */
@@ -149,6 +150,7 @@ int main(int argc, char **argv)
   }
   if (window)
   {
+    front.outputs_by_option = gun_outputs::live().server.is_open();   /* --outputs-port: open whatever the settings say */
     /* measurements and comparisons run the cabinet alone */
     if (!front.start(scale, want_gpu, want_menu && !m.steps_given && !front.unthrottled && !front.check.on && !m.replay)) return 1;
     rt_steady_turns = !front.check.on;            /* STEADY TURNS, in both editions (steady_turns.cpp) */

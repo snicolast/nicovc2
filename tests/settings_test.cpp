@@ -39,6 +39,10 @@ int main()
     a.edge_reload = false;
     check(!read(a.text()).edge_reload, "EDGE RELOAD off reads back");
     check(read("crosshairs = 1\n").edge_reload, "an older file without the key: EDGE RELOAD on");
+    check(!a.gun_outputs, "GUN OUTPUTS is off by default");
+    a.gun_outputs = true;
+    check(read(a.text()).gun_outputs, "GUN OUTPUTS on reads back");
+    check(!read("crosshairs = 1\n").gun_outputs, "an older file without the key: GUN OUTPUTS off");
   }
   {  /* the defaults, written and read back */
     FrontendSettings a;

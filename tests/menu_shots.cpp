@@ -145,6 +145,14 @@ int main(int argc, char** argv) {
         fe.crosshair_note[0] = L"Saved as crosshair.png (72 x 72).  Player 1's crosshair from now on, as shown here";
         shot(fe, "controls_crosshair_p1");
         fe.crosshair_note[0].clear();
+        for (int k = 0; k < 3; k++) fe.key(MenuKey::Down);
+        shot(fe, "controls_gun_outputs");      // GUN OUTPUTS, off
+        fe.key(MenuKey::Right);
+        fe.outputs_note = L"Connected: 1 program receives the recoil, hits, bullets and lives (game \"vcop2\")";
+        shot(fe, "controls_gun_outputs_on");   // on, Hook Of The Reaper connected
+        fe.key(MenuKey::Left);
+        fe.outputs_note.clear();
+        for (int k = 0; k < 3; k++) fe.key(MenuKey::Up);
         fe.key(MenuKey::Up);
         fe.key(MenuKey::Up);
         fe.key(MenuKey::Up);
