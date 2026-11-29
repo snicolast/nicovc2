@@ -76,6 +76,7 @@ struct FrontendSettings {
     int music = 10;            // MUSIC: 0..10, the music's part of VOLUME
     int effects = 10;          // EFFECTS: 0..10, the effects' and voices' part of VOLUME
     bool mice = true;          // SECOND MOUSE: a second mouse or light gun is player 2's gun (Windows)
+    bool gun_outputs = false;  // GUN OUTPUTS: the recoil and the rest for the guns' force-feedback programs (TCP 8000, runtime/game_outputs.h)
     bool edge_reload = true;   // EDGE RELOAD: a shot at the picture's very edge (or beside the window) reloads, as a light gun's off the screen (false: only reload buttons)
     bool crosshair = true;     // CROSSHAIRS: the sights drawn on the picture and the pointer over it
     int crosshair_style = 1;   // CROSSHAIR STYLE: 0 the drawn sights, 1 the players' own pictures when there are (runtime/crosshairs.h)
@@ -170,6 +171,7 @@ public:
     bool mice_available = true; // SECOND MOUSE can be turned on here (Windows)
     int crosshair_pick = 0;     // PickCrosshair's player (0, 1)
     bool crosshair_own[2] = {}; // crosshair.png / crosshair_p2.png are beside the game (set_crosshair)
+    std::wstring outputs_note;  // what GUN OUTPUTS' server is doing (the window: waiting, its programs connected, the port taken)
     std::wstring crosshair_note[2];   // what came of the last PLAYER 1 / 2 PICTURE (the window: saved, or not a picture)
     // A player's crosshair picture with CROSSHAIR STYLE CUSTOM (0xAARRGGBB straight alpha; empty:
     // none), shown under the description of the crosshair rows at its size on a 1080-line screen;
@@ -221,7 +223,7 @@ private:
         OPT_SAT, OPT_GAMMA, OPT_SHARPEN,
         OPT_SUN, OPT_SHADOWS, OPT_HDR, OPT_AO, OPT_BLOOM, OPT_RT, OPT_REFLECT, OPT_HUD, OPT_FLASH, OPT_ALPHA, OPT_CUTOUTS, OPT_MOTION,
         OPT_VOLUME, OPT_MUSIC, OPT_EFFECTS,
-        OPT_CONNECTED, OPT_PAD_PLAYER, OPT_MICE, OPT_GUN_TEST, OPT_EDGE_RELOAD, OPT_CROSSHAIR, OPT_CROSS_STYLE, OPT_CROSS_P1, OPT_CROSS_P2, OPT_PAD_SPEED,
+        OPT_CONNECTED, OPT_PAD_PLAYER, OPT_MICE, OPT_GUN_TEST, OPT_EDGE_RELOAD, OPT_CROSSHAIR, OPT_CROSS_STYLE, OPT_CROSS_P1, OPT_CROSS_P2, OPT_PAD_SPEED, OPT_GUN_OUTPUTS,
     };
     struct Item {
         Id id;

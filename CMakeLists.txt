@@ -219,7 +219,7 @@ endif()
 # Warnings for our own code. The ports of MAME (model2_video.cpp, mb86233.cpp, scsp*.cpp, the
 # i960 interpreter) keep the code as upstream has it, warnings included
 # The machine as both programs run it (machine.h), and the game's window around it
-set(VC2_MACHINE_SOURCES src/runtime/machine.cpp src/audio/sound_host.cpp src/video/video_host.cpp src/video/snapshot.cpp)
+set(VC2_MACHINE_SOURCES src/runtime/machine.cpp src/runtime/game_outputs.cpp src/audio/sound_host.cpp src/video/video_host.cpp src/video/snapshot.cpp)
 set(VC2_WINDOW_SOURCES
     src/runtime/sdl_front.cpp src/runtime/game_window.cpp src/runtime/gun_inputs.cpp src/runtime/player_slots.cpp
     src/runtime/frame_pacer.cpp src/runtime/gpu_check.cpp src/runtime/raw_mice.cpp src/runtime/crosshairs.cpp src/video/vk_renderer.cpp)
@@ -230,7 +230,7 @@ set(VC2_OWN_SOURCES
     src/runtime/model2_tgp.cpp src/video/frame_motion.cpp src/video/sys24_tiles.cpp src/video/hud_pack.cpp src/audio/sound_board.cpp
     src/ui/frontend.cpp src/ui/splash_video.cpp src/ui/menu_music.cpp
     tests/menu_shots.cpp tests/sound_jukebox.cpp tests/eeprom_test.cpp tests/player_slots_test.cpp tests/i960_ref/harness.cpp
-    tests/settings_test.cpp tests/gun_aim_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp
+    tests/settings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp
     tests/no_rom/i960_gen.cpp tests/no_rom/tgp_gen.cpp)
 if(NOT MSVC)
     set_source_files_properties(${VC2_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wshadow;-Wno-missing-field-initializers")
@@ -255,6 +255,7 @@ if(WIN32)
     add_library(VirtuaCop2_res OBJECT res/app.rc)
     target_sources(VirtuaCop2 PRIVATE $<TARGET_OBJECTS:VirtuaCop2_res>)
     target_link_libraries(VirtuaCop2 PRIVATE hid)   # GUN TEST: the devices' product names (src/runtime/raw_mice.cpp)
+    target_link_libraries(VirtuaCop2 PRIVATE ws2_32)   # GUN OUTPUTS' server (src/runtime/game_outputs.cpp)
     include(CheckIncludeFileCXX)
     check_include_file_cxx(mfmediaengine.h HAVE_MFMEDIAENGINE)
     if(HAVE_MFMEDIAENGINE)
@@ -279,6 +280,9 @@ if(VC2_TESTS)
     add_executable(vcop2_headless src/runtime/main_headless.cpp ${VC2_MACHINE_SOURCES} $<TARGET_OBJECTS:machine> $<TARGET_OBJECTS:sound>)
     target_include_directories(vcop2_headless PRIVATE $<TARGET_PROPERTY:machine,INTERFACE_INCLUDE_DIRECTORIES>)
     target_link_libraries(vcop2_headless PRIVATE Threads::Threads)
+    if(WIN32)
+        target_link_libraries(vcop2_headless PRIVATE ws2_32)   # GUN OUTPUTS' server (--outputs-port)
+    endif()
 
     add_executable(i960_harness
         tests/i960_ref/harness.cpp
@@ -327,6 +331,13 @@ if(VC2_TESTS)
     # the wide HUD's corners and the MSAA samples (wide_hud.h, msaa.h)
     add_executable(picture_test tests/picture_test.cpp)
     add_test(NAME picture COMMAND picture_test)
+    # GUN OUTPUTS: recoil and hits from the game's values, and the MAME network outputs' server (no ROM)
+    add_executable(gun_outputs_test tests/gun_outputs_test.cpp src/runtime/game_outputs.cpp)
+    target_include_directories(gun_outputs_test PRIVATE src/runtime)
+    if(WIN32)
+        target_link_libraries(gun_outputs_test PRIVATE ws2_32)
+    endif()
+    add_test(NAME gun_outputs COMMAND gun_outputs_test)
     # F9 snapshots: chunks shared from frame to frame, the ring, the file and back (no ROM)
     add_executable(snapshot_test tests/snapshot_test.cpp src/video/snapshot.cpp)
     target_include_directories(snapshot_test PRIVATE src/video)

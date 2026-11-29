@@ -182,6 +182,7 @@ void FrontendSettings::load(const char* path) {
         else if (k == "effects") effects = std::clamp(atoi(value), 0, 10);
         else if (k == "second_mouse") mice = on;
         else if (k == "edge_reload") edge_reload = on;
+        else if (k == "gun_outputs") gun_outputs = on;
         else if (k == "crosshairs") crosshair = on;
         else if (k == "crosshair_style") crosshair_style = v == "default" ? 0 : 1;
         else if (k == "gamepad_speed") pad_speed = std::clamp(atoi(value), 1, 10);
@@ -206,9 +207,11 @@ std::string FrontendSettings::text() const {
     char buf[512];
     snprintf(buf, sizeof(buf),
              "experience = %s\ndisplay_mode = %s\nresolution = %dx%d\nvsync = %d\nvolume = %d\n"
-             "music = %d\neffects = %d\nsecond_mouse = %d\nedge_reload = %d\ncrosshairs = %d\ncrosshair_style = %s\ngamepad_speed = %d\ngamepads = %s\n",
+             "music = %d\neffects = %d\nsecond_mouse = %d\nedge_reload = %d\ncrosshairs = %d\ncrosshair_style = %s\ngamepad_speed = %d\ngamepads = %s\n"
+             "gun_outputs = %d\n",
              experience ? "arcade" : "pc", MODES[std::clamp(display_mode, 0, Mode::COUNT - 1)], res_w, res_h, vsync, volume, music, effects, mice, edge_reload, crosshair,
-             crosshair_style ? "custom" : "default", pad_speed, pad_player == 1 ? "1" : pad_player == 2 ? "2" : "auto");
+             crosshair_style ? "custom" : "default", pad_speed, pad_player == 1 ? "1" : pad_player == 2 ? "2" : "auto",
+             gun_outputs);
     std::string guns;   // GUN TEST's picks, when there are
     if (!gun_p1.empty()) guns += "gun_p1 = " + gun_p1 + "\n";
     if (!gun_p2.empty()) guns += "gun_p2 = " + gun_p2 + "\n";
@@ -296,6 +299,7 @@ const Frontend::OptionTab Frontend::OPTION_TABS[] = {
     {OPT_CONNECTED, CONTROLS_TAB, L"DEVICES"}, {OPT_PAD_PLAYER, CONTROLS_TAB}, {OPT_MICE, CONTROLS_TAB}, {OPT_GUN_TEST, CONTROLS_TAB}, {OPT_EDGE_RELOAD, CONTROLS_TAB},
     {OPT_CROSSHAIR, CONTROLS_TAB, L"SIGHTS"}, {OPT_CROSS_STYLE, CONTROLS_TAB}, {OPT_CROSS_P1, CONTROLS_TAB}, {OPT_CROSS_P2, CONTROLS_TAB},
     {OPT_PAD_SPEED, CONTROLS_TAB},
+    {OPT_GUN_OUTPUTS, CONTROLS_TAB, L"FEEDBACK"},
 };
 
 // Under each section's name in the column at the left
@@ -536,6 +540,10 @@ std::vector<Frontend::Item> Frontend::items() const {
              settings.crosshair},
             {OPT_PAD_SPEED, L"GAMEPAD SPEED", std::to_wstring(settings.pad_speed),
              L"How fast the gamepad's stick and the arrow keys move their sight"},
+            {OPT_GUN_OUTPUTS, L"GUN OUTPUTS", on_off(settings.gun_outputs),
+             !outputs_note.empty() ? outputs_note
+             : settings.gun_outputs ? L"Recoil, hits, bullets and lives for Hook Of The Reaper or QMamehook (MAME network outputs, port 8000)"
+                                    : L"Turn on for light gun recoil and rumble (GUN4IR, OpenFIRE, Sinden...) through Hook Of The Reaper or QMamehook"},
         };
         std::vector<Item> list = {{TABS, L"", L"", pad_prompts ? L"LB / RB change the section" : L"Q / E or Tab change the section, or click one"}};
         for (const OptionTab& o : OPTION_TABS)   // the section's options in their order
@@ -791,6 +799,7 @@ void Frontend::activate(const Item& it, int dir) {
         break;
     case OPT_GUN_TEST: if (settings.mice) { open(Screen::GunTest); gun_step_ = 0; } break;
     case OPT_EDGE_RELOAD: settings.edge_reload = !settings.edge_reload; push(Action::SettingsChanged); break;
+    case OPT_GUN_OUTPUTS: settings.gun_outputs = !settings.gun_outputs; push(Action::SettingsChanged); break;
     case OPT_CROSSHAIR: settings.crosshair = !settings.crosshair; push(Action::SettingsChanged); break;
     case OPT_CROSS_STYLE: settings.crosshair_style ^= 1; push(Action::SettingsChanged); break;
     case OPT_CROSS_P1:
@@ -1060,6 +1069,7 @@ bool Frontend::first_value(Id id) {
     case OPT_CROSSHAIR: s.crosshair = true; break;
     case OPT_CROSS_STYLE: s.crosshair_style = 0; break;
     case OPT_PAD_SPEED: s.pad_speed = 1; break;
+    case OPT_GUN_OUTPUTS: s.gun_outputs = true; break;
     default: return false;   // GAMEPAD shows what is plugged in, GUN TEST opens a page, PLAYER 1 / 2 PICTURE the file dialog
     }
     return true;

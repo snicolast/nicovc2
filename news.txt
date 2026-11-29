@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[7] 2026-11-29
+- Gun outputs for light gun recoil (Hook Of The Reaper, QMamehook)
+
 [6] 2026-11-29
 - Leaving the test menu (F2) no longer stops the game, and its settings are kept
 

@@ -10,6 +10,8 @@
 #include "memory.h"
 #include "dump_state.h"
 #include "debug_jump.h"
+#include "game_outputs.h"
+#include "game_state.h"
 #include "../common/files.h"
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -141,6 +143,16 @@ int Machine::option(int argc, char **argv, int &i)
     if (!button(argv[i + 3], p.port, p.bit)) { printf("unknown button %s\n", argv[i + 3]); return -1; }
     presses.push_back(p); i += 3;
   }
+  else if (!strcmp(argv[i], "--outputs-log") && i + 1 < argc)   /* GUN OUTPUTS' changes, "frame name = value" */
+  {
+    gun_outputs::live().log = fopen(argv[++i], "w");
+    if (!gun_outputs::live().log) { printf("cannot write %s\n", argv[i]); return -1; }
+  }
+  else if (!strcmp(argv[i], "--outputs-port") && i + 1 < argc)  /* GUN OUTPUTS' server on that port (the window: settings) */
+  {
+    std::string why;
+    if (!gun_outputs::live().server.open(atoi(argv[++i]), why)) { printf("GUN OUTPUTS: %s\n", why.c_str()); return -1; }
+  }
   else if (!strcmp(argv[i], "--hold") && i + 2 < argc)
   { holds.push_back({uint32_t(strtoul(argv[i + 1], nullptr, 0)), uint8_t(strtoul(argv[i + 2], nullptr, 0))}); i += 2; }
   else if (!strcmp(argv[i], "--aim") && i + 3 < argc)
@@ -181,6 +193,23 @@ void Machine::script(Model2Board &b)
   debug_jump::frame(b);                            /* DEBUG: on its way to a later wave, if asked */
 }
 
+/* GUN OUTPUTS (game_outputs.h): what the players' guns feel, from the game's RAM */
+static void gun_outputs_frame(const Model2Board &b)
+{
+  gun_outputs::Live &o = gun_outputs::live();
+  if (!o.server.is_open() && !o.log) return;
+  gun_outputs::Game g;
+  for (int p = 0; p < 2; p++)
+  {
+    g.status[p] = vc2::status(p);
+    g.lives[p] = vc2::lives(p);
+    g.ammo[p] = vc2::ammo(p);
+    g.lamp[p] = (b.io_port[5] >> (2 + p)) & 1;   /* the start lamps: bits 2 and 3 of the I/O chip's port 5 */
+  }
+  g.credits = vc2::credits();
+  o.frame(g, b.frames);
+}
+
 static void on_frame(VideoHost &v, Model2Board &b)
 {
   Machine &m = *g_machine;
@@ -188,6 +217,7 @@ static void on_frame(VideoHost &v, Model2Board &b)
   static const uint64_t snap_at = getenv("VC2_SNAP_AT") ? strtoull(getenv("VC2_SNAP_AT"), nullptr, 0) : 0;
   if (snap_at && b.frames == snap_at && !m.replay) v.snap(b);
   if (m.hud_dir && !m.host) v.compose(false);     /* --dump-hud without a window: the planes of every frame */
+  if (!m.replay) gun_outputs_frame(b);            /* GUN OUTPUTS: the recoil and the rest for the guns' programs */
   if (m.host) { m.host->frame(m, v, b); return; }
   if (m.replay)
   {
@@ -328,6 +358,7 @@ void Machine::run()
   sound.catch_up(bus_board());
   sound.finish();
   if (host) host->stop();
+  gun_outputs::live().close();                    /* "mame_stop" to the guns' programs */
   if (dump) dump_state(dump, c.r, c.ac);
   if (const char *t = getenv("TILES_OUT"))           /* raw tile RAM, for tools that read the screen text */
     if (FILE *f = fopen(t, "wb")) { const auto &v = bus_ram(Ram::Tile); fwrite(v.data(), 1, v.size(), f); fclose(f); }
