@@ -160,9 +160,12 @@ def discover(d, roots):
                         if i.call:
                             funcs.add(e)
                         work.append(e)
-                else:
+                elif not (i.mnem == "bx" and c in CONTINUATIONS):
                     i.target = (c + i.f.get("disp", 0)) & 0xFFFFFFFF
                     i.indirect = False
+                # else `bx (gN)` back to a return address set by hand (lda X, g14): a leaf can also
+                # be entered past that lda by a bal (0x535f8, as the test menu is left), so the
+                # target stays computed (the generator's switch, else back to the bal caller)
             if i.mnem == "synmovq" and consts.get(i.f["src1"]) == IAC_PORT:
                 msg = consts.get(i.f["src2"])
                 if msg is not None and (d.r32(msg) or 0) >> 24 == 0x93:      # reinitialise
