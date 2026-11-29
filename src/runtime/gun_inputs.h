@@ -33,6 +33,7 @@ struct GunInputs
   float last_mouse[2] = {-1.f, -1.f};      /* where the mouse was (window coordinates): it aims when it moves */
   bool pad_aims = false;                   /* the gamepad moved player 1's sight last, not the mouse */
   float sight_speed = SIGHT_SPEED;
+  bool edge_reload = true;                 /* EDGE RELOAD: a shot at the picture's edge or beside it reloads (false: it is a shot there) */
   bool hold_fire = false;                  /* leaving the menu: no shot from the click or button that chose */
   uint64_t input_tick = 0;                 /* when the guns last moved (0: start again, as after a pause) */
   SDL_Gamepad *pads[2] = {nullptr, nullptr};

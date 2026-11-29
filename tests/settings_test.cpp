@@ -33,6 +33,13 @@ int main()
     d.look[1] = FrontendSettings::Look::arcade();
     check(s.text() == d.text(), "without a file the settings are the defaults");
   }
+  {  /* EDGE RELOAD: on by default, off reads back (issue #34) */
+    FrontendSettings a;
+    check(a.edge_reload, "EDGE RELOAD is on by default");
+    a.edge_reload = false;
+    check(!read(a.text()).edge_reload, "EDGE RELOAD off reads back");
+    check(read("crosshairs = 1\n").edge_reload, "an older file without the key: EDGE RELOAD on");
+  }
   {  /* the defaults, written and read back */
     FrontendSettings a;
     a.look[1] = FrontendSettings::Look::arcade();

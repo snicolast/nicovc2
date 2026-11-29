@@ -308,8 +308,12 @@ SHOT FLASH off `SdlFront::holds_start` keeps the FILE screen on until the scene 
 (`vc2::stage_begins()`, states 5 and 6, until a second list with polygons, 8 frames at most).
 
 The guns reach the sides too. `Model2Board::aim()` takes x from -`aim_side` to 1 + `aim_side`
-(the gun board's 10 bits go on beyond the 4:3 screen's values; the off-screen flag is then the
-gun's own, not the 5 % border). The game clamps a gun's x to its calibrated range before it
+(the gun board's 10 bits go on beyond the 4:3 screen's values). The off-screen flag is the
+gun's own in 4:3 too, not MAME's 5 % border: a mouse aims where it points, and with the border a
+shot near the top or near the HUD at the bottom reloaded (issue #34). EDGE RELOAD (CONTROLS, key
+`edge_reload`, on by default) makes a shot at the picture's very edge or beside the window a
+reload, as a light gun pointed off the screen (`GunInputs::edge_reload`); off, such a shot is a
+shot at the edge and only the reload buttons reload. The game clamps a gun's x to its calibrated range before it
 turns it into a screen x (0x19354: the sight at 0x1939c and 0x19458, a shot at 0x19590 and
 0x19680); `tools/recomp.py` HOOKS put `rt_gun_x` / `rt_gun_shot_x` (`i960_rt.h`) there, which
 with `rt_gun_wide` let the raw x through (`vc2::GUN_X`), so the screen x goes beyond 0..496, the

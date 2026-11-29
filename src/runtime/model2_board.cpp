@@ -114,15 +114,7 @@ uint8_t Model2Board::io_read(int reg)
   case 0x0b: return 0;                                       /* RS-422 channel 1 */
   case 0x0c: {                                               /* channel 2: gun board (lightgun_mux_r) */
     if (gun_mux < 8) { uint16_t d = gun[gun_mux >> 1]; return (gun_mux & 1) ? d >> 8 : d & 0xff; }
-    uint8_t data = 0xfc;                                     /* lightgun_offscreen_r: 5 % border */
-    for (int p = 0; p < 2; p++)
-    {
-      const int bx = int((GUN_X_MAX[p] - GUN_X_MIN[p]) * 0.05f), by = int((GUN_Y_MAX - GUN_Y_MIN) * 0.05f);
-      const int x = gun[p * 2 + 1], y = gun[p * 2];
-      const bool edge = aim_side > 0 ? offscreen[p] : x <= GUN_X_MIN[p] + bx || x >= GUN_X_MAX[p] - bx || y <= GUN_Y_MIN + by || y >= GUN_Y_MAX - by;
-      if (edge) data |= 1 << p;
-    }
-    return data;
+    return offscreen_bits();
   }
   case 0x0d: return 0x0c;                                    /* RS-422 status, MAME's value */
   case 0x0f: io_analog = (io_analog + 1) & 7; return 0;

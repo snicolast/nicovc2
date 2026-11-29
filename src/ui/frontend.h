@@ -76,6 +76,7 @@ struct FrontendSettings {
     int music = 10;            // MUSIC: 0..10, the music's part of VOLUME
     int effects = 10;          // EFFECTS: 0..10, the effects' and voices' part of VOLUME
     bool mice = true;          // SECOND MOUSE: a second mouse or light gun is player 2's gun (Windows)
+    bool edge_reload = true;   // EDGE RELOAD: a shot at the picture's very edge (or beside the window) reloads, as a light gun's off the screen (false: only reload buttons)
     bool crosshair = true;     // CROSSHAIRS: the sights drawn on the picture and the pointer over it
     int crosshair_style = 1;   // CROSSHAIR STYLE: 0 the drawn sights, 1 the players' own pictures when there are (runtime/crosshairs.h)
     int pad_speed = 5;         // 1..10: how fast the gamepad and the keyboard move their sight
@@ -220,7 +221,7 @@ private:
         OPT_SAT, OPT_GAMMA, OPT_SHARPEN,
         OPT_SUN, OPT_SHADOWS, OPT_HDR, OPT_AO, OPT_BLOOM, OPT_RT, OPT_REFLECT, OPT_HUD, OPT_FLASH, OPT_ALPHA, OPT_CUTOUTS, OPT_MOTION,
         OPT_VOLUME, OPT_MUSIC, OPT_EFFECTS,
-        OPT_CONNECTED, OPT_PAD_PLAYER, OPT_MICE, OPT_GUN_TEST, OPT_CROSSHAIR, OPT_CROSS_STYLE, OPT_CROSS_P1, OPT_CROSS_P2, OPT_PAD_SPEED,
+        OPT_CONNECTED, OPT_PAD_PLAYER, OPT_MICE, OPT_GUN_TEST, OPT_EDGE_RELOAD, OPT_CROSSHAIR, OPT_CROSS_STYLE, OPT_CROSS_P1, OPT_CROSS_P2, OPT_PAD_SPEED,
     };
     struct Item {
         Id id;
