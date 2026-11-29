@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[6] 2026-11-29
+- Leaving the test menu (F2) no longer stops the game, and its settings are kept
+
 [5] 2026-11-29
 - Shots near the top or bottom of the screen no longer reload (new EDGE RELOAD option in Options > Controls)
 
