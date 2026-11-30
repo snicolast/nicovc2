@@ -182,6 +182,7 @@ void FrontendSettings::load(const char* path) {
         else if (k == "effects") effects = std::clamp(atoi(value), 0, 10);
         else if (k == "second_mouse") mice = on;
         else if (k == "edge_reload") edge_reload = on;
+        else if (k == "language") language = v == "japanese" ? 1 : 0;
         else if (k == "gun_outputs") gun_outputs = on;
         else if (k == "crosshairs") crosshair = on;
         else if (k == "crosshair_style") crosshair_style = v == "default" ? 0 : 1;
@@ -208,10 +209,10 @@ std::string FrontendSettings::text() const {
     snprintf(buf, sizeof(buf),
              "experience = %s\ndisplay_mode = %s\nresolution = %dx%d\nvsync = %d\nvolume = %d\n"
              "music = %d\neffects = %d\nsecond_mouse = %d\nedge_reload = %d\ncrosshairs = %d\ncrosshair_style = %s\ngamepad_speed = %d\ngamepads = %s\n"
-             "gun_outputs = %d\n",
+             "gun_outputs = %d\nlanguage = %s\n",
              experience ? "arcade" : "pc", MODES[std::clamp(display_mode, 0, Mode::COUNT - 1)], res_w, res_h, vsync, volume, music, effects, mice, edge_reload, crosshair,
              crosshair_style ? "custom" : "default", pad_speed, pad_player == 1 ? "1" : pad_player == 2 ? "2" : "auto",
-             gun_outputs);
+             gun_outputs, language ? "japanese" : "english");
     std::string guns;   // GUN TEST's picks, when there are
     if (!gun_p1.empty()) guns += "gun_p1 = " + gun_p1 + "\n";
     if (!gun_p2.empty()) guns += "gun_p2 = " + gun_p2 + "\n";
@@ -280,7 +281,7 @@ bool Frontend::load_image(const std::string& path, std::vector<uint32_t>& px, in
 
 // ---- Menu contents and navigation ----
 
-const wchar_t* const Frontend::TAB_NAMES[Frontend::TAB_COUNT] = {L"EXPERIENCE", L"DISPLAY", L"GRAPHICS", L"AUDIO", L"CONTROLS"};
+const wchar_t* const Frontend::TAB_NAMES[Frontend::TAB_COUNT] = {L"EXPERIENCE", L"DISPLAY", L"GRAPHICS", L"AUDIO", L"CONTROLS", L"GAME"};
 
 // Every settings option: its section, within the section the order shown, and
 // the heading of each group of rows (on its first one). This is the one place
@@ -300,11 +301,13 @@ const Frontend::OptionTab Frontend::OPTION_TABS[] = {
     {OPT_CROSSHAIR, CONTROLS_TAB, L"SIGHTS"}, {OPT_CROSS_STYLE, CONTROLS_TAB}, {OPT_CROSS_P1, CONTROLS_TAB}, {OPT_CROSS_P2, CONTROLS_TAB},
     {OPT_PAD_SPEED, CONTROLS_TAB},
     {OPT_GUN_OUTPUTS, CONTROLS_TAB, L"FEEDBACK"},
+    {OPT_LANGUAGE, GAME_TAB, L"TEXTS"},
 };
 
 // Under each section's name in the column at the left
 static const wchar_t* const TAB_ABOUT[] = {L"PC edition or the arcade as it was", L"Screen, smoothing, picture",
-                                           L"Lighting, ray tracing, arcade art", L"Volume, music, effects", L"Guns, mice, gamepad"};
+                                           L"Lighting, ray tracing, arcade art", L"Volume, music, effects", L"Guns, mice, gamepad",
+                                           L"Language of the texts"};
 
 const wchar_t* Frontend::group_of(Id id) {
     for (const OptionTab& o : OPTION_TABS)
@@ -544,6 +547,9 @@ std::vector<Frontend::Item> Frontend::items() const {
              !outputs_note.empty() ? outputs_note
              : settings.gun_outputs ? L"Recoil, hits, bullets and lives for Hook Of The Reaper or QMamehook (MAME network outputs, port 8000)"
                                     : L"Turn on for light gun recoil and rumble (GUN4IR, OpenFIRE, Sinden...) through Hook Of The Reaper or QMamehook"},
+            {OPT_LANGUAGE, L"LANGUAGE", settings.language ? L"JAPANESE" : L"ENGLISH",
+             settings.language ? L"The texts as the Japanese cabinet shows them: stage names, reload hint, how to play, ranks"
+                               : L"The texts of the export cabinets: stage names, reload hint, how to play and ranks in English"},
         };
         std::vector<Item> list = {{TABS, L"", L"", pad_prompts ? L"LB / RB change the section" : L"Q / E or Tab change the section, or click one"}};
         for (const OptionTab& o : OPTION_TABS)   // the section's options in their order
@@ -799,6 +805,7 @@ void Frontend::activate(const Item& it, int dir) {
         break;
     case OPT_GUN_TEST: if (settings.mice) { open(Screen::GunTest); gun_step_ = 0; } break;
     case OPT_EDGE_RELOAD: settings.edge_reload = !settings.edge_reload; push(Action::SettingsChanged); break;
+    case OPT_LANGUAGE: settings.language ^= 1; push(Action::SettingsChanged); break;
     case OPT_GUN_OUTPUTS: settings.gun_outputs = !settings.gun_outputs; push(Action::SettingsChanged); break;
     case OPT_CROSSHAIR: settings.crosshair = !settings.crosshair; push(Action::SettingsChanged); break;
     case OPT_CROSS_STYLE: settings.crosshair_style ^= 1; push(Action::SettingsChanged); break;
@@ -1066,6 +1073,7 @@ bool Frontend::first_value(Id id) {
     case OPT_PAD_PLAYER: s.pad_player = 0; break;
     case OPT_MICE: s.mice = true; break;
     case OPT_EDGE_RELOAD: s.edge_reload = true; break;
+    case OPT_LANGUAGE: s.language = 0; break;
     case OPT_CROSSHAIR: s.crosshair = true; break;
     case OPT_CROSS_STYLE: s.crosshair_style = 0; break;
     case OPT_PAD_SPEED: s.pad_speed = 1; break;
@@ -2151,7 +2159,7 @@ bool Frontend::draw(int w, int h, std::vector<uint32_t>& out) {
 // ---- GUN TEST (as Lost World's: src/ui/frontend.cpp there) ----
 
 namespace {
-constexpr uint32_t P1_COLOUR = 0xFF4040, P2_COLOUR = 0x40C0FF, NO_PLAYER = 0x8A93A0;   // the sights' colours (GunInputs)
+constexpr uint32_t P1_COLOUR = 0x40C0FF, P2_COLOUR = 0xFF4040, NO_PLAYER = 0x8A93A0;   // the sights' colours (GunInputs)
 }  // namespace
 
 int Frontend::gun_player(const GunView& g, bool& picked) const {
@@ -2186,7 +2194,7 @@ void Frontend::draw_gun_test(bool over_game) {
     int y = U(170);
     if (gun_step_) {
         text(TITLE, U(48), gun_step_ == 1 ? L"FIRE PLAYER 1'S GUN" : L"FIRE PLAYER 2'S GUN", margin, y, 0,
-             {gun_step_ == 1 ? P1_COLOUR : P2_COLOUR, gun_step_ == 1 ? 0xC02020u : 0x2080C0u, EDGE, U(3)});
+             {gun_step_ == 1 ? P1_COLOUR : P2_COLOUR, gun_step_ == 1 ? 0x2080C0u : 0xC02020u, EDGE, U(3)});
         y += U(64);
         text(BODY, U(23), gun_step_ == 1 ? L"Pull its trigger, wherever it points.  ESC: leave the guns as they were"
                                          : L"Now the other gun.  ESC: only one gun, player 2 joins with the next mouse to fire",

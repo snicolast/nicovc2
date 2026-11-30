@@ -191,3 +191,12 @@ are drawn is in [the picture](video.md#3d-on-the-gpu-srcvideovk_rendererh-srcvid
 `--aa off|msaa|fxaa` and `--msaa N` set them for test runs. Runs that measure or compare
 (`--steps`, `--unthrottled`, `--gpu-check`) and `--no-menu` go without the menu and without
 `settings.ini`.
+
+GAME > LANGUAGE (key `language`, `english` by default, or `japanese`; issue #46): the ROM's
+default settings set the cabinet's COUNTRY (test menu GAME ASSIGNMENTS) to JPN, and every text
+the game has in two languages (stage names, the reload hint, how to play, the ranks) reads the
+copy of it the power-on makes at 0x502100. `vc2::apply_language` (`src/runtime/game_state.h`)
+writes that copy every frame once the power-on is over: EXP for English on a Japanese cabinet,
+JPN for Japanese. The battery RAM (the test menu, `vcop2.nv`) and the power-on screens keep the
+cabinet's own. `--language english|japanese` does the same in test runs (without it they keep
+the cabinet's setting).

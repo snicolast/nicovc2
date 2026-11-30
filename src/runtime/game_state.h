@@ -4,6 +4,7 @@
 #include <cstdint>
 
 uint32_t mem_read(uint32_t a, int bytes);   /* the host's (i960_rt.h) */
+void mem_write(uint32_t a, uint32_t v, int bytes);   /* the host's (i960_rt.h) */
 
 namespace vc2 {
 
@@ -17,6 +18,15 @@ constexpr uint32_t CREDITS = 0x5d05c0;                       /* a byte: the cred
 /* the gun's raw x the game takes for player 1's / 2's sight, before it clamps it to the
  * calibrated range (i960_rt.h rt_gun_x) */
 constexpr uint32_t GUN_X[2] = {0x507214, 0x50721c};
+
+/* The cabinet's country (test menu GAME ASSIGNMENTS > COUNTRY: 0 USA, 1 JPN, 2 EXP), a byte of the
+ * battery RAM; the ROM's default is JPN. The settings' load at power-on (0x2160) copies it to the
+ * word COUNTRY, and every text the game shows in two languages reads that copy: Japanese when it is
+ * 1, English otherwise. The power-on screens read it too (JPN: the "ONLY IN JAPAN" warning, USA: a
+ * screen of its own) */
+constexpr uint32_t COUNTRY_SETTING = 0x1d0001b;
+constexpr uint32_t COUNTRY = 0x502100;
+enum : uint32_t { USA = 0, JPN = 1, EXP = 2 };
 
 /* 0 booting, 1 the attract, 2 the stage select, 3 and the start of 4 the stage's FILE screen,
  * 4-8 a stage. A game also goes through 0 and 1 for a few frames on its way to a stage */
@@ -47,6 +57,21 @@ inline bool takes_credits()
   if (anyone_playing()) return true;
   const uint32_t s = state();
   return s != 0 && s != 10;
+}
+
+/* LANGUAGE (settings.ini "language"): -1 as the cabinet is set, 0 English, 1 Japanese */
+inline int text_language = -1;
+
+/* Each frame: the texts' copy of the country as LANGUAGE asks. Not while the cabinet boots, so
+ * the power-on screens and their timing stay the cabinet's own, nor in the battery RAM, so the
+ * test menu and vcop2.nv keep the cabinet's setting. English on a Japanese cabinet = EXP, the
+ * export version's texts (USA's would also show its own power-on screen) */
+inline void apply_language()
+{
+  if (text_language < 0 || state() == 0) return;
+  const uint32_t own = mem_read(COUNTRY_SETTING, 1);
+  const uint32_t want = text_language == 1 ? JPN : own == JPN ? EXP : own;
+  if (mem_read(COUNTRY, 4) != want) mem_write(COUNTRY, want, 4);
 }
 
 }  // namespace vc2
