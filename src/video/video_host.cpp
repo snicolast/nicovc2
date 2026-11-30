@@ -264,7 +264,8 @@ void VideoHost::compose(bool cpu_3d)
 namespace {
 constexpr uint32_t WORK = 0x500000;
 constexpr uint32_t SKY_ON = 0x503004, SKY_LOADED = 0x503100, STAGE = 0x502010, FOCUS = 0x506044;
-constexpr uint32_t HEADING = 0x506092, SKY_V = 0x503008, EYE = 0x506054;
+constexpr uint32_t HEADING = 0x506092, PITCH = 0x506090, SKY_V = 0x503008, EYE = 0x506054;
+constexpr int LEVEL = 544;                       /* the v of a camera that looks straight ahead: the horizon at row 192 */
 constexpr uint32_t SKY_TABLE = 0x8228, DATA = 0x02000000;
 constexpr int PANO = 1024, CENTRE = Model2Video::WIDTH / 2;
 }
@@ -296,7 +297,21 @@ void VideoHost::follow_sky()
    * zooms slowly it moves 0, 1, 0, 1 rows a frame while the scenery moves evenly (snap_19758,
    * 0.6 of a row a frame). Carried on at its recent speed, but never more than half a row from
    * the game's */
-  const double v = double(int16_t(v_now));
+  double v = double(int16_t(v_now));
+  /* The game's v is LEVEL less the row of a far point ahead under the picture's middle, the
+   * focus times the tangent of the camera's pitch (0x8110, with the TGP's matrix of the
+   * moment). While it holds a zoom on an enemy, and all the zoom back out, that comes out as
+   * LEVEL alone, a camera that looks straight ahead whatever its pitch: the sky jumps (100 rows
+   * up in snap_12942, its horizon and what the map has under it in sight) and stays there until
+   * the camera rides on. Then it is worked out here from the pitch, as the game does */
+  bool worked = false;
+  if (v_now == LEVEL)
+  {
+    int16_t pitch;
+    std::memcpy(&pitch, &w[PITCH - WORK], 2);
+    const double own = LEVEL - double(focus) * std::tan(pitch * (6.283185307179586 / 65536.0));
+    if (std::abs(own - LEVEL) > 1.0 && std::abs(own - LEVEL) < 2048.0) v = own, worked = true;
+  }
   /* another shot (the camera somewhere else: more than 20 units away or turned more than 30
    * degrees, as Model2Video's m_cam_cut): the sky did not move from the last frame's to this
    * one's, and no picture between them shows it on its way */
@@ -309,14 +324,14 @@ void VideoHost::follow_sky()
   if (sky.on && pano == sky.pano && !cut)
   {
     sky.dx = double(int16_t(uint16_t(heading - sky.heading))) / 16.0 * double(focus) / SKY_SCALE;   /* on the screen */
-    const double fine = std::abs(v - sky.v_fine) < 8.0 ? std::clamp(sky.v_fine + sky.v_speed, v - 0.5, v + 0.5) : v;
+    const double fine = worked ? v : std::abs(v - sky.v_fine) < 8.0 ? std::clamp(sky.v_fine + sky.v_speed, v - 0.5, v + 0.5) : v;
     sky.dv = fine - sky.v_fine;
     sky.v_speed = std::abs(v - sky.v_fine) < 8.0 ? 0.5 * sky.v_speed + 0.5 * sky.dv : 0.0;
     sky.v_fine = fine;
   }
   else sky.v_fine = v, sky.v_speed = 0.0;
   sky.focus_before = sky.on && pano == sky.pano && !cut ? sky.focus : focus;
-  sky.on = true; sky.pano = pano; sky.rows = rows; sky.heading = heading; sky.focus = focus; sky.v_now = v_now;
+  sky.on = true; sky.pano = pano; sky.rows = rows; sky.heading = heading; sky.focus = focus; sky.v_now = worked ? uint16_t(int16_t(std::lround(v))) : v_now;
 }
 
 bool VideoHost::sky_ready(Sys24Tiles::Sky &out, int side)
