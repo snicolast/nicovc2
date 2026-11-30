@@ -7,8 +7,9 @@
  *   [--image data/program.bin] [--steps N] [--dump FILE]
  *   [--shots DIR FIRST EVERY] [--press FRAME COUNT NAME]... [--aim FRAME X Y]... [--aim2 FRAME X Y]...
  *   [--aim-side SIDES] [--hold ADDR BYTE]... [--layers MASK]
- *   [--debug-jump STAGE AREA WAVE [--invincible]]   (DEBUG: a coin, start, that stage (FILE 1-3)
- *                      and on to that wave, numbered from 1; debug_jump.h)
+ *   [--debug-jump STAGE AREA WAVE [--invincible] [--wave-time N]]   (DEBUG: a coin, start, that
+ *                      stage (FILE 1-3) and on to that wave, numbered from 1; with --wave-time
+ *                      the waves on the way played, their enemies shot from N frames on; debug_jump.h)
  *   [--steady-turns]  (STEADY TURNS, which the window has on: steady_turns.cpp)
  *   [--sky-turn world|game]  (SKY TURN, always on in the window: video_host.h)
  *   [--wav FILE]      (the sound board runs only with --wav or in the window)

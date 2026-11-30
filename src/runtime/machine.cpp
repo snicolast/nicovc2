@@ -181,6 +181,7 @@ int Machine::option(int argc, char **argv, int &i)
   else if (!strcmp(argv[i], "--sky-turn") && i + 1 < argc)   /* world|game: SKY TURN (video_host.h), always on in the window */
     video.sky_world = (sky_turn = strcmp(argv[++i], "game") != 0) != 0;
   else if (!strcmp(argv[i], "--steady-turns")) rt_steady_turns = true;   /* STEADY TURNS (steady_turns.cpp), as in the window */
+  else if (!strcmp(argv[i], "--wave-time") && i + 1 < argc) debug_jump::wave_time = atoi(argv[++i]);   /* with --debug-jump: each wave lasts that many frames (debug_jump.h) */
   else if (!strcmp(argv[i], "--invincible")) invincible = true;   /* with --debug-jump: the lives kept all the game */
   else if (!strcmp(argv[i], "--aim-side") && i + 1 < argc)  /* a wide picture's sides, in screen widths (Model2Board::aim_side) */
     aim_side = strtof(argv[++i], nullptr);
