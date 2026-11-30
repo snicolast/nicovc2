@@ -196,6 +196,7 @@ endif()
 add_library(machine OBJECT
     src/runtime/i960_rt.cpp
     src/runtime/wide_scenery.cpp
+    src/world/world.cpp src/world/view.cpp src/world/m2_model.cpp
     src/runtime/steady_turns.cpp
     src/runtime/debug_jump.cpp
     src/runtime/memory.cpp

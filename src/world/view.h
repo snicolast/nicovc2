@@ -25,6 +25,10 @@ struct SelectOptions
 {
   int reach = -1;          /* only instances this many keys away or nearer (-1: any) */
   bool with_own = false;   /* the instances at the key too (the game draws those itself) */
+  /* alternatives: none against one at the key, and one of the others. Off: all of them (a
+   * picture that keeps the game's own where it shows and the others only where it does not, as
+   * the sides of a wide one, can use another dressing's wider piece there) */
+  bool alternatives = true;
 };
 
 /* The instances to draw at `key`, seen by `camera` (none: all), in rising order */

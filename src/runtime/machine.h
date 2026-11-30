@@ -23,6 +23,8 @@
  *                      out/hud by default. hud_pack.h)
  *   [--world-path FILE] (each frame of a stage: stage, route, stretch, the camera's eye, the
  *                      frame; tools/world_report.py --path draws it on the plan)
+ *   [--world-map [REACH]] (WORLD MAP: the wide sides' scenery from the whole stage's world,
+ *                      within REACH stretches, 6 by default; wide_scenery.cpp)
  *   [--wide-scan FILE] (with --aim-side: the picture made as wide, and its sides measured each
  *                      frame of a stage: holes and pops, wide_scan.h; tools/wide_scan.py)
  *

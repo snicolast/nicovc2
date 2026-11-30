@@ -11,6 +11,7 @@
 #include "sys24_tiles.h"
 #include "wide_hud.h"
 #include "../runtime/memory.h"
+#include "../runtime/i960_rt.h"
 #include "../common/files.h"
 
 bool VideoHost::start(const std::string &datadir, Model2Board &b)
@@ -21,6 +22,7 @@ bool VideoHost::start(const std::string &datadir, Model2Board &b)
   memcpy(texrom.data(), t.data(), std::min(t.size(), texrom.size() * 2));
   polyrom.assign(0x2000000 / 4, 0);                     /* ROM_REGION32_LE 0x2000000 "polygons" */
   memcpy(polyrom.data(), p.data(), std::min(p.size(), polyrom.size() * 4));
+  rt_polygon_rom = polyrom.data(), rt_polygon_words = polyrom.size();   /* WORLD MAP: the models' boxes (wide_scenery.cpp) */
   reset(b);
   return true;
 }

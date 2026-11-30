@@ -80,6 +80,13 @@ inline void rt_gun_shot_x(Ctx &c) { if (rt_gun_wide) c.r[3] = c.r[17]; }
 /* A wide picture: scenery the game leaves out beyond the 4:3 screen (wide_scenery.cpp; the
  * picture's sides in 4:3 screen widths, 0 for none). tools/recomp.py HOOKS call these */
 extern float rt_wide_side;
+/* WORLD MAP (wide_scenery.cpp, src/world/world.h): the extra scenery from the whole stage and
+ * route's world, not the neighbour stretches' lists; within rt_world_reach stretches. It reads
+ * the models' points in the polygon ROM (VideoHost::start sets it) */
+extern bool rt_world_map;
+extern int rt_world_reach;
+extern const uint32_t *rt_polygon_rom;
+extern size_t rt_polygon_words;
 void rt_wide_scenery(Ctx &c);
 void rt_wide_prop_view(Ctx &c);
 void rt_wide_prop_hit(Ctx &c);

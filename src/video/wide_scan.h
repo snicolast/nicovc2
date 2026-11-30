@@ -21,7 +21,7 @@
 #include <cstdio>
 #include <vector>
 
-class Model2Video;
+#include "model2_video.h"
 
 class WideScan
 {
@@ -32,6 +32,12 @@ public:
 
 private:
   FILE *m_out;
-  std::vector<float> m_depth, m_last;   /* nearest 1/z per pixel, 0 none */
+  std::vector<float> m_depth, m_last, m_pred;   /* nearest 1/z per pixel, 0 none: now, the frame before, it seen now */
   int m_w = 0;
+  /* the frame before's scene in the world, its camera and projection (wide_scan.cpp) */
+  struct Tri { float p[3][3]; };
+  struct Fit { float ax = 0, bx = 1, ay = 0, by = 1, k = 1; bool ok = false; };
+  std::vector<Tri> m_world;
+  Model2Video::Camera m_cam;
+  Fit m_fit;
 };

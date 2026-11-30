@@ -317,6 +317,7 @@ struct Model2Video
   void dump_polygons(FILE *f) const;
 
 private:
+  friend class WideScan;   /* (tests: the camera, the scene's corners) */
   std::unique_ptr<raster_state> m_raster;
   std::unique_ptr<geo_state> m_geo;
   std::vector<u32> m_destmap;            /* 512 x 512 */

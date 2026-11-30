@@ -34,7 +34,8 @@ std::vector<int> select(const World &w, int key, const Camera *camera, const Sel
     const Instance &in = w.instances[i];
     if (in.at(key))
     {
-      for (int a : in.alternatives) blocked[size_t(a)] = 1;   /* the game shows that place as it is now */
+      if (options.alternatives)
+        for (int a : in.alternatives) blocked[size_t(a)] = 1;   /* the game shows that place as it is now */
       if (options.with_own) out.push_back(int(i));
       continue;
     }
@@ -48,7 +49,8 @@ std::vector<int> select(const World &w, int key, const Camera *camera, const Sel
   {
     if (blocked[size_t(o.second)]) continue;
     out.push_back(o.second);
-    for (int a : w.instances[size_t(o.second)].alternatives) blocked[size_t(a)] = 1;
+    if (options.alternatives)
+      for (int a : w.instances[size_t(o.second)].alternatives) blocked[size_t(a)] = 1;
   }
   std::sort(out.begin(), out.end());
   return out;

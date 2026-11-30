@@ -13,6 +13,7 @@
 #include "game_outputs.h"
 #include "debug_jump.h"
 #include "memory.h"
+#include "i960_rt.h"
 
 std::string SdlFront::find_dir(const char *name)
 {
@@ -48,6 +49,8 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
   else fe.settings.look[0] = FrontendSettings::Look::arcade(), fe.settings.look[0].scale_3d = 0;   /* the cabinet's picture, as the tests expect */
   if (one_mouse) fe.settings.mice = false;
   fe.show_debug = debug_menu || fe.settings.debug_menu;          /* DEBUG: hidden for players */
+  rt_world_map = fe.settings.world_map || getenv("VC2_WORLD_MAP") != nullptr;   /* WORLD MAP (tests, wide_scenery.cpp) */
+  if (const char *r = getenv("VC2_WORLD_REACH")) rt_world_reach = atoi(r);
   if (scale_3d >= 0) fe.settings.cur().scale_3d = scale_3d;
   if (aspect >= 0) fe.settings.cur().aspect = aspect;
   if (hd_hud >= 0) fe.settings.cur().hd_hud = hd_hud != 0;

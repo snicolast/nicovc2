@@ -112,6 +112,8 @@ static void alternatives()
   check(has(s, open) && has(s, room) && !has(s, shut), "with_own: the game's ones too; reach 0: no others");
   s = select(w, 5, nullptr, {1, false});
   check(has(s, open) && !has(s, shut), "reach 1: the door 1 away, not the one 4 away");
+  s = select(w, 1, nullptr, {-1, false, false});
+  check(has(s, open) && has(s, nudged) && !has(s, shut), "alternatives off: all the others, the game's own still out");
 }
 
 static void chains()
