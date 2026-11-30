@@ -520,8 +520,8 @@ std::vector<Frontend::Item> Frontend::items() const {
                               : L"Every mouse and light gun Windows sees and what each one does; fire player 1's gun and then player 2's to keep them as those players' guns",
              mice_available && settings.mice},
             {OPT_EDGE_RELOAD, L"EDGE RELOAD", on_off(settings.edge_reload),
-             settings.edge_reload ? L"A shot at the very edge of the picture reloads, as a light gun pointed off the screen.  The right button always reloads"
-                                  : L"A shot at the edge of the picture is a shot.  Only the right button (or a gun's reload button) reloads"},
+             settings.edge_reload ? L"A shot at the very edge of the picture reloads, as a light gun pointed off the screen.  The right or middle button always reloads"
+                                  : L"A shot at the edge of the picture is a shot.  Only the right or middle button (or a gun's reload button) reloads"},
             {OPT_CROSSHAIR, L"CROSSHAIRS", on_off(settings.crosshair),
              settings.crosshair ? L"A sight shows where each gun aims" : L"No sights on the picture, as with the cabinet's light guns"},
             // (as Lost World's): the players' own pictures, crosshair.png and crosshair_p2.png beside the game

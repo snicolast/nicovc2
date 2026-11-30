@@ -3,7 +3,7 @@
  * gun (raw_mice.h), into the board's trigger and gun inputs; and the sights drawn for the guns
  * that have no system pointer. Whose each device is comes from PlayerSlots.
  *
- *   mouse        left button: trigger, right button: shot off screen = reload
+ *   mouse        left button: trigger, right or middle button: shot off screen = reload
  *   gamepads     left stick or pad moves the sight, A or right trigger shoots, B or left trigger
  *                reloads, Start is credit and start (without the menu: start, Back the coin)
  *   player 2     the arrows, right Ctrl shoots, right Shift reloads */

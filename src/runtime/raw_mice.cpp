@@ -120,7 +120,7 @@ std::vector<RawMice::Device> RawMice::devices()
     Device o;
     o.path = m.path; o.name = m.name; o.absolute = m.absolute; o.has_pos = m.have_pos;
     o.x = float(m.x - a.left) / aw; o.y = float(m.y - a.top) / ah;
-    o.trigger = m.left; o.reload = m.right; o.presses = m.presses; o.last_input = m.last_input;
+    o.trigger = m.left; o.reload = m.right || m.middle; o.presses = m.presses; o.last_input = m.last_input;
     o.player = i == owner[0] ? 0 : i == owner[1] ? 1 : -1;
     out.push_back(o);
   }
@@ -184,6 +184,10 @@ void RawMice::input(HRAWINPUT handle)
   if (b & RI_MOUSE_LEFT_BUTTON_UP) m.left = false;
   if (b & RI_MOUSE_RIGHT_BUTTON_DOWN) m.right = true;
   if (b & RI_MOUSE_RIGHT_BUTTON_UP) m.right = false;
+  /* the middle button reloads too: some light guns (RS3 Reaper reversed) send their thumb
+   * button as the middle one (issue #58) */
+  if (b & RI_MOUSE_MIDDLE_BUTTON_DOWN) m.middle = true;
+  if (b & RI_MOUSE_MIDDLE_BUTTON_UP) m.middle = false;
   if (!(b & RI_MOUSE_LEFT_BUTTON_DOWN)) return;         /* only the trigger joins, as in Lost World */
   const int first = owner[0] >= 0 ? owner[0] : last_clicked;   /* player 1's gun picked in GUN TEST, or the one it played with */
   if (owner[1] < 0 && join_allowed && first >= 0 && i != first)
@@ -214,7 +218,7 @@ RawMice::Gun RawMice::gun(int player)
   const RECT a = area();
   g.x = float(m.x - a.left) / float(std::max(a.right - a.left, 1L));
   g.y = float(m.y - a.top) / float(std::max(a.bottom - a.top, 1L));
-  g.trigger = m.left; g.reload = m.right; g.clicked = m.clicked;
+  g.trigger = m.left; g.reload = m.right || m.middle; g.clicked = m.clicked;
   m.clicked = false;
   return g;
 }

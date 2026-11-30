@@ -37,7 +37,7 @@ card's clock; `+`/`-` change the output gain (4 by default: the board's own leve
 
 ### Keys and mouse
 
-The mouse is the gun of player 1 (left button: trigger, right button: shot off screen to
+The mouse is the gun of player 1 (left button: trigger, right or middle button: shot off screen to
 reload); 5/6 coins, 1/2 start, F2 test, 9 service, Tab fast forward, F11 full screen, F9 a
 snapshot to play back ([picture](video.md#f9-snapshots-srcvideosnapshot)), Esc the pause menu. Player 2 also has the keyboard (arrows, right Ctrl, right Shift); its sight is drawn
 on the front planes. The mouse's pointer is the same sight as the drawn ones, at the picture's
