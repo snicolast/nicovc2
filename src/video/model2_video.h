@@ -12,13 +12,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <memory>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include "../common/screen.h"
 #include "../scene/board.h"
 #include "../scene/draw_list.h"
+#include "../scene/gpu.h"
 #include "../scene/mesh.h"
 #include "hud_pack.h"
 
@@ -60,7 +63,7 @@ struct Model2Video
    * it was kept as one that showed beside it (else it waits for the judgement) and whether the
    * game's own list had it the frame before; where its own polygons end (`last`, the copies
    * after) and its viewports before the cut (m_extra_saved from `saved`) */
-  struct Judged { uint32_t id; u32 first, end; float left43, right43; bool kept, own; u32 last = 0, saved = 0; };
+  struct Judged { uint32_t id; u32 first, end; float left43, right43; bool kept, own; u32 last = 0, saved = 0; size_t instance = 0; };
   std::vector<Judged> m_extra_judged;
   /* the viewports' left and right of the judged objects' polygons before they were cut to the
    * sides (Judged::saved on), for one that fills the game's own gap (judge_aside) */
@@ -316,6 +319,28 @@ struct Model2Video
   /* t below 1 (MOTION SMOOTH): each polygon also drawn in the previous list is placed that much
    * of the way from where it was there to where it is now (its corners, clipped again) */
   void export_polygons(std::vector<GpuVertex> &out, float t = 1.f) const;
+  /* SCENE DRAWN (src/scene/gpu.h; the tests' VC2_SCENE=draw): the list for a GPU that places and
+   * lights the models itself. m_scene_draw: each object's faces are found or made (m_gpu_faces,
+   * which only grows: the renderer takes what is new) while the list is parsed; export_scene
+   * gives the picture's objects in the list's order, and what the vertex shader needs beside
+   * them. The board's path still makes its polygons: the windows' roles, the HUD's boxes and
+   * the wide screen's side scenery are judged from them (while both paths are there) */
+  bool m_scene_draw = false;
+  struct ScenePicture
+  {
+    std::vector<scene::GpuInstance> instances;
+    /* 4 floats each: FRAME_HEAD of the picture's own (export_scene), then each light setup's 32
+     * shades (diffuse, ambient, specular scale, specular control) and 32 detail factors */
+    std::vector<float> frame;
+    /* the 1024 colours of the polygons, the rasterizer's detail table (0x8000 bytes), then the
+     * HD HUD's textures of this picture, 2 words each: texture header words 0 | 2 << 16, entry */
+    std::vector<uint32_t> tables;
+    uint64_t faces = 0;        /* of all its objects */
+    uint32_t left_out = 0;     /* objects it cannot draw (a model in the board's RAM) */
+    static constexpr size_t FRAME_HEAD = 8, SETUP = 40, COLORS = 1024, DETAIL = 0x2000;
+  };
+  const std::vector<scene::GpuFace> &scene_faces() const { return m_gpu_faces; }
+  void export_scene(ScenePicture &out) const;
   /* SEAMS: the corners of two pieces of scenery that nearly meet, joined (model2_video.cpp);
    * m_close_cracks off: as the game places them. m_cracks_closed: pairs joined, for tests */
   void close_cracks(std::vector<GpuVertex> &out) const;
@@ -428,6 +453,23 @@ private:
     uint64_t other_looks = 0;             /* objects of a model seen with other ones since */
   } m_scene_check;
   std::vector<u32> *m_push_log = nullptr;   /* the words handed to the rasterizer, kept while an object is parsed */
+  /* SCENE DRAWN: what export_scene needs of each object beside its instance (m_scene.instances'
+   * order): its faces in m_gpu_faces, STEADY LIGHT's second light, and what the wide screen's
+   * side scenery came to (keep_if_aside, judge_aside) */
+  struct SceneMore
+  {
+    u32 first_face = 0, faces = 0;
+    float flash[4] = {0.f, 0.f, 0.f, 0.f};
+    enum : u8 { WHOLE, OUT, SIDES } aside = WHOLE;
+  };
+  std::vector<SceneMore> m_scene_more;
+  std::vector<scene::GpuFace> m_gpu_faces;
+  /* a model painted from two addresses (and, when one is in the RAM, with what words) */
+  std::map<std::tuple<u32, u32, u32, uint64_t>, std::array<u32, 2>> m_gpu_looks;
+  void scene_faces_for(const scene::Instance &in, SceneMore &more);
+  /* the scene's window (most polygons), and the HUD's with the boxes around its revolvers
+   * (m_hud_texture; x0 y0 x1 y1, board pixels; -1: none) */
+  void picture_windows(int &scene_window, int &hud_window, float box[2][4]) const;
   void scene_check(const scene::Instance &in, bool relit);
 public:
   void scene_report() const;

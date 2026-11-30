@@ -14,6 +14,8 @@
 #include "debug_jump.h"
 #include "memory.h"
 
+static bool scene_drawn();
+
 std::string SdlFront::find_dir(const char *name)
 {
   const char *base = SDL_GetBasePath();
@@ -146,6 +148,7 @@ void SdlFront::apply_settings()
     vk.soft_edges = !check.on && g.cutouts;                                              /* SMOOTH CUTOUTS */
     if (const char *w = getenv("VC2_EDGE_WIDTH")) vk.edge_width = float(atof(w));       /* (tests: the outline's width in pixels) */
     vk.real_depth = !check.on;                                                           /* REAL DEPTH: each pixel's own depth (the board's order for the comparison) */
+    vk.scene_draw = scene_drawn();                                                       /* SCENE DRAWN (tests) */
     vk.sun_shadows = sun && g.shadows;                                                   /* SUN SHADOWS */
     vk.hdr = !check.on && g.hdr;                                                         /* HDR LIGHTING */
     static constexpr float BLOOM_LEVELS[4] = {0.f, 0.5f, 1.f, 1.6f};                     /* BLOOM: OFF, LOW, MEDIUM, HIGH */
@@ -588,8 +591,18 @@ bool SdlFront::holds_start(const VideoHost &v, bool fresh)
   return hold;
 }
 
+/* SCENE DRAWN (vk_renderer.h), for the tests: VC2_SCENE=draw. Off otherwise: the picture is the
+ * one made from the polygons the CPU places */
+static bool scene_drawn()
+{
+  static const char *const mode = getenv("VC2_SCENE");
+  static const bool on = mode && !strcmp(mode, "draw");
+  return on;
+}
+
 void SdlFront::game_options(VideoHost &v)
 {
+  v.video->m_scene_draw = win.use_gpu && scene_drawn();
   v.no_flash = !fe.settings.cur().shot_flash;     /* SHOT FLASH */
   v.video->m_sun.on = sun;                       /* SUN, for the lists from now on */
   v.video->m_steady_light = !fe.settings.running && !check.on;   /* STEADY LIGHT: PC EDITION's */
@@ -1077,7 +1090,7 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
   if (painter_failed.load()) { park(); printf("Vulkan stopped working\n"); quit = true; return; }
   if (need_sync.load()) sync_until_ready = true;
   const bool seen_alone = win.use_gpu && !fe.active() && !overlay_shown && !loading() && backdrop_mode() < 0 && !check.on;
-  bool threaded = seen_alone && !never_painter && !sync_until_ready &&
+  bool threaded = seen_alone && !never_painter && !sync_until_ready && !scene_drawn() &&
                   (test_painter ? !turbo : interp_on && !shot_t && !replaying);
   const uint64_t pictures_before = pictures.load();
   uint64_t picture_took = 0;

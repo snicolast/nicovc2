@@ -2056,8 +2056,11 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 		in.setup = u32(m_scene.setups.size() - 1);
 		in.mode = u8(geo.mode & 3), in.window = u8(raster->cur_window), in.center = u8(raster->center_sel), in.reverse = raster->reverse != 0;
 		in.depth_adjust = raster->z_adjust;
+		in.depth_before = raster->polygon_z;
 		in.tag = m_side_scenery ? (m_extra_id ? m_extra_id : screen::EXTRA_ID) : 0;
 		in.first_polygon = raster->poly_list_index;
+		SceneMore &more = m_scene_more.emplace_back();
+		if (m_scene_draw) scene_faces_for(in, more);
 	}
 	if (m_scene_check.on) m_scene_check.words.clear(), m_push_log = &m_scene_check.words;
 
@@ -2098,6 +2101,7 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 	const bool world = std::fabs(geo.light.x - 0.5774f) < 0.01f && std::fabs(geo.light.y + 0.5774f) < 0.01f && std::fabs(geo.light.pz - 0.5774f) < 0.01f;
 	m_flash_on = m_steady_light && !world && (geo.light.x != 0.f || geo.light.y != 0.f || geo.light.pz != 0.f);
 	if (m_flash_on) m_flash_light = geo.light, geo.light.x = 0.5774f, geo.light.y = -0.5774f, geo.light.pz = 0.5774f;
+	if (m_flash_on) { float *f = m_scene_more[scene_at].flash; f[0] = m_flash_light.x, f[1] = m_flash_light.y, f[2] = m_flash_light.pz, f[3] = 1.f; }   /* SCENE DRAWN */
 	/* SUN: the world's light (the game's, the same in every stage) replaced by the sun's */
 	float (&ambient)[32] = m_game_ambient;
 	const bool sun = m_sun_ready && (world || m_flash_on);
@@ -2182,6 +2186,7 @@ void Model2Video::keep_if_aside(u32 first)
 	m_casters_id = id, m_casters_was_own = was_own;
 	const auto leave_out = [&] {
 		m_extra_left++;
+		if (!m_scene_more.empty()) m_scene_more.back().aside = SceneMore::OUT;   /* SCENE DRAWN */
 		keep_casters_aside(false);
 		for (u32 i = raster->poly_list_index; i-- > first;)
 		{
@@ -2238,6 +2243,8 @@ void Model2Video::keep_if_aside(u32 first)
 	{
 		if (aside) m_extra_sides++, m_extra_shown[id] = m_extra_list;
 		m_extra_judged.push_back({id, first, 0, float(raster->poly_list[first].viewport[0] + m_wide), float(raster->poly_list[first].viewport[2] - m_wide), aside, was_own});
+		m_extra_judged.back().instance = m_scene_more.size() - 1;   /* SCENE DRAWN: no pixel of it on the 4:3 screen */
+		if (!m_scene_more.empty()) m_scene_more.back().aside = SceneMore::SIDES;
 		const u32 last = raster->poly_list_index;
 		m_extra_judged.back().last = last, m_extra_judged.back().saved = u32(m_extra_saved.size());
 		for (u32 i = first; i < last; i++)
@@ -2417,6 +2424,7 @@ void Model2Video::judge_aside()
 			if (points && twins * 2 < points)
 			{
 				m_extra_filled++;
+				if (j.instance < m_scene_more.size()) m_scene_more[j.instance].aside = SceneMore::WHOLE;   /* SCENE DRAWN */
 				for (u32 i = j.first; i < std::min(j.last, n); i++)
 				{
 					polygon &p = raster->poly_list[i];
@@ -2463,6 +2471,7 @@ void Model2Video::judge_aside()
 		}
 		m_extra_left++;
 		if (!refuse && m_dressing) m_extra_dressed_out[j.id] = m_dressing;
+		if (j.instance < m_scene_more.size()) m_scene_more[j.instance].aside = SceneMore::OUT;   /* SCENE DRAWN */
 		for (u32 i = j.first; i < std::min(j.end, n); i++)
 		{
 			polygon &p = raster->poly_list[i];
@@ -3175,7 +3184,7 @@ void Model2Video::geo_parse()
 	}
 	for (auto i = m_extra_dressed_out.begin(); i != m_extra_dressed_out.end();)
 		i = i->second != m_dressing ? m_extra_dressed_out.erase(i) : std::next(i);
-	m_scene.clear();   /* SCENE */
+	m_scene.clear(), m_scene_more.clear();   /* SCENE */
 	scene_window();
 	std::memcpy(m_sun_focus_was, m_sun_focus, sizeof m_sun_focus);   /* SUN shadows: the previous list's focus, for the pictures between */
 	/* SUN shadows: the previous list's casters, for the pictures between */
@@ -3918,25 +3927,20 @@ void Model2Video::dump_polygons(FILE *f) const
 
 /* Same walk as rasterize(), same arithmetic as model2_3d_project() and model2_3d_render(),
  * without touching the list. Translucent untextured polygons draw nothing and are left out. */
-void Model2Video::export_polygons(std::vector<GpuVertex> &out, float t) const
+/* the HUD's window, and around the polygons with m_hud_texture on each side of the middle
+ * (the revolvers) the box whose polygons move: the shots' marks in the same window stay
+ * where the guns hit. HDR LIGHTING and BLOOM: the scene's window, the one with most polygons
+ * (the lock-on sights and the revolvers have their own) */
+void Model2Video::picture_windows(int &scene_window, int &hud_window, float box[2][4]) const
 {
-  out.clear();
-  const_cast<Model2Video *>(this)->interpolated = 0;
   const raster_state *raster = m_raster.get();
-  if (raster->poly_list_index == 0) return;
-  /* the HUD's window, and around the polygons with m_hud_texture on each side of the middle
-   * (the revolvers) the box whose polygons move: the shots' marks in the same window stay
-   * where the guns hit */
-  /* HDR LIGHTING and BLOOM: the scene's window, the one with most polygons (the lock-on sights
-   * and the revolvers have their own) */
-  int scene_window = 0;
   {
     u32 count[256] = {};
     for (u32 i = 0; i < raster->poly_list_index; i++) count[raster->poly_list[i].window]++;
     scene_window = int(std::max_element(count, count + 256) - count);
   }
-  int hud_window = -1;
-  float box[2][4] = {{1e9f, 1e9f, -1e9f, -1e9f}, {1e9f, 1e9f, -1e9f, -1e9f}};   /* x0 y0 x1 y1, board pixels */
+  hud_window = -1;
+  for (int s = 0; s < 2; s++) box[s][0] = box[s][1] = 1e9f, box[s][2] = box[s][3] = -1e9f;   /* x0 y0 x1 y1, board pixels */
   if (m_hud_shift > 0 && m_wide > 0)
     for (u32 i = 0; i < raster->poly_list_index; i++)
     {
@@ -3954,6 +3958,122 @@ void Model2Video::export_polygons(std::vector<GpuVertex> &out, float t) const
       to[0] = std::min(to[0], b[0] - 16); to[1] = std::min(to[1], b[1] - 16);
       to[2] = std::max(to[2], b[2] + 16); to[3] = std::max(to[3], b[3] + 16);
     }
+}
+
+/* SCENE DRAWN: the object's faces for the GPU, made the first time a model is painted from these
+ * two addresses (most are in the texture ROM: once and for all; with one in the rasterizer's
+ * RAM, once for each set of words found there) */
+void Model2Video::scene_faces_for(const scene::Instance &in, SceneMore &more)
+{
+  if (!in.in_rom()) return;
+  const raster_state *raster = m_raster.get();
+  const scene::Mesh &mesh = m_meshes.get(in.model & m_geo->polygon_rom_mask);
+  scene::TextureWords words;
+  words.rom = raster->texture_rom, words.rom_mask = raster->texture_rom_mask, words.ram = raster->texture_ram;
+  const bool in_ram = ((in.texture_points | in.texture_headers) & 0x800000) != 0;
+  const uint64_t hash = in_ram ? scene::texture_words_hash(mesh, in.links, in.texture_points, in.texture_headers, words) : 0;
+  const auto found = m_gpu_looks.try_emplace(std::make_tuple(in.model, in.texture_points, in.texture_headers, hash));
+  if (found.second)
+  {
+    const size_t first = m_gpu_faces.size();
+    scene::gpu_faces(mesh, in.links, in.texture_points, in.texture_headers, words, m_gpu_faces);
+    found.first->second = {u32(first), u32(m_gpu_faces.size() - first)};
+  }
+  more.first_face = found.first->second[0], more.faces = found.first->second[1];
+}
+
+void Model2Video::export_scene(ScenePicture &out) const
+{
+  using scene::GpuInstance;
+  const raster_state *raster = m_raster.get();
+  out.instances.clear(), out.faces = 0, out.left_out = 0;
+  int scene_window = 0, hud_window = -1;
+  float box[2][4];
+  picture_windows(scene_window, hud_window, box);
+  const int wide = m_wide, across = WIDTH + 2 * wide;
+
+  /* the picture's own numbers, then the light setups */
+  out.frame.assign((ScenePicture::FRAME_HEAD + ScenePicture::SETUP * m_scene.setups.size()) * 4, 0.f);
+  float *head = out.frame.data();
+  head[0] = float(WIDTH) / float(across), head[1] = float(wide), head[2] = m_hud_shift > 0 && wide > 0 ? float(m_hud_shift) : 0.f;
+  head[3] = float(raster->master_z_clip);
+  head[4] = 0.f, head[5] = 1.f, head[6] = 0.f, head[7] = COCKPIT;   /* REAL DEPTH: the world's up as the camera sees it */
+  if (m_workram)
+  {
+    const float a = float(m_pitch_kept) * (2.f * 3.14159265f / 65536.f);
+    head[5] = std::cos(a), head[6] = std::sin(a);
+  }
+  std::copy(box[0], box[0] + 4, head + 8), std::copy(box[1], box[1] + 4, head + 12);
+  head[17] = float(m_crtc_xoffset), head[18] = float(HEIGHT + m_crtc_yoffset);
+  for (size_t i = 0; i < m_scene.setups.size(); i++)
+  {
+    const scene::Setup &setup = m_scene.setups[i];
+    float *to = out.frame.data() + (ScenePicture::FRAME_HEAD + ScenePicture::SETUP * i) * 4;
+    for (int k = 0; k < 32; k++, to += 4)
+      to[0] = setup.shade[k].diffuse, to[1] = setup.shade[k].ambient, to[2] = setup.shade[k].specular_scale, to[3] = float(setup.shade[k].specular_control);
+    std::copy(setup.lod, setup.lod + 32, to);
+  }
+
+  out.tables.assign(ScenePicture::COLORS + ScenePicture::DETAIL, 0u);
+  for (size_t i = 0; i < ScenePicture::COLORS; i++) out.tables[i] = m_palram[0x1000 + i];
+  std::memcpy(out.tables.data() + ScenePicture::COLORS, raster->log_ram, sizeof raster->log_ram);
+  const size_t hud_at = out.tables.size();
+
+  for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
+  {
+    const scene::Instance &in = m_scene.instances[i];
+    const SceneMore &more = m_scene_more[i];
+    if (!in.in_rom()) { out.left_out++; continue; }
+    if (!more.faces || more.aside == SceneMore::OUT || in.window >= m_scene.windows.size()) continue;
+    const scene::Window &w = m_scene.windows[in.window];
+    GpuInstance &g = out.instances.emplace_back();
+    float lod = in.lod, normal_scale = 1.f;
+    for (int k = 0; k < 12; k++) g.matrix[k / 3][k % 3] = in.scale != 1.f ? in.matrix[k] * in.scale : in.matrix[k];
+    if (in.scale != 1.f) lod /= in.scale, normal_scale = 1.f / in.scale;
+    g.matrix[0][3] = in.focus[0], g.matrix[1][3] = in.focus[1], g.matrix[2][3] = lod, g.matrix[3][3] = normal_scale;
+    g.light[0] = in.light[0], g.light[1] = in.light[1], g.light[2] = in.light[2], g.light[3] = in.depth_before;
+    std::copy(more.flash, more.flash + 4, g.flash);
+    g.first_face = int32_t(more.first_face), g.faces = int32_t(more.faces), g.setup = int32_t(in.setup), g.mode = in.mode;
+    g.rank = int32_t(raster->cur_window) - int32_t(in.window);
+    g.flags = (int(in.window) == scene_window ? GpuInstance::SCENE_WINDOW : 0) | (int(in.window) == hud_window ? GpuInstance::HUD_WINDOW : 0);
+    g.depth_adjust = in.depth_adjust, g.pad0 = 0;
+    /* its window on the picture: the pixels whose centres the board's clipping keeps */
+    g.viewport[0] = std::max(w.viewport[0] + m_xoffs + wide, 0), g.viewport[1] = std::min(w.viewport[2] + m_xoffs + wide - 1, across - 1);
+    g.viewport[2] = std::max((HEIGHT - w.viewport[3]) + m_yoffs, 0), g.viewport[3] = std::min((HEIGHT - w.viewport[1]) + m_yoffs - 1, HEIGHT - 1);
+    g.centre[0] = float(wide + m_crtc_xoffset + w.center[in.center & 3][0]), g.centre[1] = float((HEIGHT - w.center[in.center & 3][1]) + m_crtc_yoffset);
+    const float *vf = sun_focus(in.window);
+    g.view_focus[0] = vf[0], g.view_focus[1] = vf[1];
+    g.band[0] = 0, g.band[1] = -1;
+    if (more.aside == SceneMore::SIDES) g.band[0] = w.viewport[0] + m_xoffs + 2 * wide, g.band[1] = w.viewport[2] + m_xoffs;
+    g.pad1[0] = g.pad1[1] = 0;
+    out.faces += more.faces;
+    /* HD HUD: the textures of its faces the pack replaces */
+    if (m_hud_pack)
+      for (u32 f = more.first_face; f < more.first_face + more.faces; f++)
+      {
+        const scene::GpuFace &face = m_gpu_faces[f];
+        if (!(face.header[0] & 0x4000)) continue;
+        const u32 entry = m_hud_pack->texture(u16(face.header[0]), u16(face.header[2]));
+        if (!entry) continue;
+        const u32 key = u32(face.header[0]) | u32(face.header[2]) << 16;
+        bool known = false;
+        for (size_t k = hud_at; k < out.tables.size() && !known; k += 2) known = out.tables[k] == key;
+        if (!known) out.tables.push_back(key), out.tables.push_back(entry);
+      }
+  }
+  out.frame[16] = float((out.tables.size() - hud_at) / 2);
+}
+
+void Model2Video::export_polygons(std::vector<GpuVertex> &out, float t) const
+{
+  out.clear();
+  const_cast<Model2Video *>(this)->interpolated = 0;
+  const raster_state *raster = m_raster.get();
+  if (raster->poly_list_index == 0) return;
+  /* the scene's window and the HUD's, with the boxes whose polygons move (picture_windows) */
+  int scene_window = 0, hud_window = -1;
+  float box[2][4];
+  picture_windows(scene_window, hud_window, box);
   /* MOTION SMOOTH: the camera's turn since the previous list, and the objects that turned on their own */
   const FrameMotion::Turns turns = t < 1.f ? m_motion->turns(raster->poly_list, raster->poly_list_index) : FrameMotion::Turns();
   /* REAL DEPTH: the world's up as the camera sees it (its pitch in the RAM) */

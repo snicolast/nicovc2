@@ -135,6 +135,20 @@ foreach(name poly.vert poly.frag shadow.vert shadow.frag join.vert join.frag ove
         COMMENT "Shader ${name}")
     list(APPEND SHADER_HEADERS ${out})
 endforeach()
+# SCENE DRAWN: its vertex shader, and poly.frag again for it (SCENE_DRAWN 1) and for its nearest depth (SCENE_DRAWN 2)
+foreach(variant "scene.vert;scene.vert;-DSCENE_DRAWN=1" "scene.frag;poly.frag;-DSCENE_DRAWN=1" "scene_near.frag;poly.frag;-DSCENE_DRAWN=2")
+    list(GET variant 0 name)
+    list(GET variant 1 source)
+    list(GET variant 2 define)
+    string(REPLACE "." "_" var ${name})
+    set(out ${SHADER_OUT}/${name}.h)
+    add_custom_command(OUTPUT ${out}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_OUT}
+        COMMAND ${GLSLANG} -V --target-env vulkan1.3 ${define} --vn spv_${var} -o ${out} ${SHADER_DIR}/${source}
+        DEPENDS ${SHADER_DIR}/${source} ${GLSLANG_TARGET}
+        COMMENT "Shader ${name}")
+    list(APPEND SHADER_HEADERS ${out})
+endforeach()
 add_custom_target(shaders DEPENDS ${SHADER_HEADERS})
 
 # SDL3 (window, input, sound output), built from its source on every system
@@ -208,6 +222,7 @@ add_library(machine OBJECT
     src/video/hud_pack.cpp
     src/scene/mesh.cpp
     src/scene/board.cpp
+    src/scene/gpu.cpp
     ${TGP_GEN}
     ${GEN_SOURCES}
 )
@@ -230,7 +245,7 @@ set(VC2_OWN_SOURCES
     src/runtime/main_game.cpp src/runtime/main_headless.cpp ${VC2_MACHINE_SOURCES} ${VC2_WINDOW_SOURCES}
     src/runtime/i960_rt.cpp src/runtime/wide_scenery.cpp src/runtime/steady_turns.cpp src/runtime/debug_jump.cpp src/runtime/memory.cpp src/runtime/model2_board.cpp
     src/runtime/model2_tgp.cpp src/video/frame_motion.cpp src/video/sys24_tiles.cpp src/video/hud_pack.cpp src/audio/sound_board.cpp
-    src/scene/mesh.cpp src/scene/board.cpp
+    src/scene/mesh.cpp src/scene/board.cpp src/scene/gpu.cpp
     src/ui/frontend.cpp src/ui/splash_video.cpp src/ui/menu_music.cpp
     tests/menu_shots.cpp tests/sound_jukebox.cpp tests/eeprom_test.cpp tests/player_slots_test.cpp tests/i960_ref/harness.cpp
     tests/settings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp tests/scene_test.cpp
@@ -346,7 +361,7 @@ if(VC2_TESTS)
     target_include_directories(snapshot_test PRIVATE src/video)
     add_test(NAME snapshot COMMAND snapshot_test)
     # SCENE: a model's strip as a mesh, and the board's words from a mesh and an instance (no ROM)
-    add_executable(scene_test tests/scene_test.cpp src/scene/mesh.cpp src/scene/board.cpp)
+    add_executable(scene_test tests/scene_test.cpp src/scene/mesh.cpp src/scene/board.cpp src/scene/gpu.cpp)
     add_test(NAME scene COMMAND scene_test)
 
     # the recompiled program against the interpreter, from the reset

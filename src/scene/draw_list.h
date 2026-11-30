@@ -55,6 +55,7 @@ struct Instance
   uint8_t center = 0;            /* which of the window's centres */
   bool reverse = false;
   int32_t depth_adjust = 0;      /* the board's sort setting (zsort mode) */
+  float depth_before = 0.f;      /* the sort depth of the last polygon before it: one of its own may take it ("as the polygon before") */
   uint32_t tag = 0;              /* the game's own word for it; VC2: 0 the game's list, else the wide screen's side scenery */
   uint32_t first_polygon = 0, polygons = 0;   /* what the board's path made of it (while both paths are there) */
 

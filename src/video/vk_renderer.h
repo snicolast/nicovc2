@@ -237,6 +237,33 @@ struct VkRenderer
   bool have_3d = false;
   bool pending_3d = false;                         /* a list waits in the buffers to be drawn */
 
+  /* SCENE DRAWN (src/scene/gpu.h; the tests' VC2_SCENE=draw sets scene_draw): the 3D picture
+   * from the models' faces, kept on the card, and each list's objects, placed and lit by
+   * shaders/scene.vert; poly.frag paints them as it does the polygons the CPU places. One draw an
+   * object, in the list's order: the board's order is their depth (scene.vert, f_key), and with
+   * equal depths the later one takes the pixel. Not yet in it: MOTION SMOOTH's pictures between
+   * two lists, STEADY COCKPIT, SUN and its shadows, SEAMS, SMOOTH CUTOUTS' blended edges */
+  bool scene_draw = false;
+  bool scene_now = false;                          /* the list taken by draw_3d is drawn so */
+  Model2Video::ScenePicture scene;
+  enum { SCENE_FACES, SCENE_INSTANCES, SCENE_FRAME, SCENE_TABLES, SCENE_BUFFERS };
+  Buffer scene_buffer[SCENE_BUFFERS];
+  size_t scene_faces_up = 0;                       /* the faces already in their buffer */
+  bool scene_checkered = false;                    /* (ALPHA BLENDING: the picture may have checkered faces) */
+  VkDescriptorSetLayout scene_set_layout = VK_NULL_HANDLE;
+  VkDescriptorSet scene_set = VK_NULL_HANDLE;
+  VkPipelineLayout scene_layout = VK_NULL_HANDLE;
+  enum { SCENE_PICTURE, SCENE_CHECKER_DEPTH, SCENE_CHECKER_BLEND, SCENE_NEAR, SCENE_PIPELINES };
+  VkPipeline scene_pipeline[SCENE_PIPELINES] = {};
+  bool make_scene_layout();
+  bool make_scene_pipelines();
+  /* `bytes` at `from` into one of the scene's buffers from `at` on, made again larger when they do not fit (its first `keep` bytes kept) */
+  bool scene_upload(int which, const void *from, size_t bytes, size_t at = 0, size_t keep = 0);
+  bool draw_scene(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, bool again);
+  void stage_sheets(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma);
+  /* every object of the scene's picture with one of its pipelines */
+  void record_scene(int pipeline, const float *push);
+
   static bool ok(VkResult r, const char *what);
 
   /* ---- memory, images, buffers ---- */
