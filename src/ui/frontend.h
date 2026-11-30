@@ -77,6 +77,7 @@ struct FrontendSettings {
     int effects = 10;          // EFFECTS: 0..10, the effects' and voices' part of VOLUME
     bool mice = true;          // SECOND MOUSE: a second mouse or light gun is player 2's gun (Windows)
     bool gun_outputs = false;  // GUN OUTPUTS: the recoil and the rest for the guns' force-feedback programs (TCP 8000, runtime/game_outputs.h)
+    int language = 0;          // LANGUAGE: the game's texts, 0 ENGLISH (the export version's), 1 JAPANESE (the board's own, COUNTRY JPN); runtime/game_state.h
     bool edge_reload = true;   // EDGE RELOAD: a shot at the picture's very edge (or beside the window) reloads, as a light gun's off the screen (false: only reload buttons)
     bool crosshair = true;     // CROSSHAIRS: the sights drawn on the picture and the pointer over it
     int crosshair_style = 1;   // CROSSHAIR STYLE: 0 the drawn sights, 1 the players' own pictures when there are (runtime/crosshairs.h)
@@ -224,6 +225,7 @@ private:
         OPT_SUN, OPT_SHADOWS, OPT_HDR, OPT_AO, OPT_BLOOM, OPT_RT, OPT_REFLECT, OPT_HUD, OPT_FLASH, OPT_ALPHA, OPT_CUTOUTS, OPT_MOTION,
         OPT_VOLUME, OPT_MUSIC, OPT_EFFECTS,
         OPT_CONNECTED, OPT_PAD_PLAYER, OPT_MICE, OPT_GUN_TEST, OPT_EDGE_RELOAD, OPT_CROSSHAIR, OPT_CROSS_STYLE, OPT_CROSS_P1, OPT_CROSS_P2, OPT_PAD_SPEED, OPT_GUN_OUTPUTS,
+        OPT_LANGUAGE,
     };
     struct Item {
         Id id;
@@ -376,8 +378,8 @@ private:
     bool wrap_ = false;
     // Settings sections (OPTION_TABS in frontend.cpp says where each option
     // goes), shown as a column at the left of the settings page
-    enum { EXPERIENCE_TAB, DISPLAY_TAB, GRAPHICS_TAB, AUDIO_TAB, CONTROLS_TAB };
-    static constexpr int TAB_COUNT = 5;
+    enum { EXPERIENCE_TAB, DISPLAY_TAB, GRAPHICS_TAB, AUDIO_TAB, CONTROLS_TAB, GAME_TAB };
+    static constexpr int TAB_COUNT = 6;
     static const wchar_t* const TAB_NAMES[TAB_COUNT];
     static int tab_of(Id id);
     struct OptionTab {

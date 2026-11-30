@@ -44,6 +44,13 @@ int main()
     check(read(a.text()).gun_outputs, "GUN OUTPUTS on reads back");
     check(!read("crosshairs = 1\n").gun_outputs, "an older file without the key: GUN OUTPUTS off");
   }
+  {  /* LANGUAGE: English by default, Japanese reads back (issue #46) */
+    FrontendSettings a;
+    check(a.language == 0, "LANGUAGE is English by default");
+    a.language = 1;
+    check(read(a.text()).language == 1, "LANGUAGE JAPANESE reads back");
+    check(read("crosshairs = 1\n").language == 0, "an older file without the key: LANGUAGE English");
+  }
   {  /* the defaults, written and read back */
     FrontendSettings a;
     a.look[1] = FrontendSettings::Look::arcade();
