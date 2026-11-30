@@ -68,6 +68,10 @@ SDL_Rect GameWindow::picture() const
   const int across = W + 2 * wide();               /* the board's W pixels fill a 4:3 screen */
   int w = ww, h = int(int64_t(ww) * 3 * W / (4 * across));
   if (h > wh) { h = wh; w = int(int64_t(wh) * 4 * across / (3 * W)); }
+  /* the sides are whole board pixels, so the picture's shape misses the window's by a hair
+   * (16:9 at 1920x1080: 1078 rows): stretched over it, no thin black line at the edges */
+  if (wh - h <= 2) h = wh;
+  if (ww - w <= 2) w = ww;
   return SDL_Rect{(ww - w) / 2, (wh - h) / 2, w, h};
 }
 
