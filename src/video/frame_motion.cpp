@@ -129,25 +129,34 @@ void FrameMotion::finish(polygon *list, u32 count)
   }
   for (size_t i = 0; i < m_objects.size(); i++) m_objects[i].key = key[i];
   /* STEADY COCKPIT (place_steady): the objects of the car the players ride in, near the camera
-   * in both lists (their origin within COCKPIT of it, moved less than a quarter of a unit), not
-   * pieces of the world (mark_world: a wall the camera passes close to) */
-  if (steady_cockpit)
-    for (size_t i = 0; i < m_objects.size(); i++)
-    {
-      ObjectPlace &o = m_objects[i];
-      if (!keyed[i] || !o.placed || o.world || o.fx == 0.f || o.fy == 0.f) continue;
-      const auto was = m_prev_objects.find(key[i]);
-      if (was == m_prev_objects.end() || !was->second.placed || was->second.fx == 0.f || was->second.fy == 0.f) continue;
-      const ObjectPlace &b = was->second;
-      const float x = o.origin.x / o.fx, y = o.origin.y / o.fy, z = o.origin.pz;
-      const float dx = x - b.origin.x / b.fx, dy = y - b.origin.y / b.fy, dz = z - b.origin.pz;
-      if (x * x + y * y + z * z >= COCKPIT * COCKPIT || dx * dx + dy * dy + dz * dz >= 0.25f * 0.25f) continue;
-      o.steady = true;
-      for (int k = 0; k < 9; k++) o.steady_axes[k] = 0.5f * (o.axes[k] + b.axes[k]);
-      o.steady_origin.x = 0.5f * (o.origin.x + b.origin.x / b.fx * o.fx);
-      o.steady_origin.y = 0.5f * (o.origin.y + b.origin.y / b.fy * o.fy);
-      o.steady_origin.pz = 0.5f * (o.origin.pz + b.origin.pz);
-    }
+   * in both lists (their origin within COCKPIT of it, moved less than a quarter of a unit), and
+   * shaking: back the other way since the list before, or hardly moved (or so the list before).
+   * Not a piece of scenery that the camera only passes close by, which moves the same way list
+   * after list (FILE 2's right-hand route, the corridor: a wall drawn half a list behind its
+   * neighbour, and a crack between them that showed what was behind); and never a piece of the
+   * world (mark_world: known by its model and place, whatever it does) */
+  constexpr float STILL = 0.02f;
+  for (size_t i = 0; i < m_objects.size(); i++)
+  {
+    ObjectPlace &o = m_objects[i];
+    if (!keyed[i] || !o.placed || o.fx == 0.f || o.fy == 0.f) continue;
+    const auto was = m_prev_objects.find(key[i]);
+    if (was == m_prev_objects.end() || !was->second.placed || was->second.fx == 0.f || was->second.fy == 0.f) continue;
+    const ObjectPlace &b = was->second;
+    const float x = o.origin.x / o.fx, y = o.origin.y / o.fy, z = o.origin.pz;
+    const float dx = x - b.origin.x / b.fx, dy = y - b.origin.y / b.fy, dz = z - b.origin.pz;
+    o.moved[0] = dx, o.moved[1] = dy, o.moved[2] = dz, o.moved_known = true;
+    if (!steady_cockpit || o.world) continue;
+    const float d2 = dx * dx + dy * dy + dz * dz;
+    if (x * x + y * y + z * z >= COCKPIT * COCKPIT || d2 >= 0.25f * 0.25f) continue;
+    o.shook = d2 < STILL * STILL || (b.moved_known && dx * b.moved[0] + dy * b.moved[1] + dz * b.moved[2] < 0.f);
+    if (!o.shook && !(b.steady && b.shook)) continue;   /* (one list the same way after a shake: still the car) */
+    o.steady = true;
+    for (int k = 0; k < 9; k++) o.steady_axes[k] = 0.5f * (o.axes[k] + b.axes[k]);
+    o.steady_origin.x = 0.5f * (o.origin.x + b.origin.x / b.fx * o.fx);
+    o.steady_origin.y = 0.5f * (o.origin.y + b.origin.y / b.fy * o.fy);
+    o.steady_origin.pz = 0.5f * (o.origin.pz + b.origin.pz);
+  }
   /* each object's carrier: the nearest other object followed from the previous list, within 3
    * units of it. An object with nothing of its own to follow, or too far from what it follows
    * (turns), moves between two lists as its carrier does: the smoke over a burning car is

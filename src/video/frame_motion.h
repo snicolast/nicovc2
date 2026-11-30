@@ -112,7 +112,7 @@ private:
   /* (steady: the place it is drawn at with STEADY COCKPIT, the average of this list's and the
    * previous one's; the same as axes and origin for all but the car the players ride in) */
   /* (world: a fixed piece of the game's world, mark_world) */
-  struct ObjectPlace { uint64_t what, shape, key; float axes[9]; poly_vertex origin; float fx, fy; bool placed; bool steady = false; float steady_axes[9] = {}; poly_vertex steady_origin{}; bool world = false; };
+  struct ObjectPlace { uint64_t what, shape, key; float axes[9]; poly_vertex origin; float fx, fy; bool placed; bool steady = false; float steady_axes[9] = {}; poly_vertex steady_origin{}; float moved[3] = {}; bool moved_known = false, shook = false; bool world = false; };
   std::vector<ObjectPlace> m_objects;
   std::unordered_map<uint64_t, ObjectPlace> m_prev_objects;
   /* each object's carrier (finish): the object it moves with when it has nothing of its own to follow, or -1 */

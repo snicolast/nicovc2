@@ -2327,8 +2327,9 @@ void Model2Video::judge_aside()
 		/* each point of a grid over its polygons' part on the 4:3 screen: n x n of them, or one
 		 * every `step` board pixels (at most GRID x GRID); counted when the game draws nothing
 		 * nearer there (`seen`), and when it draws nothing there at all (`sky`) */
+		int looked = 0;   /* the points look() found on its polygons */
 		const auto look = [&](int fixed, float step, int &seen, int &sky) {
-			seen = sky = 0;
+			seen = sky = looked = 0;
 			for (u32 i = j.first; i < std::min(j.end, n) && sky < SKY_SEEN; i++)
 			{
 				const polygon &p = raster->poly_list[i];
@@ -2344,6 +2345,7 @@ void Model2Video::judge_aside()
 					const float x = x0 + (x1 - x0) * (g % nx + 0.5f) / nx, y = y0 + (y1 - y0) * (g / nx + 0.5f) / ny;
 					const float iz = depth_at(f, x, y);
 					if (iz < 0.f) continue;
+					looked++;
 					bool hidden = false, behind = false;   /* the game's own nearer, or farther */
 					const int c = std::clamp(int((x - left) / CELL), 0, cols - 1), r = std::clamp(int(y / CELL), 0, rows - 1);
 					for (const u32 o : cells[size_t(r) * cols + c])
@@ -2416,7 +2418,19 @@ void Model2Video::judge_aside()
 			m_extra_refused[j.id] = m_extra_list;
 			m_extra_shown.erase(j.id);
 		}
-		else if (j.kept) continue;
+		else if (j.kept)
+		{
+			/* one shown at the sides that now reaches across the whole 4:3 screen (a polygon of
+			 * it at both sides) and would be seen at more than half its points there: it stands in
+			 * front of what the game shows, another dressing of that place (FILE 2's right-hand
+			 * route, the monitor room: a wall of another stretch just before the camera, at
+			 * the sides only, hid the room there and left the 4:3 screen framed in it). It goes */
+			if (j.end <= j.last) continue;
+			int across = 0;
+			look(6, 0.f, across, unused);
+			if (across * 2 <= looked) continue;
+			m_extra_shown.erase(j.id);
+		}
 		else if (!seen)
 		{
 			m_extra_sides++;
