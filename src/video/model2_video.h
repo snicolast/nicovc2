@@ -65,6 +65,12 @@ struct Model2Video
    * was sent in; one not sent for EXTRA_FORGOTTEN lists is forgotten */
   static constexpr uint32_t EXTRA_FORGOTTEN = 60;
   std::unordered_map<uint32_t, uint32_t> m_extra_refused;
+  /* the ones taken out (judge_aside: seen on the 4:3 screen, another dressing of what the game
+   * shows there) and the dressing they were taken out in (the game's list key: stage, route,
+   * stretch; m_dressing). A game dresses a place by its list alone, so within that key one stays
+   * out at the sides too: the camera turning it beside the 4:3 screen does not make it right */
+  std::unordered_map<uint32_t, uint32_t> m_extra_dressed_out;
+  uint32_t m_dressing = 0;                        /* this list's key (0x502010, 0x5060ec, 0x50a06c), + 1; 0 unknown */
   uint32_t m_extra_list = 0;
   uint64_t m_extra_kept = 0, m_extra_left = 0, m_extra_sides = 0, m_extra_filled = 0;   /* objects, for tests */
   /* SUN shadows: the extra scenery the game's own list had (screen::EXTRA_WAS_OWN once) and the
