@@ -15,7 +15,7 @@ void Box::add(const Vec3 &p)
   hi.x = std::max(hi.x, p.x), hi.y = std::max(hi.y, p.y), hi.z = std::max(hi.z, p.z);
 }
 
-float shared(const Box &a, const Box &b, float flat)
+static float share_of(const Box &a, const Box &b, float flat, bool smaller)
 {
   if (a.empty() || b.empty()) return 0.f;
   const float alo[3] = {a.lo.x, a.lo.y, a.lo.z}, ahi[3] = {a.hi.x, a.hi.y, a.hi.z};
@@ -30,8 +30,11 @@ float shared(const Box &a, const Box &b, float flat)
     if (h <= l) return 0.f;
     both *= h - l, va *= a1 - a0, vb *= b1 - b0;
   }
-  return float(both / std::max(va, vb));
+  return float(both / (smaller ? std::min(va, vb) : std::max(va, vb)));
 }
+
+float shared(const Box &a, const Box &b, float flat) { return share_of(a, b, flat, false); }
+float shared_smaller(const Box &a, const Box &b, float flat) { return share_of(a, b, flat, true); }
 
 Vec3 Pose::apply(const Vec3 &p) const
 {
@@ -67,6 +70,14 @@ int Instance::distance(int key) const
   if (it != keys.end()) best = *it - key;
   if (it != keys.begin()) best = std::min(best, key - *(it - 1));
   return best;
+}
+
+bool World::clashes_at(int i, int key) const
+{
+  if (i < 0 || size_t(i) >= instances.size()) return true;
+  for (int j : instances[size_t(i)].clashes)
+    if (instances[size_t(j)].at(key)) return true;
+  return false;
 }
 
 int World::find(uint32_t model, const Vec3 &place, float near) const
@@ -122,15 +133,19 @@ World Builder::build(const BuildOptions &options) const
   }
   for (size_t i = 0; i < w.instances.size(); i++) w.by_model.push_back({w.instances[i].place.model, int(i)});
   std::sort(w.by_model.begin(), w.by_model.end());
-  /* alternatives: much the same place, no key with both */
+  /* alternatives (much the same place) and clashes (in each other's place at all), no key with
+   * both */
   for (size_t i = 0; i < w.instances.size(); i++)
     for (size_t j = i + 1; j < w.instances.size(); j++)
     {
       Instance &a = w.instances[i], &b = w.instances[j];
-      if (shared(a.box, b.box) < options.alternative_share) continue;
+      if (shared_smaller(a.box, b.box) < options.clash_share) continue;
       std::vector<int> both;
       std::set_intersection(a.keys.begin(), a.keys.end(), b.keys.begin(), b.keys.end(), std::back_inserter(both));
       if (!both.empty()) continue;
+      a.clashes.push_back(int(j));
+      b.clashes.push_back(int(i));
+      if (shared(a.box, b.box) < options.alternative_share) continue;
       a.alternatives.push_back(int(j));
       b.alternatives.push_back(int(i));
     }

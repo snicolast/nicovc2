@@ -97,6 +97,19 @@ static void alternatives()
   check(crate >= 0 && nudged >= 0 && has(w.instances[size_t(crate)].alternatives, nudged), "a copy nudged a little: alternatives");
   check(room >= 0 && w.instances[size_t(room)].alternatives.empty() && w.instances[size_t(desk)].alternatives.empty(), "a desk in a room: none");
   check(lamp >= 0 && w.instances[size_t(lamp)].alternatives.empty(), "a lamp beside the door: none");
+  /* clashes: a wall that stands into a room only other keys have (shares a fifth of the wall,
+   * not half of the room): not an alternative, but out of place at the room's keys */
+  {
+    Builder c;
+    for (int k : {0, 1}) c.add(k, at(50, 0, 0), sized(2, 3, 30));        /* the wall: keys 0-1 */
+    for (int k : {2, 3}) c.add(k, at(51, -10, 0), sized(22, 3, 15));     /* the room, reaching into it: keys 2-3 */
+    for (int k : {0, 1, 2, 3}) c.add(k, at(52, 0, 40), cube(1));          /* a cabinet away from both, everywhere but */
+    c.add(4, at(53, 30, 0), cube(1));                                     /* one only key 4 has, standing alone */
+    const World cw = c.build();
+    const int wall = index_of(cw, find(cw, 50, 0)), room2 = index_of(cw, find(cw, 51, -10)), alone = index_of(cw, find(cw, 53, 30));
+    check(wall >= 0 && room2 >= 0 && cw.instances[size_t(wall)].alternatives.empty() && has(cw.instances[size_t(wall)].clashes, room2), "a wall into a room of other keys: a clash, not an alternative");
+    check(cw.clashes_at(wall, 2) && !cw.clashes_at(wall, 1) && !cw.clashes_at(alone, 2), "clashes_at: where the room is listed only; one alone fits in anywhere");
+  }
 
   /* at key 1 the game shows the shut door: not the open one */
   std::vector<int> s = select(w, 1, nullptr);

@@ -51,6 +51,9 @@ struct Box
  * one (a desk in a room), 0 apart */
 float shared(const Box &a, const Box &b, float flat = 0.1f);
 
+/* The same of the smaller of the two: 1 for a small thing inside a big one (a desk in a room) */
+float shared_smaller(const Box &a, const Box &b, float flat = 0.1f);
+
 /* Where a model stands: p' = R p + t, R's rows r[0..2], t its place */
 struct Pose
 {
@@ -83,6 +86,7 @@ struct Instance
   std::vector<int> keys;            /* the keys whose lists have it, rising */
   Kind kind = Kind::Single;
   std::vector<int> alternatives;    /* instances of much the same place, never in a list with it */
+  std::vector<int> clashes;         /* instances in its place at all (BuildOptions::clash_share), never in a list with it */
 
   bool at(int key) const;
   /* how many keys away from the nearest of its own */
@@ -98,6 +102,11 @@ struct World
   /* The instance of `model` standing at `place` (its pose's t, within `near` on each axis), or -1:
    * what an object a game draws is, from its model and where it stands in the world */
   int find(uint32_t model, const Vec3 &place, float near = 0.05f) const;
+
+  /* Whether instance i stands in the place of something key's list has (Instance::clashes):
+   * another dressing of that place than the one the game shows at key. One that does not fits
+   * in with all key's list has and can be drawn with it whole (an out of range i: true) */
+  bool clashes_at(int i, int key) const;
 };
 
 struct BuildOptions
@@ -105,6 +114,9 @@ struct BuildOptions
   /* two instances are alternatives when they share this much of the bigger box (shared()) and
    * no key has both */
   float alternative_share = 0.5f;
+  /* two instances clash when they share this much of the smaller box and no key has both (a
+   * wall where another dressing has a room, a cabinet where another has a passage) */
+  float clash_share = 0.2f;
 };
 
 /* Puts the lists together */
