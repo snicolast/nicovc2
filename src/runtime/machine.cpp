@@ -91,21 +91,66 @@ void Nvram::load()
   if (!ok) return;                               /* no file yet (or not ours): the board starts blank */
   for (int i = 0; i < 64; i++) bus_board().eeprom.mem[i] = uint16_t(d[8 + i * 2] | d[9 + i * 2] << 8);
   std::copy(d.begin() + 8 + 128, d.end(), bus_ram(Ram::Backup1).begin());
-  saved = d;
+  queued = d;
+}
+
+void Nvram::save_later()
+{
+  if (path.empty()) return;
+  std::vector<uint8_t> d = image();
+  std::lock_guard<std::mutex> g(lock);
+  if (d == queued && !failed) return;
+  queued = std::move(d);
+  pending = true;
+  failed = false;
+  if (!writer.joinable()) writer = std::thread(&Nvram::write_loop, this);
+  wake.notify_one();
 }
 
 void Nvram::save()
 {
-  if (path.empty()) return;
-  std::vector<uint8_t> d = image();
-  if (d == saved) return;
-  const std::string tmp = path + ".tmp";
-  FILE *f = fopen(tmp.c_str(), "wb");
-  if (!f) return;
-  const bool ok = fwrite(d.data(), 1, d.size(), f) == d.size();
-  if (fclose(f) != 0 || !ok) { remove(tmp.c_str()); return; }
-  if (replace_file(tmp, path)) saved = d;
-  else remove(tmp.c_str());
+  save_later();
+  std::unique_lock<std::mutex> g(lock);
+  done.wait(g, [&] { return !pending && !busy; });
+}
+
+void Nvram::stop()
+{
+  {
+    std::lock_guard<std::mutex> g(lock);
+    if (!writer.joinable()) return;
+    quitting = true;
+    wake.notify_one();
+  }
+  writer.join();                                 /* the writer finishes what was pending first */
+  quitting = false;
+}
+
+void Nvram::write_loop()
+{
+  std::unique_lock<std::mutex> g(lock);
+  for (;;)
+  {
+    wake.wait(g, [&] { return pending || quitting; });
+    if (!pending) return;
+    const std::vector<uint8_t> d = queued;
+    pending = false;
+    busy = true;
+    g.unlock();
+    const std::string tmp = path + ".tmp";
+    FILE *f = fopen(tmp.c_str(), "wb");
+    bool ok = f != nullptr;
+    if (f)
+    {
+      ok = fwrite(d.data(), 1, d.size(), f) == d.size();
+      ok = fclose(f) == 0 && ok && replace_file(tmp, path);
+      if (!ok) remove(tmp.c_str());
+    }
+    g.lock();
+    busy = false;
+    if (!ok && !pending) failed = true;          /* tried again at the next save */
+    done.notify_all();
+  }
 }
 
 /* ---- the machine ---- */
@@ -356,6 +401,7 @@ void Machine::run()
          (unsigned long long)c.insns, (unsigned long long)bus_board().frames, c.ip, c.r[FP], c.r[SP], bus_board().intena);
   bus_board().report();
   nvram.save();
+  nvram.stop();
   if (has_video) video.report();
   if (hud_dir) hud_dumper.write(hud_dir);
   sound.catch_up(bus_board());

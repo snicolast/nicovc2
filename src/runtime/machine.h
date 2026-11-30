@@ -24,8 +24,11 @@
  *
  * --dump writes the machine state as tests/i960_ref/harness.cpp does, to compare the two. */
 #pragma once
+#include <condition_variable>
 #include <cstdint>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 #include "../video/video_host.h"
 #include "../audio/sound_host.h"
@@ -54,12 +57,25 @@ struct Host
 struct Nvram
 {
   std::string path;
-  std::vector<uint8_t> saved;
 
   std::vector<uint8_t> image() const;
   void load();
-  /* writes the file if something changed since the last time */
+  /* writes the file if something changed since the last time, and waits until it is written */
   void save();
+  /* the same without waiting: the memory is copied now and written by a thread of its own, so
+   * a slow disk (or the antivirus looking at the new file) never holds the game (issue #54) */
+  void save_later();
+  /* the last save written, and the thread gone */
+  void stop();
+  ~Nvram() { stop(); }
+
+private:
+  std::vector<uint8_t> queued;   /* the last image handed to the writer (or read at the start) */
+  bool pending = false, busy = false, failed = false, quitting = false;
+  std::mutex lock;
+  std::condition_variable wake, done;
+  std::thread writer;
+  void write_loop();
 };
 
 struct Machine

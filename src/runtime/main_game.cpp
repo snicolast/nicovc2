@@ -46,7 +46,7 @@ struct GameHost : Host
     m.sound.record();
     front.frame(v, b, m.sound.sound.out);
     m.script(b);                                   /* tests: --press and --aim win over the window's inputs */
-    if (b.frames % 300 == 0) m.nvram.save();       /* every few seconds, in case the program is killed */
+    if (b.frames % 300 == 0) m.nvram.save_later(); /* every few seconds, in case the program is killed; written on a thread */
     if (front.quit) Machine::limit = 0;
   }
   bool restart() override { return front.restart; }
