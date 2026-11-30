@@ -60,6 +60,7 @@ struct VkRenderer
   std::vector<VkImageView> swap_views;
   std::vector<VkSemaphore> rendered;               /* one per swapchain image */
   VkSemaphore acquired = VK_NULL_HANDLE;
+  uint32_t swap_index = 0;                         /* the window's picture acquire() got */
 
   VkCommandPool pool = VK_NULL_HANDLE;
   VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -179,6 +180,10 @@ struct VkRenderer
   bool glow_sized = false;                         /* `glow` is the 3D picture's size (else 1x1: BLOOM off) */
   bool glow_now = false;                           /* the last 3D picture has its bloom */
   bool vsync = false;                              /* pictures wait for the monitor */
+  /* VSYNC with a picture at every refresh (MOTION SMOOTH's own thread): as few pictures waiting
+   * for the monitor as the driver allows. With one more, as otherwise, each picture is drawn two
+   * refreshes before it is seen, not one: what the gun aims at arrives that much later */
+  bool lean_queue = false;
   /* the menu (ui/frontend.h) over the whole window, premultiplied by its alpha */
   Image overlay_image;
   Buffer overlay_staging;
@@ -299,6 +304,7 @@ struct VkRenderer
 
   /* VSYNC: taken by the next picture */
   void set_vsync(bool on);
+  void set_lean_queue(bool on);
 
   /* The menu's picture for the frames from now on: w x h (the window's), 0xAARRGGBB with the
    * colours multiplied by the alpha. nullptr: none. Only call it when the picture changed. */
@@ -364,6 +370,19 @@ struct VkRenderer
    * the window (from its top left corner) and shows it. shot: a file to write the window's
    * picture to (PPM). False when Vulkan fails for good. */
   bool present(const uint32_t *back, const uint32_t *front, int x, int y, int w, int h, const std::string *shot = nullptr);
+  /* present() in its three steps, for whoever has other work between them (the pictures' own
+   * thread: only the middle one reads what the game writes):
+   * acquire(): waits for the GPU and for a picture of the window to draw in (VSYNC: the monitor);
+   * 1 got, 0 Vulkan failed for good. With remake false the swapchain is never made here (that is
+   * left to the window's own thread; ww x wh: the window's pixels as that thread last saw them):
+   * -1 when it has to be made again first, by a present() there;
+   * stage_planes(): takes the planes' pixels (after acquire(): the GPU is idle);
+   * finish(): draws and shows */
+  int acquire(bool remake = true, int ww = 0, int wh = 0);
+  /* the window has a swapchain that fits it (acquire(false) would not ask for another) */
+  bool swap_ready() const { return swapchain && !swap_stale; }
+  void stage_planes(const uint32_t *back, const uint32_t *front);
+  bool finish(int x, int y, int w, int h, const std::string *shot = nullptr);
 
   void stop();
 };

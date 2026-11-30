@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -228,6 +229,10 @@ struct Model2Video
   /* ---- machine memory the video reads; the host points these at its RAM ---- */
   const u32 *m_bufferram = nullptr;      /* 0x8000 words */
   const u8 *m_workram = nullptr;         /* the game's work RAM (0x500000), for its camera (SUN) */
+  /* the camera's pitch as it was in the work RAM at the vblank (keep_camera): the pictures drawn
+   * from a list may be made on another thread while the game is already at its next frame */
+  int16_t m_pitch_kept = 0;
+  void keep_camera() { if (m_workram) std::memcpy(&m_pitch_kept, m_workram + CAMERA_PITCH, 2); }
   uint32_t (*m_peek32)(uint32_t) = nullptr;   /* the program ROM (memory.h's bus_peek32), for the stage's scenery lists */
   const u8 *m_data_rom = nullptr;        /* the data ROM (0x2000000), for the models' table */
   size_t m_data_rom_size = 0;

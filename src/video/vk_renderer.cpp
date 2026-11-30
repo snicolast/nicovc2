@@ -540,6 +540,12 @@ void VkRenderer::set_vsync(bool on)
   vsync = on;
 }
 
+void VkRenderer::set_lean_queue(bool on)
+{
+  if (on != lean_queue && vsync) swap_stale = true;
+  lean_queue = on;
+}
+
 bool VkRenderer::set_overlay(const uint32_t *px, int w, int h, int from, int to)
 {
   overlay_on = px != nullptr && w > 0 && h > 0;
@@ -712,7 +718,7 @@ bool VkRenderer::make_swapchain()
 
   VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
   ci.surface = surface;
-  ci.minImageCount = std::max(caps.minImageCount + 1, 2u);
+  ci.minImageCount = std::max(caps.minImageCount + (vsync && lean_queue ? 0u : 1u), 2u);
   if (caps.maxImageCount && ci.minImageCount > caps.maxImageCount) ci.minImageCount = caps.maxImageCount;
   ci.imageFormat = format.format; ci.imageColorSpace = format.colorSpace; ci.imageExtent = want; ci.imageArrayLayers = 1;
   swap_readable = caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT;          /* for pictures of the window */
@@ -1124,39 +1130,58 @@ void VkRenderer::read_3d(std::vector<uint32_t> &out)
 
 bool VkRenderer::present(const uint32_t *back, const uint32_t *front, int x, int y, int w, int h, const std::string *shot)
 {
-  int ww = 0, wh = 0;
-  SDL_GetWindowSizeInPixels(window, &ww, &wh);
+  if (acquire() <= 0) return false;
+  stage_planes(back, front);
+  return finish(x, y, w, h, shot);
+}
+
+int VkRenderer::acquire(bool remake, int ww, int wh)
+{
+  if (remake) SDL_GetWindowSizeInPixels(window, &ww, &wh);
   if (swap_stale || !swapchain || uint32_t(ww) != extent.width || uint32_t(wh) != extent.height)
-    if (!make_swapchain()) return false;
-  uint32_t index = 0;
+  {
+    if (!remake) return -1;
+    if (!make_swapchain()) return 0;
+  }
   const uint64_t wait_from = SDL_GetPerformanceCounter();
+  wait_gpu();                                      /* `acquired` is free again, and the buffers the CPU writes */
   if (swapchain)
   {
-    wait_gpu();                                    /* `acquired` is free again */
-    VkResult r = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &index);
+    VkResult r = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &swap_index);
     if (r == VK_ERROR_OUT_OF_DATE_KHR)
     {
-      if (!make_swapchain()) return false;
-      if (swapchain) r = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &index);
+      if (!remake) { swap_stale = true; return -1; }
+      if (!make_swapchain()) return 0;
+      if (swapchain) r = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &swap_index);
     }
-    if (swapchain && r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return ok(r, "vkAcquireNextImageKHR");
+    if (swapchain && r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return ok(r, "vkAcquireNextImageKHR") ? 1 : 0;
     if (r == VK_SUBOPTIMAL_KHR) swap_stale = true;
   }
   waited = SDL_GetPerformanceCounter() - wait_from;
+  return 1;
+}
+
+void VkRenderer::stage_planes(const uint32_t *back, const uint32_t *front)
+{
+  memcpy(staging.data + AT_BACK, back, size_t(PLANE_BYTES));
+  memcpy(staging.data + AT_FRONT, front, size_t(PLANE_BYTES));
+  if (hud_on && hud_levels && hud_ref && hud_palette)
+  {
+    memcpy(staging.data + AT_REF, hud_ref, size_t(PLANE_BYTES));
+    memcpy(staging.data + AT_PALETTE, hud_palette, 64 * 64 * 4);
+  }
+}
+
+bool VkRenderer::finish(int x, int y, int w, int h, const std::string *shot)
+{
+  const uint32_t index = swap_index;
   begin();
   if (pending_3d) record_3d();
   if (!swapchain) return submit();                 /* nothing to show it in: only the 3D picture is kept up to date */
 
-  memcpy(staging.data + AT_BACK, back, size_t(PLANE_BYTES));
-  memcpy(staging.data + AT_FRONT, front, size_t(PLANE_BYTES));
   upload(back_image, AT_BACK); upload(front_image, AT_FRONT);
   const bool hd_hud = hud_on && hud_levels && hud_ref && hud_palette;
-  if (hd_hud)
-  {
-    memcpy(staging.data + AT_REF, hud_ref, size_t(PLANE_BYTES));
-    memcpy(staging.data + AT_PALETTE, hud_palette, 64 * 64 * 4);
-    upload(ref_image, AT_REF); upload(palette_image, AT_PALETTE);
-  }
+  if (hd_hud) { upload(ref_image, AT_REF); upload(palette_image, AT_PALETTE); }
   to_layout(target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);       /* also before its first picture */
   const bool menu = overlay_on && overlay_image.view;
   if (menu && overlay_new) { upload(overlay_image, 0, overlay_staging.buffer); overlay_new = false; }

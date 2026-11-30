@@ -3872,9 +3872,7 @@ void Model2Video::export_polygons(std::vector<GpuVertex> &out, float t) const
   float up[3] = {0.f, 1.f, 0.f};
   if (m_workram)
   {
-    int16_t pitch;
-    std::memcpy(&pitch, m_workram + CAMERA_PITCH, 2);
-    const float a = float(pitch) * (2.f * 3.14159265f / 65536.f);
+    const float a = float(m_pitch_kept) * (2.f * 3.14159265f / 65536.f);
     up[1] = std::cos(a), up[2] = std::sin(a);
   }
   int32_t n = 0;

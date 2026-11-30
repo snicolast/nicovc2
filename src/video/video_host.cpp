@@ -99,6 +99,7 @@ std::string VideoHost::snap(const Model2Board &b)
 
 bool VideoHost::load_frame(const snapshot::Film &film, size_t i, Model2Board &b, std::string &error)
 {
+  if (before_frame) before_frame();
   const snapshot::Frame &f = film.frames[i];
   const int part = film.find("video");
   std::vector<uint8_t> state;
@@ -117,9 +118,11 @@ bool VideoHost::load_frame(const snapshot::Film &film, size_t i, Model2Board &b,
 
 void VideoHost::vblank(Model2Board &b)
 {
+  if (before_frame) before_frame();
   Model2Video &v = *video;
   v.m_bufferram = reinterpret_cast<const uint32_t *>(bus_ram(Ram::Buffer).data());
   v.m_workram = bus_ram(Ram::Work).data();
+  v.keep_camera();
   v.m_peek32 = bus_peek32;
   v.m_data_rom = bus_data().data(), v.m_data_rom_size = bus_data().size();
   v.m_geo_read_start_address = b.geo_read_start;
@@ -141,8 +144,12 @@ void VideoHost::vblank(Model2Board &b)
 void VideoHost::compose(bool cpu_3d)
 {
   Model2Video &v = *video;
-  v.m_palram = reinterpret_cast<const uint16_t *>(bus_ram(Ram::Palette).data());
-  v.m_colorxlat = reinterpret_cast<const uint16_t *>(bus_ram(Ram::ColorXlat).data());
+  const std::vector<uint8_t> &pal = bus_ram(Ram::Palette), &xlat = bus_ram(Ram::ColorXlat);
+  pal_kept.resize(pal.size() / 2); xlat_kept.resize(xlat.size() / 2);
+  memcpy(pal_kept.data(), pal.data(), pal_kept.size() * 2);
+  memcpy(xlat_kept.data(), xlat.data(), xlat_kept.size() * 2);
+  v.m_palram = pal_kept.data();
+  v.m_colorxlat = xlat_kept.data();
   /* MAME model2_state::screen_update: palette, back planes, 3D, front planes.
    * The 3D picture and the front planes are drawn on other threads meanwhile. */
   for (int i = 0; i < 0x1000; i++)

@@ -2,6 +2,7 @@
  * every vblank that starts a frame (MAME screen_vblank) and writes chosen frames as PPM files. */
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -81,6 +82,12 @@ struct VideoHost
   /* --replay: frame i of a film back into the RAMs, the board and the geometrizer; the next
    * vblank() draws it as it was drawn then */
   bool load_frame(const snapshot::Film &film, size_t i, Model2Board &b, std::string &error);
+  /* called before a frame's lists and RAMs are touched (vblank, load_frame): the window, which may
+   * be drawing pictures from them on another thread, keeps that thread off them from here on */
+  std::function<void()> before_frame;
+  /* the palette and the colour tables as they were when the frame was composed (Model2Video's
+   * m_palram and m_colorxlat point here): the game may be writing its next frame's meanwhile */
+  std::vector<uint16_t> pal_kept, xlat_kept;
   /* called at every vblank after the geometrizer: inputs, window... */
   void (*on_frame)(VideoHost &, Model2Board &) = nullptr;
 
