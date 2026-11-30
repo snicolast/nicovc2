@@ -4049,6 +4049,109 @@ void Model2Video::export_polygons(std::vector<GpuVertex> &out, float t) const
     draw_leaving(window, 0x7fffffff);
   }
   draw_leaving(-1, 0x7fffffff);
+  close_cracks(out);
+}
+
+/* SEAMS: the game's scenery is made of pieces placed one by one, and where two meet (a wall's
+ * corner and the next wall's) their corners are not always the same point: a few millimetres
+ * apart, a fifth of a board pixel on the screen (snap_7595, FILE 2's right-hand route: the
+ * corner of the corridor, two walls whose edges stand at x 164.4 and 164.6; the board's own
+ * picture has it too). On the board's 496 pixels such a crack shows only where a pixel's centre
+ * falls into it; on a bigger picture it is a line of what is behind, from top to bottom.
+ * Corners of the scene's polygons nearer to each other than SEAM_GAP in the camera's space (the
+ * world's units) are one point: they meet at their middle, and their triangles' 1/z, u/z and v/z
+ * follow, so that the texture stays where it was. Corners at the very same place (the triangles
+ * of one polygon, pieces already joined) are left as they are; one made where the window's edge
+ * cut the polygon keeps to that edge */
+void Model2Video::close_cracks(std::vector<GpuVertex> &out) const
+{
+  if (!m_close_cracks) return;
+  /* the corners in cells of SEAM_GAP (the camera's space), and the groups of corners nearer than
+   * that to each other (a union: each corner's root) */
+  const auto key = [](int x, int y, int z) { return (uint64_t(uint32_t(x) & 0x1fffff) << 42) | (uint64_t(uint32_t(y) & 0x1fffff) << 21) | (uint32_t(z) & 0x1fffff); };
+  const auto at = [](float c) { return int(std::floor(c / SEAM_GAP)); };
+  const auto counts = [](const GpuVertex &v) { return (v.sun & GpuVertex::SCENE) && v.view[2] > SEAM_NEAREST; };
+  std::unordered_multimap<uint64_t, uint32_t> grid;
+  for (uint32_t i = 0; i < out.size(); i++)
+    if (counts(out[i])) grid.emplace(key(at(out[i].view[0]), at(out[i].view[1]), at(out[i].view[2])), i);
+  std::vector<uint32_t> root(out.size());
+  for (uint32_t i = 0; i < root.size(); i++) root[i] = i;
+  const auto find = [&](uint32_t i) { while (root[i] != i) i = root[i] = root[root[i]]; return i; };
+  uint32_t joined = 0;
+  for (uint32_t i = 0; i < out.size(); i++)
+  {
+    const GpuVertex &a = out[i];
+    if (!counts(a)) continue;
+    const int cx = at(a.view[0]), cy = at(a.view[1]), cz = at(a.view[2]);
+    for (int n = 0; n < 27; n++)
+    {
+      const auto range = grid.equal_range(key(cx + n % 3 - 1, cy + n / 3 % 3 - 1, cz + n / 9 - 1));
+      for (auto it = range.first; it != range.second; ++it)
+      {
+        const uint32_t j = it->second;
+        if (j <= i) continue;
+        const GpuVertex &b = out[j];
+        const float d[3] = {a.view[0] - b.view[0], a.view[1] - b.view[1], a.view[2] - b.view[2]};
+        const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        if (dd >= SEAM_GAP * SEAM_GAP || (a.x == b.x && a.y == b.y)) continue;   /* (the same place: joined already) */
+        if (std::memcmp(a.viewport, b.viewport, sizeof a.viewport)) continue;
+        const uint32_t ra = find(i), rb = find(j);
+        if (ra != rb) root[std::max(ra, rb)] = std::min(ra, rb), joined++;
+      }
+    }
+  }
+  if (!joined) return;
+  /* each group at its corners' middle on the screen (so near, the middle in space lands there),
+   * when they are all that near each other (not a chain of them along a thin thing) */
+  struct Group { float x = 0.f, y = 0.f, n = 0.f; float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f}; };
+  std::unordered_map<uint32_t, Group> group;
+  for (uint32_t i = 0; i < out.size(); i++)
+  {
+    if (!counts(out[i])) continue;
+    Group &g = group[find(i)];
+    g.x += out[i].x, g.y += out[i].y, g.n += 1.f;
+    for (int k = 0; k < 3; k++) g.lo[k] = std::min(g.lo[k], out[i].view[k]), g.hi[k] = std::max(g.hi[k], out[i].view[k]);
+  }
+  std::vector<std::array<float, 2>> to(out.size(), std::array<float, 2>{0.f, 0.f});   /* each corner's move on the screen */
+  const float fit = float(WIDTH) / float(WIDTH + 2 * m_wide);   /* (GpuVertex::x of the viewport's pixels) */
+  const auto on_edge_x = [&](const GpuVertex &v) { return v.x <= (v.viewport[0] + 1.5f) * fit || v.x >= (v.viewport[1] - 0.5f) * fit; };
+  const auto on_edge_y = [&](const GpuVertex &v) { return v.y <= v.viewport[2] + 1.5f || v.y >= v.viewport[3] - 0.5f; };
+  for (uint32_t i = 0; i < out.size(); i++)
+  {
+    if (!counts(out[i])) continue;
+    const Group &g = group[find(i)];
+    if (g.n < 2.f || g.hi[0] - g.lo[0] >= SEAM_GAP || g.hi[1] - g.lo[1] >= SEAM_GAP || g.hi[2] - g.lo[2] >= SEAM_GAP) continue;
+    to[i] = {g.x / g.n - out[i].x, g.y / g.n - out[i].y};
+    /* one the window's edge cut (a corner made there) stays on that edge */
+    const GpuVertex &v = out[i];
+    if (on_edge_x(v)) to[i][0] = 0.f;
+    if (on_edge_y(v)) to[i][1] = 0.f;
+  }
+  /* a corner moved takes its triangle's 1/z, u/z and v/z there too (linear on the screen): the
+   * texture stays where it was on the polygon */
+  const std::array<float, 2> still{0.f, 0.f};
+  for (size_t t = 0; t + 2 < out.size(); t += 3)
+  {
+    GpuVertex *v = &out[t];
+    if (to[t] == still && to[t + 1] == still && to[t + 2] == still) continue;
+    const float x1 = v[1].x - v[0].x, y1 = v[1].y - v[0].y, x2 = v[2].x - v[0].x, y2 = v[2].y - v[0].y;
+    const float d = x1 * y2 - x2 * y1;
+    float gx[3] = {}, gy[3] = {};   /* d/dx and d/dy of 1/z, u/z and v/z */
+    if (std::fabs(d) > 1e-4f)
+      for (int a = 0; a < 3; a++)
+      {
+        const auto attr = [&](const GpuVertex &q) { return a == 0 ? q.ooz : a == 1 ? q.uoz : q.voz; };
+        const float a1 = attr(v[1]) - attr(v[0]), a2 = attr(v[2]) - attr(v[0]);
+        gx[a] = (a1 * y2 - a2 * y1) / d, gy[a] = (a2 * x1 - a1 * x2) / d;
+      }
+    for (int k = 0; k < 3; k++)
+    {
+      const std::array<float, 2> &m = to[t + k];
+      v[k].x += m[0], v[k].y += m[1];
+      v[k].ooz += gx[0] * m[0] + gy[0] * m[1], v[k].uoz += gx[1] * m[0] + gy[1] * m[1], v[k].voz += gx[2] * m[0] + gy[2] * m[1];
+    }
+  }
+  m_cracks_closed += joined;
 }
 
 void Model2Video::hud_textures(std::vector<hud_pack::TextureUse> &out) const

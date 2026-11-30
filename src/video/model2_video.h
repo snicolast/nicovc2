@@ -302,6 +302,13 @@ struct Model2Video
   /* t below 1 (MOTION SMOOTH): each polygon also drawn in the previous list is placed that much
    * of the way from where it was there to where it is now (its corners, clipped again) */
   void export_polygons(std::vector<GpuVertex> &out, float t = 1.f) const;
+  /* SEAMS: the corners of two pieces of scenery that nearly meet, joined (model2_video.cpp);
+   * m_close_cracks off: as the game places them. m_cracks_closed: pairs joined, for tests */
+  void close_cracks(std::vector<GpuVertex> &out) const;
+  static constexpr float SEAM_GAP = 0.01f;       /* world units (a metre or so each): corners nearer are one point */
+  static constexpr float SEAM_NEAREST = 0.05f;   /* corners nearer the camera than this are left alone */
+  bool m_close_cracks = true;
+  mutable uint64_t m_cracks_closed = 0;
   uint64_t interpolated = 0;             /* polygons placed between two lists by the last export */
   /* MAME's clip_polygon: v (num_vertices) on the inner side of the plane into vout; its count */
   static int32_t clip_polygon(poly_vertex *v, int32_t num_vertices, poly_vertex *vout, plane clip_plane);
