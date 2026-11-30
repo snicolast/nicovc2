@@ -264,7 +264,7 @@ void VideoHost::compose(bool cpu_3d)
 namespace {
 constexpr uint32_t WORK = 0x500000;
 constexpr uint32_t SKY_ON = 0x503004, SKY_LOADED = 0x503100, STAGE = 0x502010, FOCUS = 0x506044;
-constexpr uint32_t HEADING = 0x506092, SKY_V = 0x503008;
+constexpr uint32_t HEADING = 0x506092, SKY_V = 0x503008, EYE = 0x506054;
 constexpr uint32_t SKY_TABLE = 0x8228, DATA = 0x02000000;
 constexpr int PANO = 1024, CENTRE = Model2Video::WIDTH / 2;
 }
@@ -297,7 +297,16 @@ void VideoHost::follow_sky()
    * 0.6 of a row a frame). Carried on at its recent speed, but never more than half a row from
    * the game's */
   const double v = double(int16_t(v_now));
-  if (sky.on && pano == sky.pano)
+  /* another shot (the camera somewhere else: more than 20 units away or turned more than 30
+   * degrees, as Model2Video's m_cam_cut): the sky did not move from the last frame's to this
+   * one's, and no picture between them shows it on its way */
+  float eye[3];
+  std::memcpy(eye, &w[EYE - WORK], sizeof eye);
+  const float jump[3] = {eye[0] - sky.eye[0], eye[1] - sky.eye[1], eye[2] - sky.eye[2]};
+  const int turned = std::abs(int(int16_t(uint16_t(heading - sky.heading))));
+  const bool cut = !(jump[0] * jump[0] + jump[1] * jump[1] + jump[2] * jump[2] <= 20.f * 20.f) || turned > 0x1555;
+  std::copy(eye, eye + 3, sky.eye);
+  if (sky.on && pano == sky.pano && !cut)
   {
     sky.dx = double(int16_t(uint16_t(heading - sky.heading))) / 16.0 * double(focus) / SKY_SCALE;   /* on the screen */
     const double fine = std::abs(v - sky.v_fine) < 8.0 ? std::clamp(sky.v_fine + sky.v_speed, v - 0.5, v + 0.5) : v;
@@ -306,7 +315,7 @@ void VideoHost::follow_sky()
     sky.v_fine = fine;
   }
   else sky.v_fine = v, sky.v_speed = 0.0;
-  sky.focus_before = sky.on && pano == sky.pano ? sky.focus : focus;
+  sky.focus_before = sky.on && pano == sky.pano && !cut ? sky.focus : focus;
   sky.on = true; sky.pano = pano; sky.rows = rows; sky.heading = heading; sky.focus = focus; sky.v_now = v_now;
 }
 
@@ -328,7 +337,7 @@ bool VideoHost::sky_ready(Sys24Tiles::Sky &out, int side)
    * v = 736 - row, the TGP's projection of a far point, so the camera's own) */
   out.pano = sky.pano; out.rows = sky.rows; out.vscr = uint16_t(0x2000 + sky.v_now);
   const double horizon = 736.0 - sky.v_fine;
-  const double f = sky.focus, k = SKY_SCALE / f;
+  const double f = sky_open ? std::min(sky.focus_before, sky.focus) : sky.focus, k = SKY_SCALE / f;
   const size_t n = size_t(Model2Video::WIDTH + 2 * side);
   sky_cols.resize(n); sky_u.resize(n); sky_c.resize(n); sky_e.resize(Model2Video::HEIGHT);
   for (int x = -side; x < Model2Video::WIDTH + side; x++)
@@ -381,30 +390,33 @@ bool VideoHost::sky_ready(Sys24Tiles::Sky &out, int side)
   sky_step[0] = float(sky.dx);
   sky_step[1] = float(sky.dv);
   sky_focus[0] = sky.focus_before; sky_focus[1] = sky.focus; sky_horizon = float(horizon);
+  sky_drawn = float(f);
   return true;
 }
 
 int VideoHost::sky_reach(int side) const
 {
-  /* join.frag's sky_moved(): the picture's half width, zoomed back to the last frame's focus and
-   * moved back by the sky's step, and the columns around a pixel that the smooth sky blends */
-  const float zoom = std::max(1.f, sky_focus[0] > 1.f ? sky_focus[1] / sky_focus[0] : 1e9f);
-  const float half = (float(Model2Video::WIDTH) * 0.5f + float(side)) * zoom + std::abs(sky_step[0]) + 4.f;
+  /* join.frag's sky_moved(): the picture's half width, zoomed back from the focus the sky was
+   * drawn for to the shorter of the two frames', and moved back by the sky's step, and the
+   * columns around a pixel that the smooth sky blends */
+  const float least = std::min(sky_focus[0], sky_focus[1]);
+  const float zoom = std::max(1.f, least > 1.f ? sky_drawn / least : 1e9f);
+  const float half = (float(Model2Video::WIDTH) * 0.5f + float(side)) * zoom + std::abs(sky_step[0]) * (sky_drawn / sky_focus[1]) + 4.f;
   return int(std::clamp(std::ceil(half - float(Model2Video::WIDTH) * 0.5f), float(side), float(wide_hud::MARGIN)));
 }
 
 /* A picture between frames, t of the way: the 3D is drawn with the camera between the last
  * frame's and this one's, the sky too. Its heading and its horizon move back by (1 - t) of the
  * last frame's steps, and its focus is the one between: a board pixel at d from the middle (or
- * from the horizon's row) shows the sky's ray that this frame has at d * zoom, zoom = this
- * frame's focus over that one. So while the camera zooms (snap_19758: the focus growing by 1 %
+ * from the horizon's row) shows the sky's ray that this frame's planes have at d * zoom, zoom =
+ * the focus they were drawn for (sky_drawn) over that one. So while the camera zooms (snap_19758: the focus growing by 1 %
  * each frame) the sky widens with the scenery, where it went in steps of a frame, a whole
  * frame ahead of the 3D in the pictures between */
 void VideoHost::sky_between(float t, float shift[2], float &zoom) const
 {
   const float focus = sky_focus[0] + t * (sky_focus[1] - sky_focus[0]);
-  zoom = focus > 1.f ? sky_focus[1] / focus : 1.f;
-  shift[0] = (1.f - t) * sky_step[0];
+  zoom = focus > 1.f ? sky_drawn / focus : 1.f;
+  shift[0] = (1.f - t) * sky_step[0] * (sky_drawn / sky_focus[1]);
   /* row y shows this frame's row horizon - (horizon_t - y) * zoom, horizon_t = horizon + (1 - t) * dv */
   const float horizon_t = sky_horizon + (1.f - t) * sky_step[1];
   shift[1] = horizon_t * zoom - sky_horizon;

@@ -613,6 +613,7 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
     vk.fx_scene = v.back_stretch;                  /* HDR LIGHTING, BLOOM: in a stage, not on the title, the menus or the attract's screens */
     v.back_smooth = !check.on && fe.settings.cur().sky;     /* the smooth sky (PC EDITION) */
     v.sky_world = !check.on && sky_turn != 0;      /* SKY TURN: both experiences, always */
+    v.sky_open = interp_on;                        /* (with pictures between frames: the sky for the more open view) */
     const bool hd = !hd_pack.empty() && fe.settings.cur().hd_hud;      /* HD HUD */
     v.hud = hd ? &hd_pack : nullptr;
     if (compose) v.compose(false);                 /* 2D planes and packed texture RAM */
