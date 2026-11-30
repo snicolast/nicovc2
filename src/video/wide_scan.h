@@ -36,7 +36,7 @@ private:
   std::vector<float> m_wdepth, m_wlast;          /* the same of the world's pieces alone (GpuVertex::WORLD) */
   int m_w = 0;
   /* the frame before's scene in the world, its camera and projection (wide_scan.cpp) */
-  struct Tri { float p[3][3]; };
+  struct Tri { float p[3][3]; int vp[4]; };   /* the corners in the world; its viewport (picture pixels) */
   struct Fit { float ax = 0, bx = 1, ay = 0, by = 1, k = 1; bool ok = false; };
   std::vector<Tri> m_world;
   Model2Video::Camera m_cam;

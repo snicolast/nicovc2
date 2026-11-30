@@ -51,8 +51,8 @@ void WideScan::frame(const Model2Video &video, unsigned long long frame, unsigne
   const float unfit = float(across) / float(screen::WIDTH);   /* export's x back to the picture's pixels */
   /* the camera (SUN's, exact from the scenery) and the projection, fitted to the corners: x = ax +
    * bx * cx / cz, y = ay + by * cy / cz, 1/z = k / cz */
-  const Model2Video::Camera cam = video.m_cam;
-  const bool cam_ok = video.m_sun.on && cam.ok;
+  Model2Video::Camera cam;
+  bool cam_ok = video.scenery_camera(cam);
   double sx[5] = {}, sy[5] = {}, sk = 0.0;
   int nk = 0;
   std::vector<Tri> world;
@@ -78,6 +78,7 @@ void WideScan::frame(const Model2Video &video, unsigned long long frame, unsigne
     if (cam_ok && piece)
     {
       Tri &o = world.emplace_back();
+      std::copy(vp, vp + 4, o.vp);
       for (int k = 0; k < 3; k++) Model2Video::to_world(cam, v[k].view, o.p[k]);
     }
   }
@@ -105,7 +106,7 @@ void WideScan::frame(const Model2Video &video, unsigned long long frame, unsigne
         front = c[k][2] > 0.05f;
         if (front) x[k] = fit.ax + fit.bx * c[k][0] / c[k][2], y[k] = fit.ay + fit.by * c[k][1] / c[k][2], z[k] = fit.k / c[k][2];
       }
-      if (front) raster(m_pred, w, x, y, z, 0, w - 1, 0, h - 1);
+      if (front) raster(m_pred, w, x, y, z, o.vp[0], o.vp[1], o.vp[2], o.vp[3]);   /* (its viewport: one cut to the sides stays there, one taken out stays out) */
     }
   /* a pixel of this picture that the frame before's could not see (beyond its screen) */
   const auto unseen_before = [&](int px, int py, float d) {
