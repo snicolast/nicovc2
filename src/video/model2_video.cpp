@@ -2178,6 +2178,11 @@ void Model2Video::keep_if_aside(u32 first)
 		leave_out();
 		return;
 	}
+	if (id && !was_own && m_dressing && m_extra_dressed_out.count(id))
+	{
+		leave_out();
+		return;
+	}
 	const auto span = [&](const polygon &p, float &x0, float &x1) {
 		x0 = 1e30f, x1 = -1e30f;
 		for (int k = 0; k < p.num_vertices; k++)
@@ -2438,6 +2443,7 @@ void Model2Video::judge_aside()
 			continue;
 		}
 		m_extra_left++;
+		if (!refuse && m_dressing) m_extra_dressed_out[j.id] = m_dressing;
 		for (u32 i = j.first; i < std::min(j.end, n); i++)
 		{
 			polygon &p = raster->poly_list[i];
@@ -3137,6 +3143,17 @@ void Model2Video::geo_parse()
 	m_extra_saved.clear();
 	for (auto i = m_extra_refused.begin(); i != m_extra_refused.end();)
 		i = m_extra_list - i->second > EXTRA_FORGOTTEN ? m_extra_refused.erase(i) : std::next(i);
+	m_dressing = 0;
+	if (m_workram)
+	{
+		uint32_t stage, route, stretch;
+		std::memcpy(&stage, m_workram + 0x2010, 4);     /* 0x502010 */
+		std::memcpy(&route, m_workram + 0x60ec, 4);     /* 0x5060ec */
+		std::memcpy(&stretch, m_workram + 0xa06c, 4);   /* 0x50a06c */
+		if (stage < 256 && route < 256 && stretch < 0x10000) m_dressing = (stage << 24 | route << 16 | stretch) + 1;
+	}
+	for (auto i = m_extra_dressed_out.begin(); i != m_extra_dressed_out.end();)
+		i = i->second != m_dressing ? m_extra_dressed_out.erase(i) : std::next(i);
 	m_scene_objects.clear();
 	std::memcpy(m_sun_focus_was, m_sun_focus, sizeof m_sun_focus);   /* SUN shadows: the previous list's focus, for the pictures between */
 	/* SUN shadows: the previous list's casters, for the pictures between */
