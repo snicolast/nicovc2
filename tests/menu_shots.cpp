@@ -158,6 +158,11 @@ int main(int argc, char** argv) {
         fe.key(MenuKey::Up);
         fe.key(MenuKey::Up);
     }
+    fe.key(MenuKey::TabNext);
+    shot(fe, "game");                    // GAME: LANGUAGE, English (issue #46)
+    fe.key(MenuKey::Right);
+    shot(fe, "game_japanese");
+    fe.key(MenuKey::Left);
     fe.open(Frontend::Screen::Pause);
     shot(fe, "pause");
     fe.settings.running = 1;   // ARCADE ORIGINAL's

@@ -20,8 +20,9 @@ struct PlayerSlots;
 struct GunInputs
 {
   static constexpr float SIGHT_SPEED = 0.8f;   /* picture widths per second at full deflection */
-  /* the sights' colours, player 1's and 2's (drawn ones and the pointer's) */
-  static constexpr uint32_t SIGHT_COLOR[2] = {0xffff4040, 0xff40c0ff};
+  /* the sights' colours, player 1's and 2's (drawn ones and the pointer's): the game's own, blue
+   * sparks where player 1's shots hit and red ones for player 2's */
+  static constexpr uint32_t SIGHT_COLOR[2] = {0xff40c0ff, 0xffff4040};
 
   /* where the guns aim on the window: its size in pixels (ww, wh) and in window coordinates
    * (lw, lh), the cabinet's 4:3 screen in it (r) and the wide picture's sides in screen widths */

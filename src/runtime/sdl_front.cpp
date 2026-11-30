@@ -126,6 +126,7 @@ void SdlFront::apply_settings()
   music_gain = float(std::clamp(s.music, 0, 10)) / 10.f;      /* each a part of VOLUME (sound_host.h) */
   fx_gain = float(std::clamp(s.effects, 0, 10)) / 10.f;
   guns.edge_reload = s.edge_reload;                            /* EDGE RELOAD */
+  vc2::text_language = s.language;                             /* LANGUAGE (game_state.h) */
   guns.sight_speed = GunInputs::SIGHT_SPEED * float(std::clamp(s.pad_speed, 1, 10)) / 5.f;
   if (s.crosshair_style != crosshair_style) load_crosshairs();   /* CROSSHAIR STYLE */
   sun = g.sun || getenv("VC2_SUN") != nullptr;                 /* SUN (VC2_SUN: on whatever the settings say) */
