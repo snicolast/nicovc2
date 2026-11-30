@@ -13,8 +13,8 @@
  *   edgeL/R   the share of the 4:3 screen's 16 columns next to that side with a polygon (a side
  *             empty beside an edge all covered: a room the game never built beyond what the 4:3
  *             screen sees, as FILE 2's monitors);
- *   jumpL/R/C the share of the side's / the 4:3 middle's pixels whose nearest thing changed
- *             since the frame before (gone, come, or its 1/z off by a third): a side that jumps
+ *   jumpL/R/C the share of the side's / the 4:3 middle's pixels whose nearest piece of the world
+ *             (GpuVertex::WORLD: not enemies, cars, props) changed since the frame before (gone, come, or its 1/z off by a third): a side that jumps
  *             while the middle does not is a pop at the side.
  * tools/wide_scan.py sums the lines up. */
 #pragma once
@@ -33,6 +33,7 @@ public:
 private:
   FILE *m_out;
   std::vector<float> m_depth, m_last, m_pred;   /* nearest 1/z per pixel, 0 none: now, the frame before, it seen now */
+  std::vector<float> m_wdepth, m_wlast;          /* the same of the world's pieces alone (GpuVertex::WORLD) */
   int m_w = 0;
   /* the frame before's scene in the world, its camera and projection (wide_scan.cpp) */
   struct Tri { float p[3][3]; };

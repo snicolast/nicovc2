@@ -26,6 +26,7 @@
  * own types for instances, boxes and culling. */
 #pragma once
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace world {

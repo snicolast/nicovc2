@@ -3967,7 +3967,8 @@ void Model2Video::export_polygons(std::vector<GpuVertex> &out, float t) const
     for (int i = 0; i < count; i++) farthest = std::max(farthest, src[i].pz);
     if (poly->window == scene_window && farthest > COCKPIT)
       for (int i = 0; i < count; i++)
-        v[i].sun |= GpuVertex::SCENE | (poly->light == LIGHT_UNLIT ? GpuVertex::UNLIT : 0) | (poly->light > 255 ? int32_t(poly->light) << 12 : 0);
+        v[i].sun |= GpuVertex::SCENE | (poly->light == LIGHT_UNLIT ? GpuVertex::UNLIT : 0) | (poly->light > 255 ? int32_t(poly->light) << 12 : 0) |
+                    (m_motion->world(poly->object) ? GpuVertex::WORLD : 0);
     if (wide > 0)
     {
       /* a flat piece that goes exactly from one side of the board's screen to the other is a

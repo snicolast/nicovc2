@@ -294,6 +294,8 @@ struct Model2Video
      * past the texture's edge is its other side: dots of other texels along the strip
      * (snap_7129). poly.frag holds it to the corners' own */
     static constexpr int32_t U_EVEN = 1 << 25, V_EVEN = 1 << 26;
+    /* WORLD MAP: a polygon of a piece of the game's world (tag_scene; tests: wide_scan.h) */
+    static constexpr int32_t WORLD = 1 << 27;
   };
   /* SUN shadows: the direction the sun's light travels for the list just parsed, in the space of
    * GpuVertex::view (the camera's); t below 1 (MOTION SMOOTH) that much of the way from the

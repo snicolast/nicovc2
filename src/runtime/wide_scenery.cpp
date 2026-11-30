@@ -228,6 +228,7 @@ void find_prop_entries(uint32_t stage, uint32_t route, uint32_t stretch, const s
 
 constexpr uint32_t MODELS_ROM = 0x024c8000;             /* the models' table in the data ROM (MODELS is its copy) */
 constexpr uint32_t EYE = 0x506054, TURN = 0x506090;   /* the camera: its place, its yaw (high half, a whole turn = 0x10000) */
+constexpr double PI = 3.14159265358979323846;            /* (MSVC has no M_PI) */
 constexpr double WORLD_VIEW = 35.0;                   /* half the 4:3 screen's angle across, more than it is (zooms: less) */
 constexpr double WORLD_MARGIN = 1.3;
 
@@ -264,7 +265,7 @@ world::Placement placement(const Entry &e, world::Box &box)
     if (!box.empty()) box = world::Box(), box.add({-r, -r, -r}), box.add({r, r, r});
     p.pose = world::Pose::at(t);
   }
-  else p.pose = world::Pose::at(t, float((e.w[1] >> 16) * (2.0 * M_PI / 65536.0)));
+  else p.pose = world::Pose::at(t, float((e.w[1] >> 16) * (2.0 * PI / 65536.0)));
   return p;
 }
 
@@ -298,14 +299,14 @@ std::vector<Entry> world_extras(uint32_t stage, uint32_t route, uint32_t stretch
   if (stage != ride.stage || route != ride.route) build_ride(stage, route);
   world::Camera cam;
   const world::Vec3 eye{float(as_f(rd32(EYE))), float(as_f(rd32(EYE + 4))), float(as_f(rd32(EYE + 8)))};
-  const double yaw = (rd32(TURN) >> 16) * (2.0 * M_PI / 65536.0);
+  const double yaw = (rd32(TURN) >> 16) * (2.0 * PI / 65536.0);
   const float c = float(std::cos(yaw)), s = float(std::sin(yaw));
   /* looking along (sin, 0, cos) */
   cam.to_camera.r[0][0] = c, cam.to_camera.r[0][1] = 0.f, cam.to_camera.r[0][2] = -s;
   cam.to_camera.r[1][0] = 0.f, cam.to_camera.r[1][1] = 1.f, cam.to_camera.r[1][2] = 0.f;
   cam.to_camera.r[2][0] = s, cam.to_camera.r[2][1] = 0.f, cam.to_camera.r[2][2] = c;
   cam.to_camera.t = {-(c * eye.x - s * eye.z), -eye.y, -(s * eye.x + c * eye.z)};
-  cam.tan_x = float(std::tan(WORLD_VIEW * M_PI / 180.0) * (1.0 + 2.0 * rt_wide_side) * WORLD_MARGIN);
+  cam.tan_x = float(std::tan(WORLD_VIEW * PI / 180.0) * (1.0 + 2.0 * rt_wide_side) * WORLD_MARGIN);
   cam.tan_y = 1e3f;                                                    /* (no pitch: up and down all kept) */
   cam.near_z = -4.f;                                                   /* what stands right beside the camera */
   std::vector<Entry> out;

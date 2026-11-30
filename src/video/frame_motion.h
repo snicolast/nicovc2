@@ -82,6 +82,7 @@ struct FrameMotion
   /* WORLD MAP: this list's object `object` (counted from 0 as begin_object came) is a fixed piece
    * of the game's world (src/world/), known by its model and place: never the car */
   void mark_world(u32 object) { if (object < m_objects.size()) m_objects[object].world = true; }
+  bool world(u32 object) const { return object < m_objects.size() && m_objects[object].world; }
   int place_steady(const polygon &poly, float t, poly_vertex *out) const;
 
   /* SUN: the up axis and the x axis most of this list's polygons' objects share (the scenery's),

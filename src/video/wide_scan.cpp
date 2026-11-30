@@ -41,9 +41,11 @@ void WideScan::frame(const Model2Video &video, unsigned long long frame, unsigne
 {
   const int wide = video.m_wide, across = screen::WIDTH + 2 * wide;
   const int w = across / SCALE, h = screen::HEIGHT / SCALE;
-  if (w != m_w) m_w = w, m_depth.assign(size_t(w) * h, 0.f), m_last.assign(size_t(w) * h, 0.f), m_world.clear();
+  if (w != m_w) m_w = w, m_depth.assign(size_t(w) * h, 0.f), m_last.assign(size_t(w) * h, 0.f), m_wdepth = m_depth, m_wlast = m_depth, m_world.clear();
   std::swap(m_depth, m_last);
+  std::swap(m_wdepth, m_wlast);
   std::fill(m_depth.begin(), m_depth.end(), 0.f);
+  std::fill(m_wdepth.begin(), m_wdepth.end(), 0.f);
   std::vector<Model2Video::GpuVertex> tri;
   video.export_polygons(tri);
   const float unfit = float(across) / float(screen::WIDTH);   /* export's x back to the picture's pixels */
@@ -60,8 +62,11 @@ void WideScan::frame(const Model2Video &video, unsigned long long frame, unsigne
     if (!(v[0].sun & Model2Video::GpuVertex::SCENE)) continue;   /* the sights, the revolvers */
     float x[3], y[3], z[3];
     for (int k = 0; k < 3; k++) x[k] = v[k].x * unfit / SCALE, y[k] = v[k].y / SCALE, z[k] = v[k].ooz;
-    raster(m_depth, w, x, y, z, std::max<int>(v[0].viewport[0] / SCALE, 0), std::min<int>(v[0].viewport[1] / SCALE, w - 1),
-           std::max<int>(v[0].viewport[2] / SCALE, 0), std::min<int>(v[0].viewport[3] / SCALE, h - 1));
+    const int vp[4] = {std::max<int>(v[0].viewport[0] / SCALE, 0), std::min<int>(v[0].viewport[1] / SCALE, w - 1),
+                       std::max<int>(v[0].viewport[2] / SCALE, 0), std::min<int>(v[0].viewport[3] / SCALE, h - 1)};
+    raster(m_depth, w, x, y, z, vp[0], vp[1], vp[2], vp[3]);
+    const bool piece = (v[0].sun & Model2Video::GpuVertex::WORLD) != 0;   /* a piece of the world */
+    if (piece) raster(m_wdepth, w, x, y, z, vp[0], vp[1], vp[2], vp[3]);
     for (int k = 0; k < 3; k++)
       if (v[k].view[2] > 0.05f)
       {
@@ -70,7 +75,7 @@ void WideScan::frame(const Model2Video &video, unsigned long long frame, unsigne
         sy[0] += 1, sy[1] += q, sy[2] += q * q, sy[3] += y[k], sy[4] += q * y[k];
         sk += double(z[k]) * v[k].view[2], nk++;
       }
-    if (cam_ok)
+    if (cam_ok && piece)
     {
       Tri &o = world.emplace_back();
       for (int k = 0; k < 3; k++) Model2Video::to_world(cam, v[k].view, o.p[k]);
@@ -114,16 +119,16 @@ void WideScan::frame(const Model2Video &video, unsigned long long frame, unsigne
     const float bx = m_fit.ax + m_fit.bx * b[0] / b[2], by = m_fit.ay + m_fit.by * b[1] / b[2];
     return bx < 0.f || bx >= float(w) || by < 0.f || by >= float(h);
   };
-  /* a pixel jumped: nothing like it (nothing where it has nothing, or a 1/z within a third of its
-   * own) near it in the frame before as this camera sees it (reprojected: m_pred), unless that
+  /* a pixel jumped: of the world's pieces alone (not what moves: enemies, cars, props), nothing
+   * like it (nothing where it has nothing, or a 1/z within a third of its own) near it in the frame before as this camera sees it (reprojected: m_pred), unless that
    * frame could not see it; with no camera, nothing like it within NEAR_UNMOVED pixels of it
    * in the frame before as it was (an edge that moved a few pixels is not a jump) */
   constexpr int NEAR = 1, NEAR_UNMOVED = 4;
   const auto like = [&](float a, float b) { return (a > 0.f) == (b > 0.f) && (a <= 0.f || std::fabs(a - b) <= JUMP * std::max(a, b)); };
   const auto jumped = [&](size_t i) {
     const int px = int(i % size_t(w)), py = int(i / size_t(w));
-    const float a = m_depth[i];
-    const std::vector<float> &before = reproject ? m_pred : m_last;
+    const float a = m_wdepth[i];
+    const std::vector<float> &before = reproject ? m_pred : m_wlast;
     const int r = reproject ? NEAR : NEAR_UNMOVED;
     for (int y = std::max(0, py - r); y <= std::min(h - 1, py + r); y++)
       for (int x = std::max(0, px - r); x <= std::min(w - 1, px + r); x++)
