@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -228,6 +229,10 @@ struct Model2Video
   /* ---- machine memory the video reads; the host points these at its RAM ---- */
   const u32 *m_bufferram = nullptr;      /* 0x8000 words */
   const u8 *m_workram = nullptr;         /* the game's work RAM (0x500000), for its camera (SUN) */
+  /* the camera's pitch as it was in the work RAM at the vblank (keep_camera): the pictures drawn
+   * from a list may be made on another thread while the game is already at its next frame */
+  int16_t m_pitch_kept = 0;
+  void keep_camera() { if (m_workram) std::memcpy(&m_pitch_kept, m_workram + CAMERA_PITCH, 2); }
   uint32_t (*m_peek32)(uint32_t) = nullptr;   /* the program ROM (memory.h's bus_peek32), for the stage's scenery lists */
   const u8 *m_data_rom = nullptr;        /* the data ROM (0x2000000), for the models' table */
   size_t m_data_rom_size = 0;
@@ -314,6 +319,16 @@ struct Model2Video
   static constexpr float SEAM_GAP = 0.01f;       /* world units (a metre or so each): corners nearer are one point */
   static constexpr float SEAM_NEAREST = 0.05f;   /* corners nearer the camera than this are left alone */
   bool m_close_cracks = true;
+  struct Seams   /* close_cracks' own tables, kept from one picture to the next */
+  {
+    struct Corner { int32_t c[3]; uint32_t i, next; };   /* its cell, its place in the list, the next one in its cell */
+    struct Group { float x = 0.f, y = 0.f, n = 0.f; float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f}; };
+    std::vector<Corner> corner;
+    std::vector<uint32_t> slot, cell, root, group_of;   /* the table of cells; each cell's first corner */
+    std::vector<Group> group;
+    std::vector<std::array<float, 2>> to;
+  };
+  mutable Seams m_seams;
   mutable uint64_t m_cracks_closed = 0;
   uint64_t interpolated = 0;             /* polygons placed between two lists by the last export */
   /* MAME's clip_polygon: v (num_vertices) on the inner side of the plane into vout; its count */

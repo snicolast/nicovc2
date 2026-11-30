@@ -113,12 +113,14 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
 
 void SdlFront::apply_display()
 {
+  park();
   win.apply_display(fe.settings);
   fe.invalidate();
 }
 
 void SdlFront::apply_settings()
 {
+  park();                                          /* (the renderer's settings) */
   FrontendSettings &s = fe.settings;
   const FrontendSettings::Look &g = s.cur();
   scale_3d = std::clamp(g.scale_3d, 0, 8);
@@ -134,6 +136,7 @@ void SdlFront::apply_settings()
   {
     VkRenderer &vk = win.vk;
     vk.set_smooth(g.smooth); vk.set_vsync(s.vsync);
+    vk.set_lean_queue(g.motion && !check.on);                    /* MOTION SMOOTH's pictures at every refresh: none waiting longer than it must */
     vk.saturation = float(g.saturation) / 100.f; vk.gamma = float(g.gamma) / 100.f;
     vk.sharpen = g.sharpen ? 0.5f : 0.f;                         /* Sega Rally 2's amount */
     vk.want_samples = check.on || g.aa != FrontendSettings::Aa::MSAA ? 1 : g.msaa;      /* MSAA (2X, 4X, 8X); the comparison with the CPU has none */
@@ -202,6 +205,7 @@ void SdlFront::fit_cursor()
   if (refit)                                       /* the crosshair pictures: their pixels at 1080 lines */
   {
     crosshair_fit_h = r.h;
+    park();                                        /* (the renderer's crosshair pictures) */
     for (int p = 0; p < 2; p++)
     {
       crosshair_fit[p] = Crosshairs::scaled(crosshairs.pic[p], float(r.h) / 1080.f);
@@ -424,6 +428,7 @@ void SdlFront::gun_test()
 
 bool SdlFront::menu_draw()
 {
+  park();                                          /* (the renderer's overlay) */
   gun_test();
   if (!fe.active() && loading())
   {
@@ -478,7 +483,7 @@ void SdlFront::events()
     if (e.type == SDL_EVENT_DISPLAY_ADDED || e.type == SDL_EVENT_DISPLAY_REMOVED || e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) win.list_resolutions(fe);
     if (e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_RESTORED || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
         e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED)
-      win.keep_composited();
+    { park(); win.keep_composited(); }
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat)
     {
       if (e.key.key == SDLK_PLUS || e.key.key == SDLK_KP_PLUS || e.key.key == SDLK_EQUALS) set_volume(fe.settings.volume + 1);
@@ -583,94 +588,123 @@ bool SdlFront::holds_start(const VideoHost &v, bool fresh)
   return hold;
 }
 
-bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
+void SdlFront::game_options(VideoHost &v)
 {
-  if (fresh) fit_cursor();
-  uint64_t t_drawn;
   v.no_flash = !fe.settings.cur().shot_flash;     /* SHOT FLASH */
   v.video->m_sun.on = sun;                       /* SUN, for the lists from now on */
   v.video->m_steady_light = !fe.settings.running && !check.on;   /* STEADY LIGHT: PC EDITION's */
   v.video->m_steady_cockpit = !check.on;         /* STEADY COCKPIT: both editions */
   v.video->m_heli_front = !check.on;             /* HELICOPTER IN FRONT: both editions, as REAL DEPTH */
+}
+
+void SdlFront::prepare(VideoHost &v, Model2Board &b, bool fresh)
+{
+  const VkRenderer &vk = win.vk;                   /* (only what the settings put there: the painter may be drawing) */
+  Picture &p = pic;
   const bool sights = fe.settings.crosshair && !fe.active();
   /* players whose sight is their own picture, drawn by the GPU over the picture (not in the HUD) */
-  const unsigned own_sights = win.use_gpu ? (win.vk.sight_ok[0] ? 1u : 0u) | (win.vk.sight_ok[1] ? 2u : 0u) : 0u;
+  const unsigned own_sights = (vk.sight_ok[0] ? 1u : 0u) | (vk.sight_ok[1] ? 2u : 0u);
+  p.backdrop = backdrop_mode();
+  /* The game out of sight behind it: its planes, its 3D and its HUD are not made for this
+   * picture (the menu at launch is drawn while the power-on checks run behind it, and they
+   * took most of its time), and the first picture that shows the game makes them again */
+  p.unseen = p.backdrop >= 0;
+  p.hold_start = holds_start(v, fresh);
+  /* (a wider picture than the back planes were made for, ASPECT changed in the pause menu: again) */
+  const bool compose = !p.unseen && !p.hold_start && (fresh || planes_stale || win.wide() > v.back_side);
+  if (fresh && p.unseen) planes_stale = true;
+  if (compose) planes_stale = false;
+  if (compose) v.back_side = win.wide();           /* the back planes as wide as the picture */
+  v.back_stretch = vc2::stage_with_file();         /* from the FILE screen's first frame */
+  p.fx_scene = v.back_stretch;                     /* HDR LIGHTING, BLOOM: in a stage, not on the title, the menus or the attract's screens */
+  v.back_smooth = !check.on && fe.settings.cur().sky;     /* the smooth sky (PC EDITION) */
+  v.sky_world = !check.on && sky_turn != 0;        /* SKY TURN: both experiences, always */
+  v.sky_open = interp_on;                          /* (with pictures between frames: the sky for the more open view) */
+  const bool hd = !hd_pack.empty() && fe.settings.cur().hd_hud;      /* HD HUD */
+  v.hud = hd ? &hd_pack : nullptr;
+  if (compose) v.compose(false);                   /* 2D planes and packed texture RAM */
+  p.sky_squeeze = v.back_squeeze;
+  p.sky_wide = v.back_wide;
+  v.video->m_hud_pack = hd ? &hd_pack : nullptr;
+  v.video->m_sun_shadows = vk.sun_shadows;         /* SUN SHADOWS */
+  if (hd && compose) hd_pack.begin_textures(v.tex0.data(), v.tex1.data());
+  t_prepared = SDL_GetPerformanceCounter();
+  p.r = win.picture();
+  p.want = check.on ? 1 : scale_3d ? scale_3d : std::clamp((p.r.h + H - 1) / H, 1, 8);
+  p.wide = win.wide();
+  SDL_GetWindowSizeInPixels(win.window, &p.ww, &p.wh);
+  v.video->m_wide = p.wide;                        /* for the lists from now on, and this picture's width */
+  v.video->m_hud_texture = 0x1800; v.video->m_hud_shift = win.hud_shift();   /* the revolver */
+  if (compose)
+  {
+    hud_ref_ok = hd && v.front_ref.size() == v.front.size();
+    if (hud_ref_ok) hud_ref.resize(hud.size());
+    wide_hud::spread(v.front.data(), hud.data(), win.hud_shift(), v.flash, hud_ref_ok ? v.front_ref.data() : nullptr, hud_ref_ok ? hud_ref.data() : nullptr);
+    if (sights && hud_ref_ok) hud_before = hud;
+    if (sights) guns.draw_sights(hud.data() + wide_hud::MARGIN, wide_hud::WIDTH, win.wide(), own_sights);
+    if (sights && hud_ref_ok)                      /* the sights over the HUD's pictures */
+      for (size_t i = 0; i < hud.size(); i++) if (hud[i] != hud_before[i]) hud_ref[i] = 0;
+  }
+  p.hud_on = hud_ref_ok;
+  if (shot_every && shot_file.empty() && b.frames >= shot_frame)
+  {
+    char name[512];
+    snprintf(name, sizeof name, shot_pattern.c_str(), (unsigned long long)b.frames);
+    shot_file = name;
+  }
+  {                                                /* the crosshair pictures, where the guns aim now (window pixels) */
+    const SDL_Rect s = win.screen();
+    for (int i = 0; i < 2; i++)
+    {
+      const GunInputs::Sight &g = guns.sight[i];
+      p.sight_at[i] = {sights && (own_sights >> i & 1) && g.shown, int(std::lround(float(s.x) + g.x * float(s.w))),
+                       int(std::lround(float(s.y) + g.y * float(s.h)))};
+    }
+  }
+}
+
+bool SdlFront::stage(VideoHost &v, Model2Board &b, const Picture &p, float t)
+{
+  VkRenderer &vk = win.vk;
+  vk.backdrop_mode = p.backdrop;
+  vk.fx_scene = p.fx_scene;
+  vk.sky_squeeze = p.sky_squeeze;
+  vk.sky_wide = p.sky_wide;
+  bool fine = vk.resize(p.want, p.wide);
+  const bool new_list = v.parsed != last_parsed || !vk.have_3d;   /* a new list since the last 3D picture */
+  v.sky_between(t, vk.sky_shift, vk.sky_zoom);     /* SKY TURN between frames, as the 3D */
+  if (fine && !p.unseen && !p.hold_start && (new_list || t != drawn_t))
+  {
+    fine = vk.draw_3d(*v.video, v.tex0.data(), v.tex1.data(), v.luma.data(), t, !new_list);
+    if (fine && check.on && v.parsed != last_parsed) check.compare(vk, v, b);
+    last_parsed = v.parsed; drawn_t = t;
+  }
+  for (int i = 0; i < 2; i++) vk.sight_at[i] = p.sight_at[i];
+  vk.backdrop_time = float(double(SDL_GetTicks()) / 1000.0);
+  vk.hud_on = p.hud_on; vk.hud_ref = hud_ref.data(); vk.hud_palette = v.pens;
+  return fine;
+}
+
+bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
+{
+  park();                                          /* this picture is this thread's */
+  if (fresh) fit_cursor();
+  uint64_t t_drawn;
+  game_options(v);
   if (win.use_gpu)
   {
-    VkRenderer &vk = win.vk;
-    vk.backdrop_mode = backdrop_mode();
-    /* The game out of sight behind it: its planes, its 3D and its HUD are not made for this
-     * picture (the menu at launch is drawn while the power-on checks run behind it, and they
-     * took most of its time), and the first picture that shows the game makes them again */
-    const bool unseen = vk.backdrop_mode >= 0;
-    const bool hold_start = holds_start(v, fresh);
-    /* (a wider picture than the back planes were made for, ASPECT changed in the pause menu: again) */
-    const bool compose = !unseen && !hold_start && (fresh || planes_stale || win.wide() > v.back_side);
-    if (fresh && unseen) planes_stale = true;
-    if (compose) planes_stale = false;
-    if (compose) v.back_side = win.wide();         /* the back planes as wide as the picture */
-    v.back_stretch = vc2::stage_with_file();       /* from the FILE screen's first frame */
-    vk.fx_scene = v.back_stretch;                  /* HDR LIGHTING, BLOOM: in a stage, not on the title, the menus or the attract's screens */
-    v.back_smooth = !check.on && fe.settings.cur().sky;     /* the smooth sky (PC EDITION) */
-    v.sky_world = !check.on && sky_turn != 0;      /* SKY TURN: both experiences, always */
-    v.sky_open = interp_on;                        /* (with pictures between frames: the sky for the more open view) */
-    const bool hd = !hd_pack.empty() && fe.settings.cur().hd_hud;      /* HD HUD */
-    v.hud = hd ? &hd_pack : nullptr;
-    if (compose) v.compose(false);                 /* 2D planes and packed texture RAM */
-    vk.sky_squeeze = v.back_squeeze;
-    vk.sky_wide = v.back_wide;
-    v.video->m_hud_pack = hd ? &hd_pack : nullptr;
-    v.video->m_sun_shadows = vk.sun_shadows;       /* SUN SHADOWS */
-    if (hd && compose) hd_pack.begin_textures(v.tex0.data(), v.tex1.data());
-    t_drawn = SDL_GetPerformanceCounter();
-    const SDL_Rect r = win.picture();
-    const int want = check.on ? 1 : scale_3d ? scale_3d : std::clamp((r.h + H - 1) / H, 1, 8);
-    v.video->m_wide = win.wide();                  /* for the lists from now on, and this picture's width */
-    v.video->m_hud_texture = 0x1800; v.video->m_hud_shift = win.hud_shift();   /* the revolver */
-    bool fine = vk.resize(want, v.video->m_wide);
-    const bool new_list = v.parsed != last_parsed || !vk.have_3d;   /* a new list since the last 3D picture */
-    const float t = interp_on ? interp_t : 1.f;
-    v.sky_between(t, vk.sky_shift, vk.sky_zoom);   /* SKY TURN between frames, as the 3D */
-    if (fine && !unseen && !hold_start && (new_list || t != drawn_t))
-    {
-      fine = vk.draw_3d(*v.video, v.tex0.data(), v.tex1.data(), v.luma.data(), t, !new_list);
-      if (fine && check.on && v.parsed != last_parsed) check.compare(vk, v, b);
-      last_parsed = v.parsed; drawn_t = t;
-    }
-    if (compose)
-    {
-      hud_ref_ok = hd && v.front_ref.size() == v.front.size();
-      if (hud_ref_ok) hud_ref.resize(hud.size());
-      wide_hud::spread(v.front.data(), hud.data(), win.hud_shift(), v.flash, hud_ref_ok ? v.front_ref.data() : nullptr, hud_ref_ok ? hud_ref.data() : nullptr);
-      if (sights && hud_ref_ok) hud_before = hud;
-      if (sights) guns.draw_sights(hud.data() + wide_hud::MARGIN, wide_hud::WIDTH, win.wide(), own_sights);
-      if (sights && hud_ref_ok)                    /* the sights over the HUD's pictures */
-        for (size_t i = 0; i < hud.size(); i++) if (hud[i] != hud_before[i]) hud_ref[i] = 0;
-    }
-    if (shot_every && shot_file.empty() && b.frames >= shot_frame)
-    {
-      char name[512];
-      snprintf(name, sizeof name, shot_pattern.c_str(), (unsigned long long)b.frames);
-      shot_file = name;
-    }
-    {                                              /* the crosshair pictures, where the guns aim now (window pixels) */
-      const SDL_Rect s = win.screen();
-      for (int p = 0; p < 2; p++)
-      {
-        const GunInputs::Sight &g = guns.sight[p];
-        vk.sight_at[p] = {sights && (own_sights >> p & 1) && g.shown, int(std::lround(float(s.x) + g.x * float(s.w))),
-                          int(std::lround(float(s.y) + g.y * float(s.h)))};
-      }
-    }
+    prepare(v, b, fresh);
+    t_drawn = t_prepared;
+    bool fine = stage(v, b, pic, interp_on ? interp_t : 1.f);
     const bool shot = !shot_file.empty() && b.frames >= shot_frame;    /* the window as it is about to be shown */
-    vk.backdrop_time = float(double(SDL_GetTicks()) / 1000.0);
-    vk.hud_on = hud_ref_ok; vk.hud_ref = hud_ref.data(); vk.hud_palette = v.pens;
-    fine = fine && vk.present(v.back.data(), hud.data(), r.x, r.y, r.w, r.h, shot ? &shot_file : nullptr);
+    fine = fine && win.vk.present(v.back.data(), hud.data(), pic.r.x, pic.r.y, pic.r.w, pic.r.h, shot ? &shot_file : nullptr);
     if (shot) { shot_file.clear(); shot_frame += shot_every; }
     if (!fine) { printf("Vulkan stopped working\n"); quit = true; return false; }
+    pictures++;
   }
   else
   {
+    const bool sights = fe.settings.crosshair && !fe.active();
     const bool hold_start = holds_start(v, fresh);
     if (fresh && !hold_start) { v.compose(); if (sights) guns.draw_sights(v.frame.data(), W); }
     if (!shot_file.empty() && b.frames >= shot_frame)               /* the F9 picture (the GPU's comes from present()) */
@@ -685,6 +719,174 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
   shown++;
   t_show += SDL_GetPerformanceCounter() - t_drawn;
   return true;
+}
+
+/* ---- the painter ---- */
+
+void SdlFront::Paints::add(const Paints &o)
+{
+  pictures += o.pictures; late += o.late; late_else += o.late_else;
+  for (int i = 0; i < PARTS; i++) { late_by[i] += o.late_by[i]; sum[i] += o.sum[i]; worst[i] = std::max(worst[i], o.worst[i]); }
+  held += o.held; held_sum += o.held_sum; held_worst = std::max(held_worst, o.held_worst);
+}
+
+void SdlFront::hold_frame()
+{
+  if (live.load() && !frame_held) { frame_mutex.lock(); frame_held = true; held_from = SDL_GetPerformanceCounter(); }
+}
+
+void SdlFront::release_frame()
+{
+  if (!frame_held) return;
+  frame_held = false;
+  frame_mutex.unlock();
+  const uint64_t took = SDL_GetPerformanceCounter() - held_from;
+  std::lock_guard<std::mutex> lock(paints_mutex);
+  paints_second.held++; paints_second.held_sum += took; paints_second.held_worst = std::max(paints_second.held_worst, took);
+}
+
+void SdlFront::park()
+{
+  release_frame();                                 /* (the painter may be waiting for it with the renderer in hand) */
+  if (!painter.joinable()) return;
+  { std::lock_guard<std::mutex> w(wake_mutex); live = false; }
+  std::lock_guard<std::mutex> renderer(vk_mutex);  /* its picture ends */
+  { std::lock_guard<std::mutex> w(wake_mutex); need_sync = false; }
+  parks++;
+}
+
+void SdlFront::end_painter()
+{
+  if (!painter.joinable()) return;
+  park();
+  { std::lock_guard<std::mutex> w(wake_mutex); painter_quit = true; }
+  wake.notify_all();
+  painter.join();
+}
+
+void SdlFront::publish(VideoHost &v, Model2Board &b, double period, double refresh, bool lockstep)
+{
+  /* (frame_mutex is this thread's since the vblank, or the painter is parked) */
+  const uint64_t now = SDL_GetPerformanceCounter();
+  const uint64_t tick = pacer.next_tick ? pacer.next_tick : now;
+  const double freq = double(SDL_GetPerformanceFrequency());
+  const double late = std::clamp(double(int64_t(now - tick)), 0.0, period);
+  /* (eased: a frame that took long does not move the others' pictures) */
+  if (!live.load() || pub_lag <= 0.0) pub_lag = late;
+  else pub_lag += std::clamp(0.1 * (late - pub_lag), -0.00025 * freq, 0.0005 * freq);
+  pub_tick = tick; pub_period = period;
+  const uint64_t serial = ++pub_serial;
+  published = serial; one_each = lockstep;
+  refresh_now = refresh;
+  window_w = pic.ww; window_h = pic.wh;
+  painter_video = &v; painter_board = &b;
+  release_frame();
+  if (!painter.joinable()) painter = std::thread([this] { paint(); });
+  if (!live.load())
+  {
+    { std::lock_guard<std::mutex> w(wake_mutex); live = true; }
+    wake.notify_one();
+  }
+  /* tests: a picture of every frame before the game goes on, as show() gives */
+  while (lockstep && painted_serial.load() != serial && !need_sync.load() && !painter_failed.load()) SDL_Delay(1);
+}
+
+void SdlFront::paint()
+{
+  VkRenderer &vk = win.vk;
+  const double freq = double(SDL_GetPerformanceFrequency());
+  /* the monitor's clock as acquire() shows it: when each picture began, evened out */
+  double clock = 0.0, step = 0.0;
+  uint64_t last = 0, due = 0, seen_parks = ~0ull, shot_done = 0, staged = 0;
+  uint64_t before[Paints::PARTS] = {0, 0, 0, 0};   /* what the picture before took, but the GPU */
+  int odd = 0, quick = 0;
+  bool own_pace = false;                           /* VSYNC that does not make acquire() wait */
+  for (;;)
+  {
+    {
+      std::unique_lock<std::mutex> w(wake_mutex);
+      wake.wait(w, [this] { return painter_quit.load() || (live.load() && !need_sync.load()); });
+      if (painter_quit.load()) return;
+    }
+    /* (tests: one picture of each frame, as show() gives: what a picture leaves for the next,
+     * HDR LIGHTING's exposure, is then the same) */
+    if (one_each.load() && painted_serial.load() == published.load()) { SDL_Delay(1); continue; }
+    std::lock_guard<std::mutex> renderer(vk_mutex);
+    if (!live.load() || need_sync.load()) continue;
+    const double nominal = freq / refresh_now.load();
+    if (parks.load() != seen_parks) { seen_parks = parks.load(); last = due = 0; quick = 0; own_pace = false; staged = 0; }
+    /* without VSYNC nothing waits for the monitor: a picture every refresh by the clock */
+    if (!vk.vsync || own_pace)
+    {
+      uint64_t now = SDL_GetPerformanceCounter();
+      due = due && now < due + uint64_t(nominal) ? due + uint64_t(nominal) : now;
+      if (now < due) SDL_DelayPrecise(uint64_t(double(due - now) * 1e9 / freq));
+    }
+    const int got = vk.acquire(false, window_w.load(), window_h.load());
+    if (got <= 0)
+    {
+      if (!got) painter_failed = true;
+      std::lock_guard<std::mutex> w(wake_mutex);
+      need_sync = true;
+      continue;
+    }
+    const uint64_t at = SDL_GetPerformanceCounter();
+    if (!last) { clock = double(at); step = nominal; odd = 0; }
+    else
+    {
+      const double dt = double(at - last), off = double(at) - (clock + step);
+      if (std::fabs(off) > step) clock = double(at); else clock += step + 0.1 * off;
+      if (dt > 0.6 * step && dt < 1.6 * step) { step += 0.05 * (dt - step); odd = 0; }
+      else if (++odd >= 4) { step = std::clamp(dt, 0.25 * nominal, 8.0 * nominal); odd = 0; }
+      quick = dt < 0.5 * nominal ? quick + 1 : 0;
+      if (vk.vsync && quick >= 8) own_pace = true;
+      const bool late = dt > 1.5 * nominal;
+      if (late) painted_late++;
+      painted_ticks += at - last;
+      before[Paints::GPU] = vk.waited_gpu;
+      std::lock_guard<std::mutex> lock(paints_mutex);
+      Paints &n = paints_second;
+      n.pictures++;
+      for (int i = 0; i < Paints::PARTS; i++) { n.sum[i] += before[i]; n.worst[i] = std::max(n.worst[i], before[i]); }
+      if (late)
+      {
+        n.late++;
+        if (double(before[0] + before[1] + before[2] + before[3]) < 0.5 * nominal) n.late_else++;
+        else n.late_by[std::max_element(before, before + Paints::PARTS) - before]++;
+      }
+    }
+    last = at;
+    Picture p;
+    uint64_t serial;
+    bool fine;
+    {
+      std::lock_guard<std::mutex> frame(frame_mutex);
+      const uint64_t got_frame = SDL_GetPerformanceCounter();
+      before[Paints::LOCK] = got_frame - at;
+      p = pic;
+      serial = pub_serial;
+      const float t = p.fixed_t >= 0.f ? p.fixed_t : float(std::clamp((clock - pub_lag - double(pub_tick)) / pub_period, 0.0, 1.0));
+      fine = stage(*painter_video, *painter_board, p, t);
+      /* (the planes are the same for every picture of a game frame) */
+      if (fine && serial != staged) { vk.stage_planes(painter_video->back.data(), hud.data()); staged = serial; }
+      before[Paints::DRAW] = SDL_GetPerformanceCounter() - got_frame;
+    }
+    const bool shot = !p.shot.empty() && p.shot_serial != shot_done;
+    const uint64_t send_from = SDL_GetPerformanceCounter();
+    fine = fine && vk.finish(p.r.x, p.r.y, p.r.w, p.r.h, shot ? &p.shot : nullptr);
+    before[Paints::SEND] = SDL_GetPerformanceCounter() - send_from;
+    before[Paints::SEND] -= std::min(before[Paints::SEND], vk.presenting);
+    if (!fine)
+    {
+      painter_failed = true;
+      std::lock_guard<std::mutex> w(wake_mutex);
+      need_sync = true;
+      continue;
+    }
+    if (shot) { shot_done = p.shot_serial; shots_taken = p.shot_serial; }
+    pictures++; painted++;
+    painted_serial = serial;
+  }
 }
 
 void SdlFront::pause(VideoHost &v, Model2Board &b)
@@ -712,6 +914,7 @@ void SdlFront::pause(VideoHost &v, Model2Board &b)
 
 void SdlFront::restarted()
 {
+  park();
   quit = restart = false;
   guns.hold_fire = false;
   slots.reset();
@@ -806,6 +1009,9 @@ void SdlFront::watch_attract(Model2Board &b)
 
 void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples)
 {
+  /* (whatever way out: the frame is the painter's again, and no painter when the game stops) */
+  struct Leave { SdlFront &f; ~Leave() { f.release_frame(); if (f.quit) f.park(); } } leave{*this};
+  if (!v.before_frame) v.before_frame = [this] { hold_frame(); };
   if (!guns.pad_script.empty()) guns.press_test_pads(b.frames);
   uint64_t t_in = SDL_GetPerformanceCounter();
   const uint64_t was_out = t_out, game_took = t_out ? t_in - t_out : 0;
@@ -862,12 +1068,44 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
                     shot_file.empty() && shot_pattern.empty() && !check.on;
   skipped_in_row = skip ? skipped_in_row + 1 : 0;
   skipped += skip;
+  /* MOTION SMOOTH in a game, nothing of the menu on screen: the pictures are the painter's, at
+   * the monitor's rate. VC2_PICTURES=sync: never (to compare); =thread, for the tests: whenever
+   * the game is seen, a replay too, and a picture of every frame before the game goes on */
+  static const char *const pictures_mode = getenv("VC2_PICTURES");
+  static const bool never_painter = pictures_mode && !strcmp(pictures_mode, "sync");
+  static const bool test_painter = pictures_mode && !strcmp(pictures_mode, "thread");
+  if (painter_failed.load()) { park(); printf("Vulkan stopped working\n"); quit = true; return; }
+  if (need_sync.load()) sync_until_ready = true;
+  const bool seen_alone = win.use_gpu && !fe.active() && !overlay_shown && !loading() && backdrop_mode() < 0 && !check.on;
+  bool threaded = seen_alone && !never_painter && !sync_until_ready &&
+                  (test_painter ? !turbo : interp_on && !shot_t && !replaying);
+  const uint64_t pictures_before = pictures.load();
   uint64_t picture_took = 0;
-  if (!skip && due)
+  if (threaded)
+  {
+    last_show = t_in;
+    fit_cursor();
+    game_options(v);
+    prepare(v, b, !skip);
+    pic.fixed_t = shot_t ? interp_t : interp_on ? -1.f : 1.f;
+    const bool shot = test_painter && !shot_file.empty() && b.frames >= shot_frame;
+    if (shot) { pic.shot = shot_file; pic.shot_serial++; }
+    const uint64_t wanted = pic.shot_serial;
+    t_draw += SDL_GetPerformanceCounter() - t_in; handed++;
+    publish(v, b, period, refresh, test_painter);
+    while (shot && shots_taken.load() != wanted && !need_sync.load() && !painter_failed.load()) SDL_Delay(1);
+    if (shot && shots_taken.load() == wanted) { shot_file.clear(); shot_frame += shot_every; }
+    picture_took = SDL_GetPerformanceCounter() - t_in;
+    /* the swapchain is this thread's to make: this frame's picture with it, here */
+    if (need_sync.load()) { sync_until_ready = true; threaded = false; }
+  }
+  if (!threaded) park();
+  if (!threaded && !skip && due)
   {
     last_show = t_in;
     menu_draw();
     if (!show(v, b, true, t_in)) return;
+    if (sync_until_ready && win.use_gpu && win.vk.swap_ready()) sync_until_ready = false;
     picture_took = SDL_GetPerformanceCounter() - t_in;
     if (turbo && !unthrottled)
     {
@@ -885,22 +1123,30 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
    * in show(); otherwise at its refresh rate), else a millisecond's rest */
   auto rest = [&]() {
     const uint64_t now = SDL_GetPerformanceCounter();
-    if (!interp_on || shot_t || now < next_between) { SDL_Delay(1); return; }
+    if (threaded || !interp_on || shot_t || now < next_between) { SDL_Delay(1); return; }
     interp_t = t_at(now);
     show(v, b, false, now);
     between_shown++; between_polys += v.video->interpolated;
     between_ticks += SDL_GetPerformanceCounter() - now; between_count++;
     next_between = std::max(next_between + uint64_t(double(freq) / refresh), SDL_GetPerformanceCounter() + uint64_t(double(freq) / refresh * 0.5));
   };
-  pacer.wait(audio, turbo, interp_on, period, rest);
+  pacer.wait(audio, turbo, interp_on && !threaded, period, rest);
+  if (threaded) between_count = pictures.load() - pictures_before;
   if (double fps; pacer.count(fps) && !replaying)
   {
-    char title[128];
-    if (win.use_gpu) snprintf(title, sizeof title, "Virtua Cop 2 - %.1f fps - 3D %dx%d", fps, W * win.vk.scale, H * win.vk.scale);
+    /* the pictures shown a second, and the game's own frames when MOTION SMOOTH shows more */
+    const uint64_t now = SDL_GetPerformanceCounter(), count = pictures.load();
+    const double shown_fps = title_tick && now > title_tick ? double(count - title_pictures) * double(freq) / double(now - title_tick) : fps;
+    title_tick = now; title_pictures = count;
+    char title[160];
+    if (win.use_gpu && shown_fps > fps + 1.0)
+      snprintf(title, sizeof title, "Virtua Cop 2 - %.1f fps (game %.1f) - 3D %dx%d", shown_fps, fps, W * pic.want, H * pic.want);
+    else if (win.use_gpu) snprintf(title, sizeof title, "Virtua Cop 2 - %.1f fps - 3D %dx%d", fps, W * pic.want, H * pic.want);
     else snprintf(title, sizeof title, "Virtua Cop 2 - %.1f fps - CPU", fps);
     if (b.frames < snap_note_until)
       snprintf(title + strlen(title), sizeof title - strlen(title), " - snapshot %s", v.recorder && v.recorder->recording() ? "being taken" : "saved in out/snap");
     SDL_SetWindowTitle(win.window, title);
+    note_pictures(b, shown_fps, refresh);
   }
   frames++;
   t_out = SDL_GetPerformanceCounter();
@@ -937,6 +1183,56 @@ void SdlFront::note_slow(const Model2Board &b, uint64_t wall, uint64_t game, uin
   slow_lines++;
 }
 
+void SdlFront::report_pictures(FILE *to, const Paints &p, double ms) const
+{
+  const double n = double(std::max<uint64_t>(p.pictures, 1)), h = double(std::max<uint64_t>(p.held, 1));
+  fprintf(to, "%llu late: %llu waiting for the frame, %llu drawing, %llu sending, %llu GPU, %llu none of them | ms, average and longest: wait %.2f %.1f, drawing %.2f %.1f, sending %.2f %.1f, GPU %.2f %.1f | game held the frame %.2f %.1f\n",
+          (unsigned long long)p.late, (unsigned long long)p.late_by[Paints::LOCK], (unsigned long long)p.late_by[Paints::DRAW],
+          (unsigned long long)p.late_by[Paints::SEND], (unsigned long long)p.late_by[Paints::GPU], (unsigned long long)p.late_else,
+          double(p.sum[Paints::LOCK]) * ms / n, double(p.worst[Paints::LOCK]) * ms, double(p.sum[Paints::DRAW]) * ms / n, double(p.worst[Paints::DRAW]) * ms,
+          double(p.sum[Paints::SEND]) * ms / n, double(p.worst[Paints::SEND]) * ms, double(p.sum[Paints::GPU]) * ms / n, double(p.worst[Paints::GPU]) * ms,
+          double(p.held_sum) * ms / h, double(p.held_worst) * ms);
+}
+
+bool SdlFront::open_pictures_log()
+{
+  if (pictures_log) return true;
+  if (pictures_lines >= 3000) return false;
+  std::error_code ec;
+  std::filesystem::create_directories("out", ec);
+  if (!(pictures_log = fopen("out/pictures.log", "w"))) { pictures_lines = 3000; return false; }
+  const time_t now = time(nullptr);
+  char when[32];
+  strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", localtime(&now));
+  fprintf(pictures_log, "Virtua Cop 2: seconds of MOTION SMOOTH with fewer pictures than the monitor shows (this run, from %s)\n"
+                        "late: pictures begun more than a refresh and a half after the one before, each put down to what took\n"
+                        "longest since then: the wait for the game's thread to let go of the frame, the drawing with the frame\n"
+                        "in hand, the sending of the picture's commands, or the GPU still at the picture before (none of them\n"
+                        "when all four took less than half a refresh: the driver or the monitor kept the picture)\n\n", when);
+  return true;
+}
+
+void SdlFront::note_pictures(const Model2Board &b, double shown_fps, double refresh)
+{
+  Paints second;
+  {
+    std::lock_guard<std::mutex> lock(paints_mutex);
+    second = paints_second;
+    paints_second = Paints();
+    paints_run.add(second);
+  }
+  /* a second of the painter's (not one with the menu or a pause in it) short of pictures */
+  if (double(second.pictures) < 0.5 * refresh || shown_fps >= 0.97 * refresh || pictures_lines >= 3000) return;
+  if (!open_pictures_log()) return;
+  const time_t now = time(nullptr);
+  char when[16];
+  strftime(when, sizeof when, "%H:%M:%S", localtime(&now));
+  fprintf(pictures_log, "%s frame %llu: %.1f pictures a second (monitor %.1f), ", when, (unsigned long long)b.frames, shown_fps, refresh);
+  report_pictures(pictures_log, second, 1000.0 / double(SDL_GetPerformanceFrequency()));
+  fflush(pictures_log);
+  pictures_lines++;
+}
+
 long SdlFront::replay_next(VideoHost &v, Model2Board &b, long i, long n)
 {
   auto title = [&] {
@@ -964,10 +1260,24 @@ long SdlFront::replay_next(VideoHost &v, Model2Board &b, long i, long n)
 void SdlFront::stop()
 {
   const double ms = 1000.0 / double(SDL_GetPerformanceFrequency());
+  end_painter();
   check.report();
+  if (painted.load())
+  {
+    paints_run.add(paints_second);
+    open_pictures_log();
+    for (FILE *to : {stdout, pictures_log})
+    {
+      if (!to) continue;
+      fprintf(to, "%swindow: %llu pictures by their own thread, %.1f a second, ", to == stdout ? "" : "\nthe whole run: ", (unsigned long long)painted.load(),
+              painted_ticks.load() ? double(painted.load()) * 1000.0 / (double(painted_ticks.load()) * ms) : 0.0);
+      report_pictures(to, paints_run, ms);
+    }
+  }
+  if (pictures_log) { fclose(pictures_log); pictures_log = nullptr; }
   if (frames && shown)
     printf("window: %llu frames, %llu pictures between them (%llu polygons moved in each); per frame: game %.2f ms, drawing %.2f ms, showing %.2f ms\n", (unsigned long long)frames,
-           (unsigned long long)between_shown, (unsigned long long)(between_shown ? between_polys / between_shown : 0), t_game * ms / frames, t_draw * ms / shown, t_show * ms / shown);
+           (unsigned long long)between_shown, (unsigned long long)(between_shown ? between_polys / between_shown : 0), t_game * ms / frames, t_draw * ms / (shown + handed), t_show * ms / shown);
   if (skipped || slow_lines) printf("window: %llu pictures skipped to keep time, %d slow frames in out/slow_frames.log\n", (unsigned long long)skipped, slow_lines);
   if (slow_log) { fclose(slow_log); slow_log = nullptr; }
   guns.close();

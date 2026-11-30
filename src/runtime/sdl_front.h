@@ -33,9 +33,13 @@
  */
 #pragma once
 #include <SDL3/SDL.h>
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 #include "game_window.h"
 #include "gun_inputs.h"
@@ -163,6 +167,7 @@ struct SdlFront
   static constexpr double MENU_MARGIN = 0.15;   /* of a refresh, kept free before the picture is due */
   double game_avg = 0, picture_avg = 0;
   uint64_t t_out = 0, t_game = 0, t_draw = 0, t_show = 0, frames = 0;   /* time spent, for the report at the end */
+  uint64_t handed = 0;                     /* frames whose pictures were the painter's (their making counts as drawing) */
   /* Behind time by more than a game frame (a picture that took too long, the PC busy elsewhere):
    * the frame without its picture, at most SKIP_MAX in a row, so the game and its sound keep
    * time instead of slowing down with the pictures */
@@ -178,6 +183,101 @@ struct SdlFront
   int slow_lines = 0;
   uint64_t between_ticks = 0, between_count = 0;   /* this frame's MOTION SMOOTH pictures */
   void note_slow(const Model2Board &b, uint64_t wall, uint64_t game, uint64_t picture, int queued, bool skip);
+
+  /* ---- the window's pictures ----
+   * What a picture is made from besides the game's lists and planes, set once a game frame
+   * (prepare) and drawn as often as pictures are shown (stage): by show() for one picture at a
+   * time, or by the painter below for one at every refresh of the monitor */
+  struct Picture
+  {
+    int backdrop = -1;                    /* backdrop_mode() */
+    bool unseen = false, hold_start = false, fx_scene = false, sky_wide = false, hud_on = false;
+    float sky_squeeze = 0.f;
+    SDL_Rect r{0, 0, 0, 0};               /* the picture's place in the window */
+    int want = 1, wide = 0;               /* the 3D's scale and the sides' width */
+    int ww = 0, wh = 0;                   /* the window's pixels */
+    VkRenderer::SightAt sight_at[2];
+    float fixed_t = -1.f;                 /* tests: every picture this far from the previous list (-1: by the clock) */
+    std::string shot;                     /* tests: the picture numbered shot_serial written to this file */
+    uint64_t shot_serial = 0;
+  };
+  Picture pic;
+  uint64_t t_prepared = 0;                /* when prepare() had the planes made */
+  void game_options(VideoHost &v);        /* the settings the next lists are parsed with */
+  void prepare(VideoHost &v, Model2Board &b, bool fresh);
+  bool stage(VideoHost &v, Model2Board &b, const Picture &p, float t);   /* false: Vulkan failed */
+
+  /* MOTION SMOOTH's pictures on a thread of their own (the painter), one at every refresh of the
+   * monitor whatever the game's frame takes: before, they were drawn by the game's own thread in
+   * the time each frame left over, so a monitor faster than the game only got them from a PC
+   * with time to spare (57.5 pictures a second otherwise), unevenly placed.
+   * The game's thread makes each frame's lists and planes and publishes them (publish); the
+   * painter draws from the newest two lists, each picture placed for the moment it is drawn at.
+   * Only in a game with MOTION SMOOTH, nothing of the menu on screen: whatever else touches the
+   * renderer or shows a picture itself stops the painter first (park), and show() does.
+   *   vk_mutex     the renderer: the painter holds it for each whole picture, the game's
+   *                thread only takes it in park()
+   *   frame_mutex  the lists, VideoHost's buffers, `hud` and `pic`: the game's thread from
+   *                the vblank (hold_frame, VideoHost::before_frame) until publish(), the
+   *                painter while it takes what a picture needs
+   *   wake_mutex   live, need_sync and the painter's sleep */
+  std::thread painter;
+  std::mutex vk_mutex, frame_mutex, wake_mutex;
+  std::condition_variable wake;
+  std::atomic<bool> live{false};          /* the painter draws (only the game's thread sets it) */
+  std::atomic<bool> painter_quit{false};
+  std::atomic<bool> need_sync{false};     /* the painter cannot go on by itself (the swapchain has to be made again): a show() first */
+  std::atomic<bool> painter_failed{false};
+  std::atomic<uint64_t> parks{0};         /* times parked: the painter starts its clock again after each */
+  std::atomic<uint64_t> pictures{0};      /* pictures shown, by either thread */
+  std::atomic<uint64_t> painted{0}, painted_late{0}, painted_serial{0}, shots_taken{0};
+  std::atomic<uint64_t> published{0}, painted_ticks{0};
+  std::atomic<bool> one_each{false};       /* (tests) a picture of each frame published, no more */
+  std::atomic<double> refresh_now{60.0};
+  std::atomic<int> window_w{0}, window_h{0};
+  bool frame_held = false;                /* the game's thread holds frame_mutex */
+  bool sync_until_ready = false;          /* pictures by show() until the renderer has its swapchain again */
+  VideoHost *painter_video = nullptr;
+  Model2Board *painter_board = nullptr;
+  /* The painter's timeline (under frame_mutex). Only the newest two lists are kept, so the way
+   * from list N-1 to N can be shown only until N+1 is parsed: it is shown from pub_tick + pub_lag,
+   * pub_tick when frame N was due to begin and pub_lag how long after that a frame's lists are
+   * usually published (averaged), so that it ends as the next one arrives. A frame that comes
+   * later than usual finds the pictures waiting at its list; one that comes sooner cuts the way
+   * short by as much */
+  uint64_t pub_tick = 0, pub_serial = 0;
+  double pub_period = 1.0, pub_lag = 0.0;
+  void hold_frame();                      /* before a frame is touched (VideoHost::before_frame) */
+  void release_frame();
+  void park();                            /* the painter stopped, its picture finished: the renderer is this thread's */
+  void publish(VideoHost &v, Model2Board &b, double period, double refresh, bool lockstep);
+  void paint();                           /* the painter's thread */
+  void end_painter();
+  ~SdlFront() { end_painter(); }
+  uint64_t title_pictures = 0, title_tick = 0;   /* for the pictures a second in the title */
+  /* What the painter's pictures took, for out/pictures.log (note_pictures): each second with
+   * fewer pictures than the monitor's refreshes, and the whole run at the end. A picture is late
+   * when it starts more than a refresh and a half after the one before; it is put down to
+   * whichever took longest since then: the wait for the frame (LOCK, the game's thread making
+   * its own), the drawing with the frame in hand (DRAW: the polygons placed, the planes taken),
+   * the rest of the picture's commands (SEND) or the GPU still at the picture before (GPU); or to
+   * none of them when all four took less than half a refresh (the driver or the monitor kept it) */
+  struct Paints
+  {
+    enum { LOCK, DRAW, SEND, GPU, PARTS };
+    uint64_t pictures = 0, late = 0, late_by[PARTS] = {0, 0, 0, 0}, late_else = 0;
+    uint64_t sum[PARTS] = {0, 0, 0, 0}, worst[PARTS] = {0, 0, 0, 0};
+    uint64_t held = 0, held_sum = 0, held_worst = 0;     /* the game's thread with the frame: times, ticks */
+    void add(const Paints &o);
+  };
+  std::mutex paints_mutex;
+  Paints paints_second, paints_run;       /* since the last second's line; the whole run */
+  uint64_t held_from = 0;                 /* when the game's thread took the frame */
+  FILE *pictures_log = nullptr;
+  int pictures_lines = 0;
+  bool open_pictures_log();
+  void note_pictures(const Model2Board &b, double shown_fps, double refresh);
+  void report_pictures(FILE *to, const Paints &p, double ms) const;
 
   /* fonts and pictures of the menu: next to the program, in the current directory, or two
    * folders up (the program inside build/NAME of the source tree) */

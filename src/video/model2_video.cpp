@@ -3872,9 +3872,7 @@ void Model2Video::export_polygons(std::vector<GpuVertex> &out, float t) const
   float up[3] = {0.f, 1.f, 0.f};
   if (m_workram)
   {
-    int16_t pitch;
-    std::memcpy(&pitch, m_workram + CAMERA_PITCH, 2);
-    const float a = float(pitch) * (2.f * 3.14159265f / 65536.f);
+    const float a = float(m_pitch_kept) * (2.f * 3.14159265f / 65536.f);
     up[1] = std::cos(a), up[2] = std::sin(a);
   }
   int32_t n = 0;
@@ -4084,59 +4082,88 @@ void Model2Video::close_cracks(std::vector<GpuVertex> &out) const
 {
   if (!m_close_cracks) return;
   /* the corners in cells of SEAM_GAP (the camera's space), and the groups of corners nearer than
-   * that to each other (a union: each corner's root) */
-  const auto key = [](int x, int y, int z) { return (uint64_t(uint32_t(x) & 0x1fffff) << 42) | (uint64_t(uint32_t(y) & 0x1fffff) << 21) | (uint32_t(z) & 0x1fffff); };
+   * that to each other (a union: each corner's root, the first of its group). Done for every
+   * picture MOTION SMOOTH shows, so the cells are a flat table and each pair of cells that touch
+   * is looked at once: a cell with itself and with the 13 after it of the 26 around it */
   const auto at = [](float c) { return int(std::floor(c / SEAM_GAP)); };
   const auto counts = [](const GpuVertex &v) { return (v.sun & GpuVertex::SCENE) && v.view[2] > SEAM_NEAREST; };
-  std::unordered_multimap<uint64_t, uint32_t> grid;
+  Seams &s = m_seams;
+  const uint32_t none = 0xffffffffu;
+  s.corner.clear();
   for (uint32_t i = 0; i < out.size(); i++)
-    if (counts(out[i])) grid.emplace(key(at(out[i].view[0]), at(out[i].view[1]), at(out[i].view[2])), i);
-  std::vector<uint32_t> root(out.size());
-  for (uint32_t i = 0; i < root.size(); i++) root[i] = i;
+    if (counts(out[i])) s.corner.push_back({{at(out[i].view[0]), at(out[i].view[1]), at(out[i].view[2])}, i, none});
+  if (s.corner.size() < 2) return;
+  uint32_t bits = 4;
+  while ((size_t(1) << bits) < s.corner.size() * 2) bits++;
+  const uint32_t mask = (uint32_t(1) << bits) - 1;
+  s.slot.assign(size_t(1) << bits, none);
+  s.cell.clear();
+  const auto slot_of = [&](const int32_t *c) {   /* the cell's place in the table, or the empty one it would take */
+    uint32_t h = uint32_t((uint64_t(uint32_t(c[0])) * 0x9e3779b97f4a7c15ull ^ uint64_t(uint32_t(c[1])) * 0xc2b2ae3d27d4eb4full ^ uint64_t(uint32_t(c[2])) * 0x165667b19e3779f9ull) >> 40) & mask;
+    for (;; h = (h + 1) & mask)
+    {
+      const uint32_t k = s.slot[h];
+      if (k == none) return h;
+      const Seams::Corner &first = s.corner[s.cell[k]];
+      if (first.c[0] == c[0] && first.c[1] == c[1] && first.c[2] == c[2]) return h;
+    }
+  };
+  for (uint32_t k = uint32_t(s.corner.size()); k-- > 0;)   /* (from the last: each cell's corners in their order) */
+  {
+    const uint32_t h = slot_of(s.corner[k].c);
+    if (s.slot[h] == none) s.slot[h] = uint32_t(s.cell.size()), s.cell.push_back(k);
+    else s.corner[k].next = s.cell[s.slot[h]], s.cell[s.slot[h]] = k;
+  }
+  s.root.resize(out.size());
+  for (uint32_t i = 0; i < s.root.size(); i++) s.root[i] = i;
+  std::vector<uint32_t> &root = s.root;
   const auto find = [&](uint32_t i) { while (root[i] != i) i = root[i] = root[root[i]]; return i; };
   uint32_t joined = 0;
-  for (uint32_t i = 0; i < out.size(); i++)
+  const auto join = [&](uint32_t i, uint32_t j) {
+    const GpuVertex &a = out[i], &b = out[j];
+    const float d[3] = {a.view[0] - b.view[0], a.view[1] - b.view[1], a.view[2] - b.view[2]};
+    const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if (dd >= SEAM_GAP * SEAM_GAP || (a.x == b.x && a.y == b.y)) return;   /* (the same place: joined already) */
+    if (std::memcmp(a.viewport, b.viewport, sizeof a.viewport)) return;
+    const uint32_t ra = find(i), rb = find(j);
+    if (ra != rb) root[std::max(ra, rb)] = std::min(ra, rb), joined++;
+  };
+  for (const uint32_t head : s.cell)
   {
-    const GpuVertex &a = out[i];
-    if (!counts(a)) continue;
-    const int cx = at(a.view[0]), cy = at(a.view[1]), cz = at(a.view[2]);
-    for (int n = 0; n < 27; n++)
+    for (uint32_t a = head; a != none; a = s.corner[a].next)
+      for (uint32_t b = s.corner[a].next; b != none; b = s.corner[b].next) join(s.corner[a].i, s.corner[b].i);
+    const int32_t *c = s.corner[head].c;
+    for (int n = 14; n < 27; n++)
     {
-      const auto range = grid.equal_range(key(cx + n % 3 - 1, cy + n / 3 % 3 - 1, cz + n / 9 - 1));
-      for (auto it = range.first; it != range.second; ++it)
-      {
-        const uint32_t j = it->second;
-        if (j <= i) continue;
-        const GpuVertex &b = out[j];
-        const float d[3] = {a.view[0] - b.view[0], a.view[1] - b.view[1], a.view[2] - b.view[2]};
-        const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-        if (dd >= SEAM_GAP * SEAM_GAP || (a.x == b.x && a.y == b.y)) continue;   /* (the same place: joined already) */
-        if (std::memcmp(a.viewport, b.viewport, sizeof a.viewport)) continue;
-        const uint32_t ra = find(i), rb = find(j);
-        if (ra != rb) root[std::max(ra, rb)] = std::min(ra, rb), joined++;
-      }
+      const int32_t beside[3] = {c[0] + n % 3 - 1, c[1] + n / 3 % 3 - 1, c[2] + n / 9 - 1};
+      const uint32_t k = s.slot[slot_of(beside)];
+      if (k == none) continue;
+      for (uint32_t a = head; a != none; a = s.corner[a].next)
+        for (uint32_t b = s.cell[k]; b != none; b = s.corner[b].next) join(s.corner[a].i, s.corner[b].i);
     }
   }
   if (!joined) return;
   /* each group at its corners' middle on the screen (so near, the middle in space lands there),
    * when they are all that near each other (not a chain of them along a thin thing) */
-  struct Group { float x = 0.f, y = 0.f, n = 0.f; float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f}; };
-  std::unordered_map<uint32_t, Group> group;
-  for (uint32_t i = 0; i < out.size(); i++)
+  s.group_of.assign(out.size(), none);
+  s.group.clear();
+  for (const Seams::Corner &corner : s.corner)
   {
-    if (!counts(out[i])) continue;
-    Group &g = group[find(i)];
+    const uint32_t i = corner.i, r = find(i);
+    if (s.group_of[r] == none) s.group_of[r] = uint32_t(s.group.size()), s.group.emplace_back();
+    Seams::Group &g = s.group[s.group_of[r]];
     g.x += out[i].x, g.y += out[i].y, g.n += 1.f;
     for (int k = 0; k < 3; k++) g.lo[k] = std::min(g.lo[k], out[i].view[k]), g.hi[k] = std::max(g.hi[k], out[i].view[k]);
   }
-  std::vector<std::array<float, 2>> to(out.size(), std::array<float, 2>{0.f, 0.f});   /* each corner's move on the screen */
+  std::vector<std::array<float, 2>> &to = s.to;   /* each corner's move on the screen */
+  to.assign(out.size(), std::array<float, 2>{0.f, 0.f});
   const float fit = float(WIDTH) / float(WIDTH + 2 * m_wide);   /* (GpuVertex::x of the viewport's pixels) */
   const auto on_edge_x = [&](const GpuVertex &v) { return v.x <= (v.viewport[0] + 1.5f) * fit || v.x >= (v.viewport[1] - 0.5f) * fit; };
   const auto on_edge_y = [&](const GpuVertex &v) { return v.y <= v.viewport[2] + 1.5f || v.y >= v.viewport[3] - 0.5f; };
-  for (uint32_t i = 0; i < out.size(); i++)
+  for (const Seams::Corner &corner : s.corner)
   {
-    if (!counts(out[i])) continue;
-    const Group &g = group[find(i)];
+    const uint32_t i = corner.i;
+    const Seams::Group &g = s.group[s.group_of[find(i)]];
     if (g.n < 2.f || g.hi[0] - g.lo[0] >= SEAM_GAP || g.hi[1] - g.lo[1] >= SEAM_GAP || g.hi[2] - g.lo[2] >= SEAM_GAP) continue;
     to[i] = {g.x / g.n - out[i].x, g.y / g.n - out[i].y};
     /* one the window's edge cut (a corner made there) stays on that edge */
