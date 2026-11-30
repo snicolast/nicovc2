@@ -68,6 +68,8 @@ static void kinds()
   check(ret && ret->kind == Kind::Returns, "returns");
   check(ret && ret->at(4) && !ret->at(2) && ret->distance(2) == 1 && ret->distance(3) == 1, "keys and distances");
 
+  check(w.find(2, {10.f, 0.f, 0.02f}) == index_of(w, single) && w.find(2, {10.2f, 0.f, 0.f}) < 0 && w.find(3, {10.f, 0.f, 0.f}) < 0, "find: a model where it stands, not a little off, not another model");
+
   Builder t;
   t.add(0, at(5, 0, 0, 0.f, 77), cube(1));
   t.add(1, at(5, 0, 0, 0.f, 77), cube(1));

@@ -92,6 +92,11 @@ struct World
 {
   std::vector<Instance> instances;
   int keys = 0;                     /* keys 0 .. keys - 1 */
+  std::vector<std::pair<uint32_t, int>> by_model;   /* (model, instance), sorted: find() */
+
+  /* The instance of `model` standing at `place` (its pose's t, within `near` on each axis), or -1:
+   * what an object a game draws is, from its model and where it stands in the world */
+  int find(uint32_t model, const Vec3 &place, float near = 0.05f) const;
 };
 
 struct BuildOptions

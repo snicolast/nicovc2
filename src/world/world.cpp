@@ -68,6 +68,19 @@ int Instance::distance(int key) const
   return best;
 }
 
+int World::find(uint32_t model, const Vec3 &place, float near) const
+{
+  int best = -1;
+  float best_d = near;
+  for (auto it = std::lower_bound(by_model.begin(), by_model.end(), std::make_pair(model, -1)); it != by_model.end() && it->first == model; ++it)
+  {
+    const Vec3 &t = instances[size_t(it->second)].place.pose.t;
+    const float d = std::max({std::fabs(t.x - place.x), std::fabs(t.y - place.y), std::fabs(t.z - place.z)});
+    if (d <= best_d) best_d = d, best = it->second;
+  }
+  return best;
+}
+
 void Builder::add(int key, const Placement &place, const Box &model_box)
 {
   if (key < 0 || model_box.empty()) return;
@@ -106,6 +119,8 @@ World Builder::build(const BuildOptions &options) const
     in.keys.erase(std::unique(in.keys.begin(), in.keys.end()), in.keys.end());
     in.kind = in.keys.size() == 1 ? Kind::Single : in.keys.back() - in.keys.front() + 1 == int(in.keys.size()) ? Kind::Permanent : Kind::Returns;
   }
+  for (size_t i = 0; i < w.instances.size(); i++) w.by_model.push_back({w.instances[i].place.model, int(i)});
+  std::sort(w.by_model.begin(), w.by_model.end());
   /* alternatives: much the same place, no key with both */
   for (size_t i = 0; i < w.instances.size(); i++)
     for (size_t j = i + 1; j < w.instances.size(); j++)

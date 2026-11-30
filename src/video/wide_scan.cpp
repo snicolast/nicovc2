@@ -77,13 +77,13 @@ void WideScan::frame(const Model2Video &video, unsigned long long frame, unsigne
     }
   }
   Fit fit;
-  const auto line = [](const double *s, float &a, float &b) {
+  const auto fit_line = [](const double *s, float &a, float &b) {
     const double d = s[0] * s[2] - s[1] * s[1];
     if (std::fabs(d) < 1e-9) return false;
     b = float((s[0] * s[4] - s[1] * s[3]) / d), a = float((s[3] - b * s[1]) / s[0]);
     return true;
   };
-  fit.ok = cam_ok && nk > 30 && line(sx, fit.ax, fit.bx) && line(sy, fit.ay, fit.by) && std::fabs(fit.bx) > 1e-3f && std::fabs(fit.by) > 1e-3f;
+  fit.ok = cam_ok && nk > 30 && fit_line(sx, fit.ax, fit.bx) && fit_line(sy, fit.ay, fit.by) && std::fabs(fit.bx) > 1e-3f && std::fabs(fit.by) > 1e-3f;
   fit.k = nk ? float(sk / nk) : 1.f;
   /* the frame before's triangles as this camera sees them: what the picture would be if nothing
    * came or went (m_pred) */

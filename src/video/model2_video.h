@@ -18,6 +18,8 @@
 #include "../common/screen.h"
 #include "hud_pack.h"
 
+namespace world { struct World; }
+
 struct FrameMotion;
 
 struct Model2Video
@@ -67,6 +69,12 @@ struct Model2Video
   std::unordered_map<uint32_t, uint32_t> m_extra_refused;
   uint32_t m_extra_list = 0;
   uint64_t m_extra_kept = 0, m_extra_left = 0, m_extra_sides = 0, m_extra_filled = 0;   /* objects, for tests */
+  /* WORLD MAP (src/world/): the game's world for this list (VC2: wide_scenery.cpp, the stage and
+   * route's fixed scenery from the ROM). Each list's scene
+   * objects are known against it (tag_scene): which piece of the world each is, or none (what
+   * moves: the players' car, enemies, props) */
+  const world::World *m_world = nullptr;
+  uint64_t m_world_tagged = 0, m_world_untagged = 0, m_world_lists = 0;   /* scene objects, lists with a camera; for tests */
   /* SUN shadows: the extra scenery the game's own list had (screen::EXTRA_WAS_OWN once) and the
    * list it was last sent in; such an object goes on casting its shadow (keep_if_aside). One
    * not sent for LEFT_BEHIND_GONE lists is forgotten */
@@ -372,12 +380,16 @@ private:
    * wide_scenery.cpp), each piece at a place of the program ROM's table (0x63374): one with no
    * turn of its own has the camera's matrix times its move, so its matrix and its place give the
    * camera, its shake too. False with no two pieces agreeing on one (the RAM's camera then) */
-  bool scenery_camera(Camera &out) const;
+  bool scenery_camera(Camera &out, int window = -1) const;   /* (window: the scene's; -1 m_sun_window) */
   static constexpr uint32_t SCENERY_LISTS = 0x63374;   /* [stage][route][stretch] (program ROM) */
   static constexpr size_t MODELS = 0x4c8000;           /* the models' table in the data ROM (the game copies it to 0x200000) */
   static constexpr uint32_t LAST_MODEL = 0xbb2;
-  struct SceneObject { u32 words[3]; float m[12]; u8 window; };   /* tpa, tha, oba; the matrix */
+  struct SceneObject { u32 words[3]; float m[12]; u8 window; u32 motion; };   /* tpa, tha, oba; the matrix; its object in m_motion */
   std::vector<SceneObject> m_scene_objects;   /* this list's objects */
+  /* WORLD MAP: each of m_scene_objects' piece of the world (its instance), or -1 */
+  std::vector<int> m_scene_tags;
+  std::unordered_multimap<uint64_t, uint32_t> m_shape_models;   /* an object's (tpa, tha, oba): the models with it (the models' table) */
+  void tag_scene();
   static void to_world(const Camera &cam, const float *c, float *w);
   static void to_camera(const Camera &cam, const float *w, float *c);
   /* SUN shadows: every polygon of the list lit by the sun that casts a shadow (neither

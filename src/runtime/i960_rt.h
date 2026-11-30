@@ -85,6 +85,10 @@ extern float rt_wide_side;
  * the models' points in the polygon ROM (VideoHost::start sets it) */
 extern bool rt_world_map;
 extern int rt_world_reach;
+namespace world { struct World; }
+/* the world of the stage and route the work RAM has now (built again when they change), or null
+ * (not in a stage); the video's too, in a replay (the ROM's lists, the RAM's stage) */
+const world::World *rt_world_now();
 extern const uint32_t *rt_polygon_rom;
 extern size_t rt_polygon_words;
 void rt_wide_scenery(Ctx &c);

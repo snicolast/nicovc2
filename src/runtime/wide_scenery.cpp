@@ -314,6 +314,19 @@ std::vector<Entry> world_extras(uint32_t stage, uint32_t route, uint32_t stretch
   return out;
 }
 
+}  // namespace
+
+/* WORLD MAP: see i960_rt.h */
+const world::World *rt_world_now()
+{
+  const uint32_t stage = rd32(STAGE), route = rd32(ROUTE);
+  if (stage > 5 || route > 7) return nullptr;
+  if (stage != ride.stage || route != ride.route) build_ride(stage, route);
+  return &ride.map;
+}
+
+namespace {
+
 /* ---- the intros' scenery (0x30eb0) ------------------------------------------------------ */
 
 constexpr int G6 = 22;

@@ -129,12 +129,13 @@ void FrameMotion::finish(polygon *list, u32 count)
   }
   for (size_t i = 0; i < m_objects.size(); i++) m_objects[i].key = key[i];
   /* STEADY COCKPIT (place_steady): the objects of the car the players ride in, near the camera
-   * in both lists (their origin within COCKPIT of it, moved less than a quarter of a unit) */
+   * in both lists (their origin within COCKPIT of it, moved less than a quarter of a unit), not
+   * pieces of the world (mark_world: a wall the camera passes close to) */
   if (steady_cockpit)
     for (size_t i = 0; i < m_objects.size(); i++)
     {
       ObjectPlace &o = m_objects[i];
-      if (!keyed[i] || !o.placed || o.fx == 0.f || o.fy == 0.f) continue;
+      if (!keyed[i] || !o.placed || o.world || o.fx == 0.f || o.fy == 0.f) continue;
       const auto was = m_prev_objects.find(key[i]);
       if (was == m_prev_objects.end() || !was->second.placed || was->second.fx == 0.f || was->second.fy == 0.f) continue;
       const ObjectPlace &b = was->second;
