@@ -723,14 +723,26 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
 
 /* ---- the painter ---- */
 
+void SdlFront::Paints::add(const Paints &o)
+{
+  pictures += o.pictures; late += o.late; late_else += o.late_else;
+  for (int i = 0; i < PARTS; i++) { late_by[i] += o.late_by[i]; sum[i] += o.sum[i]; worst[i] = std::max(worst[i], o.worst[i]); }
+  held += o.held; held_sum += o.held_sum; held_worst = std::max(held_worst, o.held_worst);
+}
+
 void SdlFront::hold_frame()
 {
-  if (live.load() && !frame_held) { frame_mutex.lock(); frame_held = true; }
+  if (live.load() && !frame_held) { frame_mutex.lock(); frame_held = true; held_from = SDL_GetPerformanceCounter(); }
 }
 
 void SdlFront::release_frame()
 {
-  if (frame_held) { frame_held = false; frame_mutex.unlock(); }
+  if (!frame_held) return;
+  frame_held = false;
+  frame_mutex.unlock();
+  const uint64_t took = SDL_GetPerformanceCounter() - held_from;
+  std::lock_guard<std::mutex> lock(paints_mutex);
+  paints_second.held++; paints_second.held_sum += took; paints_second.held_worst = std::max(paints_second.held_worst, took);
 }
 
 void SdlFront::park()
@@ -785,7 +797,8 @@ void SdlFront::paint()
   const double freq = double(SDL_GetPerformanceFrequency());
   /* the monitor's clock as acquire() shows it: when each picture began, evened out */
   double clock = 0.0, step = 0.0;
-  uint64_t last = 0, due = 0, seen_parks = ~0ull, shot_done = 0;
+  uint64_t last = 0, due = 0, seen_parks = ~0ull, shot_done = 0, staged = 0;
+  uint64_t before[Paints::PARTS] = {0, 0, 0, 0};   /* what the picture before took, but the GPU */
   int odd = 0, quick = 0;
   bool own_pace = false;                           /* VSYNC that does not make acquire() wait */
   for (;;)
@@ -801,7 +814,7 @@ void SdlFront::paint()
     std::lock_guard<std::mutex> renderer(vk_mutex);
     if (!live.load() || need_sync.load()) continue;
     const double nominal = freq / refresh_now.load();
-    if (parks.load() != seen_parks) { seen_parks = parks.load(); last = due = 0; quick = 0; own_pace = false; }
+    if (parks.load() != seen_parks) { seen_parks = parks.load(); last = due = 0; quick = 0; own_pace = false; staged = 0; }
     /* without VSYNC nothing waits for the monitor: a picture every refresh by the clock */
     if (!vk.vsync || own_pace)
     {
@@ -827,8 +840,20 @@ void SdlFront::paint()
       else if (++odd >= 4) { step = std::clamp(dt, 0.25 * nominal, 8.0 * nominal); odd = 0; }
       quick = dt < 0.5 * nominal ? quick + 1 : 0;
       if (vk.vsync && quick >= 8) own_pace = true;
-      if (dt > 1.5 * nominal) painted_late++;
+      const bool late = dt > 1.5 * nominal;
+      if (late) painted_late++;
       painted_ticks += at - last;
+      before[Paints::GPU] = vk.waited_gpu;
+      std::lock_guard<std::mutex> lock(paints_mutex);
+      Paints &n = paints_second;
+      n.pictures++;
+      for (int i = 0; i < Paints::PARTS; i++) { n.sum[i] += before[i]; n.worst[i] = std::max(n.worst[i], before[i]); }
+      if (late)
+      {
+        n.late++;
+        if (double(before[0] + before[1] + before[2] + before[3]) < 0.5 * nominal) n.late_else++;
+        else n.late_by[std::max_element(before, before + Paints::PARTS) - before]++;
+      }
     }
     last = at;
     Picture p;
@@ -836,14 +861,21 @@ void SdlFront::paint()
     bool fine;
     {
       std::lock_guard<std::mutex> frame(frame_mutex);
+      const uint64_t got_frame = SDL_GetPerformanceCounter();
+      before[Paints::LOCK] = got_frame - at;
       p = pic;
       serial = pub_serial;
       const float t = p.fixed_t >= 0.f ? p.fixed_t : float(std::clamp((clock - pub_lag - double(pub_tick)) / pub_period, 0.0, 1.0));
       fine = stage(*painter_video, *painter_board, p, t);
-      if (fine) vk.stage_planes(painter_video->back.data(), hud.data());
+      /* (the planes are the same for every picture of a game frame) */
+      if (fine && serial != staged) { vk.stage_planes(painter_video->back.data(), hud.data()); staged = serial; }
+      before[Paints::DRAW] = SDL_GetPerformanceCounter() - got_frame;
     }
     const bool shot = !p.shot.empty() && p.shot_serial != shot_done;
+    const uint64_t send_from = SDL_GetPerformanceCounter();
     fine = fine && vk.finish(p.r.x, p.r.y, p.r.w, p.r.h, shot ? &p.shot : nullptr);
+    before[Paints::SEND] = SDL_GetPerformanceCounter() - send_from;
+    before[Paints::SEND] -= std::min(before[Paints::SEND], vk.presenting);
     if (!fine)
     {
       painter_failed = true;
@@ -1114,6 +1146,7 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
     if (b.frames < snap_note_until)
       snprintf(title + strlen(title), sizeof title - strlen(title), " - snapshot %s", v.recorder && v.recorder->recording() ? "being taken" : "saved in out/snap");
     SDL_SetWindowTitle(win.window, title);
+    note_pictures(b, shown_fps, refresh);
   }
   frames++;
   t_out = SDL_GetPerformanceCounter();
@@ -1150,6 +1183,56 @@ void SdlFront::note_slow(const Model2Board &b, uint64_t wall, uint64_t game, uin
   slow_lines++;
 }
 
+void SdlFront::report_pictures(FILE *to, const Paints &p, double ms) const
+{
+  const double n = double(std::max<uint64_t>(p.pictures, 1)), h = double(std::max<uint64_t>(p.held, 1));
+  fprintf(to, "%llu late: %llu waiting for the frame, %llu drawing, %llu sending, %llu GPU, %llu none of them | ms, average and longest: wait %.2f %.1f, drawing %.2f %.1f, sending %.2f %.1f, GPU %.2f %.1f | game held the frame %.2f %.1f\n",
+          (unsigned long long)p.late, (unsigned long long)p.late_by[Paints::LOCK], (unsigned long long)p.late_by[Paints::DRAW],
+          (unsigned long long)p.late_by[Paints::SEND], (unsigned long long)p.late_by[Paints::GPU], (unsigned long long)p.late_else,
+          double(p.sum[Paints::LOCK]) * ms / n, double(p.worst[Paints::LOCK]) * ms, double(p.sum[Paints::DRAW]) * ms / n, double(p.worst[Paints::DRAW]) * ms,
+          double(p.sum[Paints::SEND]) * ms / n, double(p.worst[Paints::SEND]) * ms, double(p.sum[Paints::GPU]) * ms / n, double(p.worst[Paints::GPU]) * ms,
+          double(p.held_sum) * ms / h, double(p.held_worst) * ms);
+}
+
+bool SdlFront::open_pictures_log()
+{
+  if (pictures_log) return true;
+  if (pictures_lines >= 3000) return false;
+  std::error_code ec;
+  std::filesystem::create_directories("out", ec);
+  if (!(pictures_log = fopen("out/pictures.log", "w"))) { pictures_lines = 3000; return false; }
+  const time_t now = time(nullptr);
+  char when[32];
+  strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", localtime(&now));
+  fprintf(pictures_log, "Virtua Cop 2: seconds of MOTION SMOOTH with fewer pictures than the monitor shows (this run, from %s)\n"
+                        "late: pictures begun more than a refresh and a half after the one before, each put down to what took\n"
+                        "longest since then: the wait for the game's thread to let go of the frame, the drawing with the frame\n"
+                        "in hand, the sending of the picture's commands, or the GPU still at the picture before (none of them\n"
+                        "when all four took less than half a refresh: the driver or the monitor kept the picture)\n\n", when);
+  return true;
+}
+
+void SdlFront::note_pictures(const Model2Board &b, double shown_fps, double refresh)
+{
+  Paints second;
+  {
+    std::lock_guard<std::mutex> lock(paints_mutex);
+    second = paints_second;
+    paints_second = Paints();
+    paints_run.add(second);
+  }
+  /* a second of the painter's (not one with the menu or a pause in it) short of pictures */
+  if (double(second.pictures) < 0.5 * refresh || shown_fps >= 0.97 * refresh || pictures_lines >= 3000) return;
+  if (!open_pictures_log()) return;
+  const time_t now = time(nullptr);
+  char when[16];
+  strftime(when, sizeof when, "%H:%M:%S", localtime(&now));
+  fprintf(pictures_log, "%s frame %llu: %.1f pictures a second (monitor %.1f), ", when, (unsigned long long)b.frames, shown_fps, refresh);
+  report_pictures(pictures_log, second, 1000.0 / double(SDL_GetPerformanceFrequency()));
+  fflush(pictures_log);
+  pictures_lines++;
+}
+
 long SdlFront::replay_next(VideoHost &v, Model2Board &b, long i, long n)
 {
   auto title = [&] {
@@ -1180,9 +1263,18 @@ void SdlFront::stop()
   end_painter();
   check.report();
   if (painted.load())
-    printf("window: %llu pictures by their own thread, %.1f a second, %llu of them more than a refresh and a half after the one before\n",
-           (unsigned long long)painted.load(), painted_ticks.load() ? double(painted.load()) * 1000.0 / (double(painted_ticks.load()) * ms) : 0.0,
-           (unsigned long long)painted_late.load());
+  {
+    paints_run.add(paints_second);
+    open_pictures_log();
+    for (FILE *to : {stdout, pictures_log})
+    {
+      if (!to) continue;
+      fprintf(to, "%swindow: %llu pictures by their own thread, %.1f a second, ", to == stdout ? "" : "\nthe whole run: ", (unsigned long long)painted.load(),
+              painted_ticks.load() ? double(painted.load()) * 1000.0 / (double(painted_ticks.load()) * ms) : 0.0);
+      report_pictures(to, paints_run, ms);
+    }
+  }
+  if (pictures_log) { fclose(pictures_log); pictures_log = nullptr; }
   if (frames && shown)
     printf("window: %llu frames, %llu pictures between them (%llu polygons moved in each); per frame: game %.2f ms, drawing %.2f ms, showing %.2f ms\n", (unsigned long long)frames,
            (unsigned long long)between_shown, (unsigned long long)(between_shown ? between_polys / between_shown : 0), t_game * ms / frames, t_draw * ms / (shown + handed), t_show * ms / shown);

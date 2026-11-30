@@ -858,6 +858,7 @@ bool VkRenderer::draw_3d(const Model2Video &v, const uint32_t *tex0, const uint3
   }
   memcpy(vertex_buffer.data, vertices.data(), size_t(bytes));
   if (again) return pending_3d = true;
+  sheets_new = true;
   memcpy(staging.data + AT_SHEET0, tex0, size_t(SHEET_BYTES));
   memcpy(staging.data + AT_SHEET1, tex1, size_t(SHEET_BYTES));
   memcpy(staging.data + AT_LUMA, luma, 256 * 128);
@@ -942,7 +943,9 @@ bool VkRenderer::fit_shadow(const Model2Video &v, float t)
 void VkRenderer::record_3d()
 {
   pending_3d = false;
-  upload(sheet[0], AT_SHEET0); upload(sheet[1], AT_SHEET1); upload(luma_image, AT_LUMA); upload(color_image, AT_COLOR);
+  /* (the sheets as draw_3d() staged them: the same ones for the pictures between two lists) */
+  if (sheets_new) { upload(sheet[0], AT_SHEET0); upload(sheet[1], AT_SHEET1); upload(luma_image, AT_LUMA); upload(color_image, AT_COLOR); }
+  sheets_new = false;
   const bool hdr_now = hdr && fx_scene;
   glow_now = glow_sized && bloom > 0.f && fx_scene;
   exposure_drawn = exposure_slot;
@@ -1145,6 +1148,7 @@ int VkRenderer::acquire(bool remake, int ww, int wh)
   }
   const uint64_t wait_from = SDL_GetPerformanceCounter();
   wait_gpu();                                      /* `acquired` is free again, and the buffers the CPU writes */
+  waited_gpu = SDL_GetPerformanceCounter() - wait_from;
   if (swapchain)
   {
     VkResult r = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &swap_index);
@@ -1170,6 +1174,7 @@ void VkRenderer::stage_planes(const uint32_t *back, const uint32_t *front)
     memcpy(staging.data + AT_REF, hud_ref, size_t(PLANE_BYTES));
     memcpy(staging.data + AT_PALETTE, hud_palette, 64 * 64 * 4);
   }
+  planes_new = true;
 }
 
 bool VkRenderer::finish(int x, int y, int w, int h, const std::string *shot)
@@ -1179,9 +1184,13 @@ bool VkRenderer::finish(int x, int y, int w, int h, const std::string *shot)
   if (pending_3d) record_3d();
   if (!swapchain) return submit();                 /* nothing to show it in: only the 3D picture is kept up to date */
 
-  upload(back_image, AT_BACK); upload(front_image, AT_FRONT);
   const bool hd_hud = hud_on && hud_levels && hud_ref && hud_palette;
-  if (hd_hud) { upload(ref_image, AT_REF); upload(palette_image, AT_PALETTE); }
+  if (planes_new)                                  /* (the same planes for every picture of a game frame) */
+  {
+    upload(back_image, AT_BACK); upload(front_image, AT_FRONT);
+    if (hd_hud) { upload(ref_image, AT_REF); upload(palette_image, AT_PALETTE); }
+    planes_new = false;
+  }
   to_layout(target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);       /* also before its first picture */
   const bool menu = overlay_on && overlay_image.view;
   if (menu && overlay_new) { upload(overlay_image, 0, overlay_staging.buffer); overlay_new = false; }
@@ -1268,7 +1277,9 @@ bool VkRenderer::finish(int x, int y, int w, int h, const std::string *shot)
   }
   VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
   pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &rendered[index]; pi.swapchainCount = 1; pi.pSwapchains = &swapchain; pi.pImageIndices = &index;
+  const uint64_t present_from = SDL_GetPerformanceCounter();
   const VkResult r = vkQueuePresentKHR(queue, &pi);
+  presenting = SDL_GetPerformanceCounter() - present_from;
   if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) { swap_stale = true; return true; }
   return ok(r, "vkQueuePresentKHR");
 }

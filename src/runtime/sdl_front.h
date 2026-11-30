@@ -255,6 +255,29 @@ struct SdlFront
   void end_painter();
   ~SdlFront() { end_painter(); }
   uint64_t title_pictures = 0, title_tick = 0;   /* for the pictures a second in the title */
+  /* What the painter's pictures took, for out/pictures.log (note_pictures): each second with
+   * fewer pictures than the monitor's refreshes, and the whole run at the end. A picture is late
+   * when it starts more than a refresh and a half after the one before; it is put down to
+   * whichever took longest since then: the wait for the frame (LOCK, the game's thread making
+   * its own), the drawing with the frame in hand (DRAW: the polygons placed, the planes taken),
+   * the rest of the picture's commands (SEND) or the GPU still at the picture before (GPU); or to
+   * none of them when all four took less than half a refresh (the driver or the monitor kept it) */
+  struct Paints
+  {
+    enum { LOCK, DRAW, SEND, GPU, PARTS };
+    uint64_t pictures = 0, late = 0, late_by[PARTS] = {0, 0, 0, 0}, late_else = 0;
+    uint64_t sum[PARTS] = {0, 0, 0, 0}, worst[PARTS] = {0, 0, 0, 0};
+    uint64_t held = 0, held_sum = 0, held_worst = 0;     /* the game's thread with the frame: times, ticks */
+    void add(const Paints &o);
+  };
+  std::mutex paints_mutex;
+  Paints paints_second, paints_run;       /* since the last second's line; the whole run */
+  uint64_t held_from = 0;                 /* when the game's thread took the frame */
+  FILE *pictures_log = nullptr;
+  int pictures_lines = 0;
+  bool open_pictures_log();
+  void note_pictures(const Model2Board &b, double shown_fps, double refresh);
+  void report_pictures(FILE *to, const Paints &p, double ms) const;
 
   /* fonts and pictures of the menu: next to the program, in the current directory, or two
    * folders up (the program inside build/NAME of the source tree) */

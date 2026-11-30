@@ -207,6 +207,9 @@ struct VkRenderer
   /* the last present()'s time spent waiting: for the GPU's previous picture and for a free
    * picture of the window (with VSYNC, the monitor), in performance counter ticks */
   uint64_t waited = 0;
+  uint64_t waited_gpu = 0, presenting = 0;         /* of that, for the GPU to finish the picture before; and the last finish()'s wait to hand its picture over */
+  bool sheets_new = false;                         /* draw_3d() staged the texture sheets: the next 3D picture takes them */
+  bool planes_new = false;                         /* stage_planes() staged the planes: the next picture takes them */
 
   Image sheet[2], luma_image, color_image, back_image, front_image, target, depth;
   /* HD HUD (hud_pack.h): the pack's two pictures with their levels and its table (set_hud; 1x1
