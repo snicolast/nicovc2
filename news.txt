@@ -11,6 +11,15 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[9] 2026-12-01
+- Game texts in English by default (new LANGUAGE option in Options > Game)
+- Player 1's crosshair is now blue and player 2's red, as in the arcade
+- MOTION SMOOTH now follows the monitor's refresh rate
+- Better performance on slower PCs
+- Fewer seams and side pops in wide screen
+- Fixed a sky glitch after an enemy zoom in FILE 1
+- Sharper HD life hearts and English texts
+
 [8] 2026-11-30
 - FILE 2 right-hand route fixes (crash, sound, wide screen)
 
