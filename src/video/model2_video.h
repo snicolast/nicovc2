@@ -326,6 +326,7 @@ struct Model2Video
    * them. The board's path still makes its polygons: the windows' roles, the HUD's boxes and
    * the wide screen's side scenery are judged from them (while both paths are there) */
   bool m_scene_draw = false;
+  bool m_scene_listed = false;   /* the list just parsed has its objects' faces (m_scene_draw was on) */
   struct ScenePicture
   {
     std::vector<scene::GpuInstance> instances;
@@ -337,6 +338,10 @@ struct Model2Video
     std::vector<uint32_t> tables;
     uint64_t faces = 0;        /* of all its objects */
     uint32_t left_out = 0;     /* objects it cannot draw (a model in the board's RAM) */
+    uint32_t most_in_window = 0;   /* the faces of the window that has most */
+    /* how many depths a float holds between the smallest ordinary one and 1, each the next
+     * number up: scene.vert makes each face's place in the board's order one of them */
+    static constexpr uint32_t ORDER_KEYS = 0x3f800000u - 0x00800000u;
     static constexpr size_t FRAME_HEAD = 8, SETUP = 40, COLORS = 1024, DETAIL = 0x2000;
   };
   const std::vector<scene::GpuFace> &scene_faces() const { return m_gpu_faces; }
@@ -460,7 +465,7 @@ private:
   {
     u32 first_face = 0, faces = 0;
     float flash[4] = {0.f, 0.f, 0.f, 0.f};
-    enum : u8 { WHOLE, OUT, SIDES } aside = WHOLE;
+    enum : u8 { WHOLE, LEFT_OUT, ITS_SIDES } aside = WHOLE;
   };
   std::vector<SceneMore> m_scene_more;
   std::vector<scene::GpuFace> m_gpu_faces;

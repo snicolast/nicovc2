@@ -53,10 +53,10 @@ struct GpuInstance   /* 176 bytes */
   float light[4];        /* towards the light; [3]: the depth the rasterizer had before this object (GpuFace::depth_from -1) */
   float flash[4];        /* VC2 STEADY LIGHT: a second light the first only adds to; [3] 1: there is one */
   int32_t first_face, faces, setup, mode;
-  int32_t rank;          /* its window's place in the picture's order: 0 the last one opened, drawn over the others */
+  int32_t window;        /* the board draws a later window's objects over all of an earlier one's */
   int32_t flags;
   int32_t depth_adjust;  /* the board's sort setting */
-  int32_t pad0;
+  int32_t faces_before;  /* the faces of the objects before it in its window: among polygons of one sort depth the later one is in front */
   int32_t viewport[4];   /* the picture's pixels its window lets through: first x, last x, first y, last y */
   float centre[2];       /* where a point straight ahead falls, in the picture's pixels */
   float view_focus[2];   /* the lens for what is measured in the camera's space */

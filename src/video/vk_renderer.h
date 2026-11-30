@@ -240,10 +240,11 @@ struct VkRenderer
   /* SCENE DRAWN (src/scene/gpu.h; the tests' VC2_SCENE=draw sets scene_draw): the 3D picture
    * from the models' faces, kept on the card, and each list's objects, placed and lit by
    * shaders/scene.vert; poly.frag paints them as it does the polygons the CPU places. One draw an
-   * object, in the list's order: the board's order is their depth (scene.vert, f_key), and with
-   * equal depths the later one takes the pixel. Not yet in it: MOTION SMOOTH's pictures between
+   * object; the board's order within a window is their depth (scene.vert, f_key), and the
+   * windows are drawn one after another, each over the ones before. Not yet in it: MOTION SMOOTH's pictures between
    * two lists, STEADY COCKPIT, SUN and its shadows, SEAMS, SMOOTH CUTOUTS' blended edges */
   bool scene_draw = false;
+  bool scene_ok = false;                           /* this GPU can (clip distances in a vertex shader) */
   bool scene_now = false;                          /* the list taken by draw_3d is drawn so */
   Model2Video::ScenePicture scene;
   enum { SCENE_FACES, SCENE_INSTANCES, SCENE_FRAME, SCENE_TABLES, SCENE_BUFFERS };
@@ -261,8 +262,8 @@ struct VkRenderer
   bool scene_upload(int which, const void *from, size_t bytes, size_t at = 0, size_t keep = 0);
   bool draw_scene(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, bool again);
   void stage_sheets(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma);
-  /* every object of the scene's picture with one of its pipelines */
-  void record_scene(int pipeline, const float *push);
+  /* the scene's objects from `first` to before `end` with one of its pipelines */
+  void record_scene(int pipeline, const float *push, size_t first, size_t end);
 
   static bool ok(VkResult r, const char *what);
 

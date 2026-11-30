@@ -14,8 +14,6 @@
 #include "debug_jump.h"
 #include "memory.h"
 
-static bool scene_drawn();
-
 std::string SdlFront::find_dir(const char *name)
 {
   const char *base = SDL_GetBasePath();
@@ -50,6 +48,7 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
   else fe.settings.look[0] = FrontendSettings::Look::arcade(), fe.settings.look[0].scale_3d = 0;   /* the cabinet's picture, as the tests expect */
   if (one_mouse) fe.settings.mice = false;
   fe.show_debug = debug_menu || fe.settings.debug_menu;          /* DEBUG: hidden for players */
+  if (const char *mode = getenv("VC2_SCENE")) scene_test = !strcmp(mode, "draw") ? SCENE_NEW : !strcmp(mode, "plain") ? SCENE_PLAIN : SCENE_USUAL;
   if (scale_3d >= 0) fe.settings.cur().scale_3d = scale_3d;
   if (aspect >= 0) fe.settings.cur().aspect = aspect;
   if (hd_hud >= 0) fe.settings.cur().hd_hud = hd_hud != 0;
@@ -148,7 +147,8 @@ void SdlFront::apply_settings()
     vk.soft_edges = !check.on && g.cutouts;                                              /* SMOOTH CUTOUTS */
     if (const char *w = getenv("VC2_EDGE_WIDTH")) vk.edge_width = float(atof(w));       /* (tests: the outline's width in pixels) */
     vk.real_depth = !check.on;                                                           /* REAL DEPTH: each pixel's own depth (the board's order for the comparison) */
-    vk.scene_draw = scene_drawn();                                                       /* SCENE DRAWN (tests) */
+    vk.scene_draw = scene_test == SCENE_NEW;                                             /* SCENE DRAWN on trial */
+    if (scene_test != SCENE_USUAL) vk.soft_edges = false;
     vk.sun_shadows = sun && g.shadows;                                                   /* SUN SHADOWS */
     vk.hdr = !check.on && g.hdr;                                                         /* HDR LIGHTING */
     static constexpr float BLOOM_LEVELS[4] = {0.f, 0.5f, 1.f, 1.6f};                     /* BLOOM: OFF, LOW, MEDIUM, HIGH */
@@ -158,6 +158,7 @@ void SdlFront::apply_settings()
       vk.sun_shadows = sun = true;
       sscanf(sh, "%f,%f", &vk.shadow_range, &vk.shadow_strength);
     }
+    if (scene_test != SCENE_USUAL) vk.sun_shadows = false;
   }
   else
   {
@@ -494,6 +495,12 @@ void SdlFront::events()
       if (e.key.key == SDLK_F3)                                /* 3D resolution: window, x1..x4 */
       { fe.settings.cur().scale_3d = scale_3d >= 4 ? 0 : scale_3d + 1; apply_settings(); save_settings(); fe.invalidate(); }
       if (e.key.key == SDLK_F9) snap_key = true;
+      if (e.key.key == SDLK_F7 && fe.show_debug && win.use_gpu)   /* SCENE DRAWN on trial */
+      {
+        scene_test = (scene_test + 1) % 3;
+        printf("3D: %s\n", scene_test == SCENE_NEW ? "drawn from the models (new)" : scene_test == SCENE_PLAIN ? "as always, without what the new way lacks" : "as always");
+        apply_settings();
+      }
       if (replaying)
       {
         if (e.key.key == SDLK_SPACE) replay_paused = !replay_paused;
@@ -591,23 +598,16 @@ bool SdlFront::holds_start(const VideoHost &v, bool fresh)
   return hold;
 }
 
-/* SCENE DRAWN (vk_renderer.h), for the tests: VC2_SCENE=draw. Off otherwise: the picture is the
- * one made from the polygons the CPU places */
-static bool scene_drawn()
-{
-  static const char *const mode = getenv("VC2_SCENE");
-  static const bool on = mode && !strcmp(mode, "draw");
-  return on;
-}
-
 void SdlFront::game_options(VideoHost &v)
 {
-  v.video->m_scene_draw = win.use_gpu && scene_drawn();
+  v.video->m_scene_draw = win.use_gpu && scene_test == SCENE_NEW;   /* SCENE DRAWN on trial */
+  v.video->m_close_cracks = scene_test == SCENE_USUAL;
   v.no_flash = !fe.settings.cur().shot_flash;     /* SHOT FLASH */
   v.video->m_sun.on = sun;                       /* SUN, for the lists from now on */
   v.video->m_steady_light = !fe.settings.running && !check.on;   /* STEADY LIGHT: PC EDITION's */
-  v.video->m_steady_cockpit = !check.on;         /* STEADY COCKPIT: both editions */
+  v.video->m_steady_cockpit = !check.on && scene_test == SCENE_USUAL;   /* STEADY COCKPIT: both editions */
   v.video->m_heli_front = !check.on;             /* HELICOPTER IN FRONT: both editions, as REAL DEPTH */
+  if (scene_test != SCENE_USUAL) v.video->m_sun.on = false;
 }
 
 void SdlFront::prepare(VideoHost &v, Model2Board &b, bool fresh)
@@ -655,6 +655,11 @@ void SdlFront::prepare(VideoHost &v, Model2Board &b, bool fresh)
     wide_hud::spread(v.front.data(), hud.data(), win.hud_shift(), v.flash, hud_ref_ok ? v.front_ref.data() : nullptr, hud_ref_ok ? hud_ref.data() : nullptr);
     if (sights && hud_ref_ok) hud_before = hud;
     if (sights) guns.draw_sights(hud.data() + wide_hud::MARGIN, wide_hud::WIDTH, win.wide(), own_sights);
+    /* SCENE DRAWN on trial: its mark, one square (as always, like for like) or two (the new way) */
+    if (fe.show_debug)
+      for (int k = 0; k < scene_test; k++)
+        for (int y = 6; y < 14; y++)
+          for (int x = 0; x < 8; x++) hud[size_t(y) * wide_hud::WIDTH + size_t(wide_hud::MARGIN - win.wide() + 6 + k * 12 + x)] = scene_test == SCENE_NEW ? 0xff30e060u : 0xffe0c030u;
     if (sights && hud_ref_ok)                      /* the sights over the HUD's pictures */
       for (size_t i = 0; i < hud.size(); i++) if (hud[i] != hud_before[i]) hud_ref[i] = 0;
   }
@@ -1052,14 +1057,14 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
   /* MOTION SMOOTH: while the game waits for its next frame, the 3D between its last two
    * lists at the monitor's rate (the picture one game frame behind) */
   const bool attract = vc2::in_attract();
-  interp_on = win.use_gpu && fe.settings.cur().motion && !attract && !turbo && !check.on && shot_pattern.empty() && shot_file.empty();
+  interp_on = win.use_gpu && fe.settings.cur().motion && !attract && !turbo && !check.on && shot_pattern.empty() && shot_file.empty() && scene_test == SCENE_USUAL;
   const double period = double(freq) / FRAME_HZ;
   if (v.parsed != list_parsed) { list_parsed = v.parsed; list_at = t_in; }
   auto t_at = [&](uint64_t now) { return float(std::clamp(double(now - list_at) / period, 0.0, 1.0)); };
   interp_t = t_at(t_in);
   /* tests: VC2_SHOT_T=T draws every picture T of the way from the previous list (window shots) */
   static const char *const shot_t = getenv("VC2_SHOT_T");
-  if (shot_t && win.use_gpu) { interp_on = true; interp_t = float(atof(shot_t)); }
+  if (shot_t && win.use_gpu && scene_test == SCENE_USUAL) { interp_on = true; interp_t = float(atof(shot_t)); }
   /* At full speed (the power-on checks behind the main menu, LOADING, Tab) a picture at the
    * monitor's rate, so the menu and LOADING go on moving smoothly, and the game's frames in
    * between. With VSYNC a picture waits for the monitor: the time is counted from when it was
@@ -1090,7 +1095,7 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
   if (painter_failed.load()) { park(); printf("Vulkan stopped working\n"); quit = true; return; }
   if (need_sync.load()) sync_until_ready = true;
   const bool seen_alone = win.use_gpu && !fe.active() && !overlay_shown && !loading() && backdrop_mode() < 0 && !check.on;
-  bool threaded = seen_alone && !never_painter && !sync_until_ready && !scene_drawn() &&
+  bool threaded = seen_alone && !never_painter && !sync_until_ready && scene_test == SCENE_USUAL &&
                   (test_painter ? !turbo : interp_on && !shot_t && !replaying);
   const uint64_t pictures_before = pictures.load();
   uint64_t picture_took = 0;
@@ -1258,7 +1263,7 @@ long SdlFront::replay_next(VideoHost &v, Model2Board &b, long i, long n)
   title();
   for (float shown_t = -1.f; replay_paused && replay_step == 0 && !quit;)
   {
-    if (win.use_gpu && fe.settings.cur().motion) { interp_on = replay_t < 1.f; interp_t = replay_t; }
+    if (win.use_gpu && fe.settings.cur().motion && scene_test == SCENE_USUAL) { interp_on = replay_t < 1.f; interp_t = replay_t; }
     if (replay_t != shown_t) { title(); shown_t = replay_t; }
     if (!show(v, b, false, SDL_GetPerformanceCounter())) return -1;
     SDL_Delay(15);

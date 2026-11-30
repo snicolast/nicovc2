@@ -7,12 +7,12 @@
 // Model2Video::export_polygons adds for the PC picture. poly.frag (its SCENE variants) paints it.
 struct Face { vec4 p[4]; vec4 n; ivec4 th; ivec4 uv[2]; ivec4 k; };   // k: attribute, depth_from, tag, flags
 // m: the matrix's columns, w: lens x, lens y, texture detail, normals' scale; light.w: the depth before it
-// a: first face, faces, setup, mode; b: window's rank, flags, sort setting; c: centre, lens for the camera's space
+// a: first face, faces, setup, mode; b: window, flags, sort setting, faces before it in its window; c: centre, lens for the camera's space
 struct Instance { vec4 m[4]; vec4 light; vec4 flash; ivec4 a; ivec4 b; ivec4 vp; vec4 c; ivec4 band; };
 layout(std430, set = 1, binding = 0) readonly buffer Faces { Face faces[]; };
 layout(std430, set = 1, binding = 1) readonly buffer Instances { Instance instances[]; };
 // 0: fit, wide, the HUD's shift, the z clip; 1: the world's up, COCKPIT; 2, 3: the HUD's boxes;
-// 4: HD HUD textures, the screen's x and y offsets; from 8 on 40 a light setup (32 shades, 8 x 4 detail factors)
+// 4: HD HUD textures, the screen's x and y offsets, faces a sort depth; from 8 on 40 a light setup (32 shades, 8 x 4 detail factors)
 layout(std430, set = 1, binding = 2) readonly buffer Frame { vec4 frame[]; };
 // 1024 colours, the detail table's 0x8000 bytes, the HD HUD's textures (header words, entry)
 layout(std430, set = 1, binding = 3) readonly buffer Tables { uint tables[]; };
@@ -23,6 +23,7 @@ layout(location = 0) flat out ivec4 f_hdr; layout(location = 1) flat out ivec4 f
 layout(location = 3) flat out int f_hud;
 layout(location = 4) out vec3 s_view; layout(location = 5) flat out int f_sun;
 layout(location = 6) flat out float f_key; layout(location = 7) flat out ivec2 f_band;
+out gl_PerVertex { vec4 gl_Position; float gl_ClipDistance[4]; };
 
 const int CORNER[6] = int[6](0, 1, 2, 0, 2, 3);
 const int FRAME_HEAD = 8, SETUP = 40, COLORS = 1024, DETAIL = 0x2000;
@@ -69,7 +70,11 @@ int sort_key(float z, int adjust)
   return 0xffff;
 }
 
-void none() { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); }   // a face left out: all its vertices at one place
+void none()                                        // a face left out: all its vertices at one place
+{
+  gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+  for (int i = 0; i < 4; i++) gl_ClipDistance[i] = 0.0;
+}
 
 void main()
 {
@@ -165,11 +170,14 @@ void main()
   int texlod = int((detail >> 8) & 0x7f80u) - 0x3f80 + int((tables[COLORS + int(at >> 2)] >> ((at & 3u) * 8u)) & 0xffu);
   int depth_from = f.k.y;
   float z = depth_from < 0 ? o.light.w : depth_from == fi - o.a.x ? sort_depth(f, o) : sort_depth(faces[o.a.x + depth_from], o);
-  // the board draws its windows last one first and each from its nearest depth on, and a pixel is
-  // the first polygon's that takes it; in one depth, the last polygon sent first. Here that order
-  // is the depth itself, exact in 24 bits: the objects are drawn in the list's order and a
-  // polygon takes a pixel from another of the same depth (less or equal)
-  f_key = float(o.b.x * 65536 + sort_key(z, o.b.z)) / 16777216.0;
+  // the board draws a window from its nearest sort depth on, and a pixel is the first polygon's
+  // that takes it; in one depth, the last polygon sent first. Here that order is the depth the
+  // fragment writes, one number a face: its sort depth first, then the later face nearer. A float
+  // holds them exactly as the numbers one after another from the smallest ordinary one up (their
+  // bits counted up: 65536 depths times the faces of a window fit below 1); the windows are
+  // drawn one after another, each over the ones before (vk_renderer, record_3d)
+  int per_depth = int(frame[4].w);
+  f_key = intBitsToFloat(0x00800000 + sort_key(z, o.b.z) * per_depth + (per_depth - 1 - min(o.b.w + (fi - o.a.x), per_depth - 1)));
 
   // ---- the PC picture (Model2Video::export_polygons) ----
   bool in_scene = (o.b.y & SCENE_WINDOW) != 0;
@@ -242,6 +250,13 @@ void main()
   }
   if (moved) cx = to * s.z;
   cx += shift * s.z;
+  // cut to its window as the board cuts it (half a pixel more: poly.frag keeps the exact pixels).
+  // A polygon that comes right up to the camera has a 1/z far beyond what the picture shows of
+  // it, and the card's arithmetic across the whole of it left the texture off by a texel far away
+  gl_ClipDistance[0] = cx - (float(o.vp.x) - 0.5) * fit * s.z;
+  gl_ClipDistance[1] = (float(o.vp.y) + 1.5) * fit * s.z - cx;
+  gl_ClipDistance[2] = cy - (float(o.vp.z) - 0.5) * s.z;
+  gl_ClipDistance[3] = (float(o.vp.w) + 1.5) * s.z - cy;
   // REAL DEPTH's nearest depth (rd.x 2): 1/z scaled down, the greater the nearer; else the fragment's is f_key
   float depth = u.rd.x > 1.5 ? min(REAL_SCALE, s.z) : 0.5 * s.z;
   gl_Position = vec4(cx / 248.0 - s.z, cy / 192.0 - s.z, depth, s.z);

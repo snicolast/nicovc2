@@ -216,6 +216,7 @@ bool VkRenderer::pick_gpu()
     f2.pNext = &f13;
     vkGetPhysicalDeviceFeatures2(d, &f2);
     if (!f13.dynamicRendering) continue;
+    const bool clips = f2.features.shaderClipDistance;
     uint32_t qn = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(d, &qn, nullptr);
     std::vector<VkQueueFamilyProperties> q(qn);
@@ -226,7 +227,7 @@ bool VkRenderer::pick_gpu()
       vkGetPhysicalDeviceSurfaceSupportKHR(d, i, surface, &shows);
       if (!(q[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) || !shows) continue;
       const int rank = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
-      if (rank > best) { best = rank; gpu = d; queue_family = i; name = p.deviceName; }
+      if (rank > best) { best = rank; gpu = d; queue_family = i; name = p.deviceName; scene_ok = clips; }
       break;
     }
   }
@@ -243,8 +244,10 @@ bool VkRenderer::make_device()
   VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
   f13.dynamicRendering = VK_TRUE;
   const char *const extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+  VkPhysicalDeviceFeatures features{};
+  features.shaderClipDistance = scene_ok ? VK_TRUE : VK_FALSE;   /* SCENE DRAWN: scene.vert cuts each polygon to its window */
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-  di.pNext = &f13; di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi;
+  di.pNext = &f13; di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.pEnabledFeatures = &features;
   di.enabledExtensionCount = 1; di.ppEnabledExtensionNames = extensions;
   if (!ok(vkCreateDevice(gpu, &di, nullptr, &device), "vkCreateDevice")) return false;
   volkLoadDevice(device);
@@ -430,7 +433,7 @@ bool VkRenderer::make_pipeline(int kind, VkFormat color_format)
   }
   vkDestroyShaderModule(device, vs, nullptr);
   vkDestroyShaderModule(device, fs, nullptr);
-  if (polygons && made) made = make_scene_pipelines();
+  if (polygons && made && scene_ok) made = make_scene_pipelines();
   return made;
 }
 
@@ -477,8 +480,7 @@ bool VkRenderer::scene_upload(int which, const void *from, size_t bytes, size_t 
 }
 
 /* SCENE DRAWN: as the polygons' pipelines (make_pipeline), with scene.vert and no vertex buffer.
- * The depth is the board's order, written by the fragment shader (equal for two polygons of one
- * depth of the board's sort: the later one drawn takes the pixel) */
+ * The depth is the board's order within a window, written by the fragment shader */
 bool VkRenderer::make_scene_pipelines()
 {
   for (VkPipeline &made : scene_pipeline)
@@ -506,7 +508,7 @@ bool VkRenderer::make_scene_pipelines()
   VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
   multisample.rasterizationSamples = VkSampleCountFlagBits(this->samples);
   VkPipelineDepthStencilStateCreateInfo depth_state{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-  depth_state.depthTestEnable = VK_TRUE; depth_state.depthWriteEnable = VK_TRUE; depth_state.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+  depth_state.depthTestEnable = VK_TRUE; depth_state.depthWriteEnable = VK_TRUE; depth_state.depthCompareOp = VK_COMPARE_OP_LESS;
   VkPipelineColorBlendAttachmentState blend{};
   blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
   VkPipelineColorBlendAttachmentState blends[2] = {blend, blend};
@@ -958,7 +960,7 @@ bool VkRenderer::draw_scene(const Model2Video &v, const uint32_t *tex0, const ui
 
 bool VkRenderer::draw_3d(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, float t, bool again)
 {
-  scene_now = scene_draw;
+  scene_now = scene_draw && scene_ok && v.m_scene_listed;
   if (scene_now) return draw_scene(v, tex0, tex1, luma, again);
   v.export_polygons(vertices, t);
   drawn = vertices.size();
@@ -1024,13 +1026,13 @@ bool VkRenderer::draw_3d(const Model2Video &v, const uint32_t *tex0, const uint3
   return pending_3d = true;
 }
 
-void VkRenderer::record_scene(int pipeline, const float *push)
+void VkRenderer::record_scene(int pipeline, const float *push, size_t first, size_t end)
 {
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scene_pipeline[pipeline]);
   const VkDescriptorSet sets[2] = {passes[POLYGONS].set, scene_set};
   vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scene_layout, 0, 2, sets, 0, nullptr);
   vkCmdPushConstants(cmd, scene_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32 * sizeof(float), push);
-  for (size_t i = 0; i < scene.instances.size(); i++)
+  for (size_t i = first; i < end; i++)
     vkCmdDraw(cmd, uint32_t(scene.instances[i].faces) * 6, 1, uint32_t(scene.instances[i].first_face) * 6, uint32_t(i));
 }
 
@@ -1156,7 +1158,7 @@ void VkRenderer::record_3d()
     if (scene_now)
     {
       vkCmdSetDepthBias(cmd, -REAL_CONSTANT, 0.f, -REAL_SLOPE * float(scale));
-      record_scene(SCENE_NEAR, push);
+      record_scene(SCENE_NEAR, push, 0, scene.instances.size());
     }
     else
     {
@@ -1208,12 +1210,26 @@ void VkRenderer::record_3d()
   set_area(0, 0, target.w, target.h, target.w, target.h);
   if (scene_now)
   {
-    record_scene(SCENE_PICTURE, push);
-    if (see_through)                               /* ALPHA BLENDING: the checkered faces over the rest */
+    /* window by window, each over the ones before: the board draws a later window's polygons
+     * over all of an earlier one's (the depth, their order within a window, starts again) */
+    for (size_t first = 0, end; first < scene.instances.size(); first = end)
     {
-      push[28] = 1.f;
-      record_scene(SCENE_CHECKER_DEPTH, push);
-      record_scene(SCENE_CHECKER_BLEND, push);
+      for (end = first + 1; end < scene.instances.size() && scene.instances[end].window == scene.instances[first].window;) end++;
+      if (first)
+      {
+        VkClearAttachment clear{};
+        clear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT; clear.clearValue.depthStencil = {1.f, 0};
+        const VkClearRect all{{{0, 0}, {uint32_t(target.w), uint32_t(target.h)}}, 0, 1};
+        vkCmdClearAttachments(cmd, 1, &clear, 1, &all);
+      }
+      push[28] = 0.f;
+      record_scene(SCENE_PICTURE, push, first, end);
+      if (see_through)                             /* ALPHA BLENDING: its checkered faces over the rest */
+      {
+        push[28] = 1.f;
+        record_scene(SCENE_CHECKER_DEPTH, push, first, end);
+        record_scene(SCENE_CHECKER_BLEND, push, first, end);
+      }
     }
   }
   else

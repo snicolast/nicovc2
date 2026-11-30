@@ -1,5 +1,6 @@
-/* SCENE (src/scene/): a model's strip read into a mesh (model2_mesh), and the words the board's
- * geometrizer would hand its rasterizer worked out from a mesh and an instance (board_words).
+/* SCENE (src/scene/): a model's strip read into a mesh (model2_mesh), the words the board's
+ * geometrizer would hand its rasterizer worked out from a mesh and an instance (board_words),
+ * and a mesh's faces as a graphics card takes them (gpu_faces).
  * The strip here is made up: no ROM. Against the game's own models the same is checked object
  * by object with VC2_SCENE=check (Model2Video::scene_check). */
 #include <cstdio>
@@ -7,6 +8,7 @@
 #include <vector>
 #include "../src/scene/board.h"
 #include "../src/scene/draw_list.h"
+#include "../src/scene/gpu.h"
 #include "../src/scene/mesh.h"
 
 static int failures = 0;
@@ -119,6 +121,56 @@ int main()
   in.scale = 1.f, in.links = 0;
   board_words(mesh, in, setup, out);
   check(out.words.size() == 10 && out.words.back() == 0, "no links: its two first points alone");
+
+  /* the faces for a graphics card: four links painted from the texture ROM (corners) and the rasterizer's RAM (headers) */
+  {
+    constexpr uint32_t OWN_NEAR = 1 << 10, OWN_FAR = 2 << 10, HEADER_ON = 1 << 12, HEADER_BACK = 0x1fu << 12;
+    std::vector<uint32_t> strip;
+    point(strip, P[0][0], P[0][1], P[0][2]), point(strip, P[1][0], P[1][1], P[1][2]);
+    link(strip, QUAD | 2 << 8 | HEADER_ON, P[2], P[3]);
+    link(strip, TRIANGLE | 1 << 8 | OWN_NEAR | HEADER_BACK, P[4], nullptr);
+    link(strip, QUAD | 3 << 8, P[5], P[6]);
+    link(strip, QUAD | 1 << 8 | OWN_FAR, P[7], P[8]);
+    strip.push_back(END), point(strip, 0.f, 0.f, 0.f);
+    const Mesh model = model2_mesh(strip.data(), strip.size(), 0);
+
+    std::vector<uint16_t> texture_rom(0x100, 0), ram(0x10000, 0);
+    for (int i = 0; i < 30; i++) texture_rom[0x10 + i] = uint16_t(i & 1 ? 0x80 : 0x100 + i);   /* v, u a corner: every u 0x80 */
+    texture_rom[0x10 + 8 + 5] = 0x90;                                                          /* but the triangle's third */
+    ram[0x20] = 0x4000, ram[0x21] = 0x11, ram[0x22] = 0x12, ram[0x23] = 0x13;                  /* textured */
+    ram[0x24] = 0x0001, ram[0x27] = 0x77;                                                      /* not */
+    TextureWords words;
+    words.rom = texture_rom.data(), words.rom_mask = 0xff, words.ram = ram.data();
+
+    std::vector<GpuFace> faces;
+    gpu_faces(model, 0xfffff, 0x10, 0x800020, words, faces);
+    check(faces.size() == 4 && sizeof(GpuFace) == 144 && sizeof(GpuInstance) == 176, "a face for each link, of the size the shader reads");
+    if (faces.size() == 4)
+    {
+      const GpuFace &a = faces[0], &b = faces[1], &c = faces[2], &d = faces[3];
+      check(a.corner[0][0] == P[1][0] && a.corner[1][0] == P[0][0] && a.corner[2][1] == P[2][1] && a.corner[3][0] == P[3][0] && a.corner[3][3] == 1.f &&
+            a.normal[2] == 1.f && a.normal[3] == 0.f && a.attr == int32_t(QUAD | 2 << 8 | HEADER_ON), "its corners in the board's order, its normal, its attribute");
+      check(a.uv[0][0] == 0x80 && a.uv[0][1] == 0x100 && a.uv[3][0] == 0x80 && a.uv[3][1] == 0x106, "each corner's u and v from the ROM's v, u");
+      check(a.header[0] == 0x4000 && a.header[3] == 0x13 && b.header[0] == 1 && b.header[3] == 0x77 && c.header[1] == 0x11 && d.header[2] == 0x12,
+            "the headers a step on after the first face and a step back after the second");
+      check(b.uv[0][1] == 0x108 && b.uv[2][0] == 0x90 && b.uv[3][0] == 0x90 && b.uv[3][1] == b.uv[2][1] && b.corner[3][1] == b.corner[2][1] && c.uv[0][1] == 0x10e,
+            "a triangle: six words of corners, its fourth corner its third");
+      check(a.depth_from == -1 && b.depth_from == 1 && c.depth_from == 1 && d.depth_from == 3, "whose depth each has for the board's sort");
+      check(a.flags == GpuFace::U_EVEN && b.flags == 0 && c.flags == GpuFace::U_EVEN, "textured with one u at every corner");
+    }
+
+    faces.clear();
+    gpu_faces(model, 2, 0x10, 0x800020, words, faces);
+    check(faces.size() == 2, "no more faces than the object's links");
+
+    const uint64_t hash = texture_words_hash(model, 0xfffff, 0x10, 0x800020, words);
+    ram[0x28] = 5;
+    check(texture_words_hash(model, 0xfffff, 0x10, 0x800020, words) == hash, "a word none of its faces reads: painted alike");
+    ram[0x27] = 0x78;
+    check(texture_words_hash(model, 0xfffff, 0x10, 0x800020, words) != hash, "a header of its own rewritten: not");
+    check(texture_words_hash(model, 1, 0x10, 0x800020, words) == texture_words_hash(model, 1, 0x10, 0x800020, words) &&
+          texture_words_hash(model, 1, 0x10, 0x800020, words) != hash, "fewer links: other words");
+  }
 
   printf(failures ? "%d FAILED\n" : "scene: all passed\n", failures);
   return failures != 0;
