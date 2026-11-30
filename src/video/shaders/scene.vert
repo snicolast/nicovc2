@@ -250,9 +250,11 @@ void main()
   }
   if (moved) cx = to * s.z;
   cx += shift * s.z;
-  // cut to its window as the board cuts it (half a pixel more: poly.frag keeps the exact pixels).
-  // A polygon that comes right up to the camera has a 1/z far beyond what the picture shows of
-  // it, and the card's arithmetic across the whole of it left the texture off by a texel far away
+  // cut to its window as the board cuts it (half a pixel more: poly.frag keeps the exact pixels),
+  // so the card never works on more of a polygon than its window shows. (A quad's texture is
+  // spread over its two triangles, the same two however it is cut; the usual path fans the cut
+  // polygon from its first corner left and the board goes line by line between its edges: three
+  // ways that agree on a flat quad evenly painted and are a texel apart on others)
   gl_ClipDistance[0] = cx - (float(o.vp.x) - 0.5) * fit * s.z;
   gl_ClipDistance[1] = (float(o.vp.y) + 1.5) * fit * s.z - cx;
   gl_ClipDistance[2] = cy - (float(o.vp.z) - 0.5) * s.z;
