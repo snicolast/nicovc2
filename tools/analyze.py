@@ -265,7 +265,18 @@ def pointer_seeds(d, insns, roots, banned=()):
     """Pointers are taken from the data area, from `lda` constants of known code and from
     the words of the code area that no known instruction covers (tables between functions,
     such as the one at 0x31498 with the handler 0x2fdcc); not from load addresses."""
-    sources = [a + 4 for a, i in insns.items() if i.mnem == "lda" and i.size == 8]
+    ldas = [a for a, i in insns.items() if i.mnem == "lda" and i.size == 8]
+    # `lda HANDLER, rN; st rN, 0xc(task)` sets the next step of a task (0x36bc calls it):
+    # HANDLER is code even when the words before it are data: 0x505e0 (the final stage, after a
+    # table of small ints) and 0x12260/0x123f4/0x12710 (the ending, after the floats an `ldt`
+    # reads), issue #57.
+    handlers = set()
+    for a in ldas:
+        n = d.decode(a + 8)
+        if n.mnem == "st" and n.f.get("mema") and n.f.get("disp") == 0xc and \
+                n.f.get("srcdst") == insns[a].f.get("srcdst"):
+            handlers.add(a + 4)
+    sources = [a + 4 for a in ldas]
     sources += range(CODE_END, PROGRAM_SIZE, 4)
     covered = covered_words(insns)
     sources += [a for a in range(0x1000, CODE_END, 4) if a not in covered and a not in banned]
@@ -282,7 +293,7 @@ def pointer_seeds(d, insns, roots, banned=()):
             continue
         if not plausible_code(d, v):
             continue
-        if after_flow_end(d, v) or ((off >= CODE_END or GAPS_AFTER_DATA) and after_data(d, v)):
+        if after_flow_end(d, v) or ((off >= CODE_END or GAPS_AFTER_DATA or off in handlers) and after_data(d, v)):
             out[v] = "data pointer @0x%x" % off
     return out
 
