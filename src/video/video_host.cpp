@@ -459,6 +459,7 @@ void VideoHost::report() const
   printf("video: geometrizer ran %llu times, at most %llu polygons in a frame, %llu errors, %llu frames written\n",
          (unsigned long long)parsed, (unsigned long long)max_polys, (unsigned long long)video->errors,
          (unsigned long long)written);
+  video->scene_report();   /* (VC2_SCENE=check) */
   if (video->m_extra_kept || video->m_extra_left)                    /* a wide picture's scenery (tests) */
     printf("wide scenery: %llu objects beside the 4:3 screen, %llu at its sides only, %llu left out, %llu left behind and whole\n",
            (unsigned long long)video->m_extra_kept, (unsigned long long)video->m_extra_sides, (unsigned long long)video->m_extra_left,

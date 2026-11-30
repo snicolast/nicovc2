@@ -996,6 +996,7 @@ void Model2Video::render_frame_start()
 /* 3D Rasterizer main data input port */
 void Model2Video::model2_3d_push(raster_state *raster, u32 input)
 {
+	if (m_push_log) m_push_log->push_back(input);   /* SCENE: VC2_SCENE=check */
 	/* see if we have a command in progress */
 	if (raster->cur_command != 0)
 	{
@@ -2034,13 +2035,31 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 		m_normal_scale = 1.f / m_heli_pull;
 	}
 
-	if (m_sun.on && !m_side_scenery && m_scene_objects.size() < 4096)   /* SUN: the camera from the scenery (scenery_camera) */
+	/* SCENE: the object as the game gave it, before the board's path makes its polygons */
+	const size_t scene_at = m_scene.instances.size();
 	{
-		SceneObject &o = m_scene_objects.emplace_back();
-		o.words[0] = tpa, o.words[1] = tha, o.words[2] = oba;
-		std::copy(m_geo->matrix, m_geo->matrix + 12, o.m);
-		o.window = u8(raster->cur_window);
+		scene::Setup now;
+		for (int i = 0; i < 32; i++)
+		{
+			const texture_parameter &tp = geo.texture_parameters[i];
+			now.shade[i].diffuse = tp.diffuse, now.shade[i].ambient = tp.ambient, now.shade[i].specular_control = tp.specular_control, now.shade[i].specular_scale = tp.specular_scale;
+			now.lod[i] = geo.coef_table[i];
+		}
+		if (m_scene.setups.empty() || std::memcmp(&m_scene.setups.back(), &now, sizeof now) != 0) m_scene.setups.push_back(now);
+		scene::Instance &in = m_scene.instances.emplace_back();
+		in.model = oba, in.links = obc ? obc : 0xfffff, in.texture_points = tpa, in.texture_headers = tha, in.command = opcode >> 23;
+		std::copy(pulled ? game_matrix : geo.matrix, (pulled ? game_matrix : geo.matrix) + 12, in.matrix);
+		in.scale = pulled ? m_heli_pull : 1.f;
+		in.light[0] = geo.light.x, in.light[1] = geo.light.y, in.light[2] = geo.light.pz;
+		in.focus[0] = geo.focus.x, in.focus[1] = geo.focus.y;
+		in.lod = game_lod;
+		in.setup = u32(m_scene.setups.size() - 1);
+		in.mode = u8(geo.mode & 3), in.window = u8(raster->cur_window), in.center = u8(raster->center_sel), in.reverse = raster->reverse != 0;
+		in.depth_adjust = raster->z_adjust;
+		in.tag = m_side_scenery ? (m_extra_id ? m_extra_id : screen::EXTRA_ID) : 0;
+		in.first_polygon = raster->poly_list_index;
 	}
+	if (m_scene_check.on) m_scene_check.words.clear(), m_push_log = &m_scene_check.words;
 
 	/* push the initial set of data to the 3d rasterizer */
 	m_motion->begin_object(uint64_t(oba) << 24 ^ uint64_t(tha) << 4 ^ tpa, oba, true, m_geo->matrix, m_geo->focus);   /* MOTION SMOOTH */
@@ -2108,6 +2127,9 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 		case 3: geo_parse_nn_s(geo, obp, obc); break;
 	}
 	geo.light = game_light;
+	m_push_log = nullptr;
+	m_scene.instances[scene_at].polygons = raster->poly_list_index - m_scene.instances[scene_at].first_polygon;   /* SCENE */
+	if (m_scene_check.on) scene_check(m_scene.instances[scene_at], m_flash_on || sun);
 	m_flash_on = false;
 	m_light_next = LIGHT_GIVEN;   /* HDR LIGHTING: the polygons from now on given their luma as it is */
 	if (sun)
@@ -2497,6 +2519,7 @@ const u32 *Model2Video::geo_direct_data(geo_state &geo, u32 opcode, const u32 *i
 	u32  attr;
 	while (((attr = *input++) & 3) != 0)
 	{
+		m_scene.loose_polygons++;   /* SCENE: no model, no matrix */
 		/* push attributes */
 		model2_3d_push(raster, attr & 0x00ffffff);
 
@@ -2558,6 +2581,7 @@ const u32 *Model2Video::geo_window_data(geo_state &geo, u32 opcode, const u32 *i
 		/* push it */
 		model2_3d_push(raster, x | y);
 	}
+	scene_window();   /* SCENE */
 
 	return input;
 }
@@ -3151,7 +3175,8 @@ void Model2Video::geo_parse()
 	}
 	for (auto i = m_extra_dressed_out.begin(); i != m_extra_dressed_out.end();)
 		i = i->second != m_dressing ? m_extra_dressed_out.erase(i) : std::next(i);
-	m_scene_objects.clear();
+	m_scene.clear();   /* SCENE */
+	scene_window();
 	std::memcpy(m_sun_focus_was, m_sun_focus, sizeof m_sun_focus);   /* SUN shadows: the previous list's focus, for the pictures between */
 	/* SUN shadows: the previous list's casters, for the pictures between */
 	m_casters_was.clear();
@@ -3185,6 +3210,11 @@ void Model2Video::geo_parse()
 		/* process it */
 		input = geo_process_command(*m_geo, opcode, input, &end_code);
 	}
+	if (m_scene_check.on)   /* SCENE */
+	{
+		SceneCheck &c = m_scene_check;
+		c.lists++, c.most = std::max<uint64_t>(c.most, m_scene.instances.size()), c.loose += m_scene.loose_polygons, c.setups += m_scene.setups.size();
+	}
 	if (!m_extra_judged.empty()) judge_aside();   /* VC2 wide screen */
 	m_motion->steady_cockpit = m_steady_cockpit;   /* STEADY COCKPIT */
 	m_motion->finish(m_raster->poly_list, m_raster->poly_list_index);   /* MOTION SMOOTH */
@@ -3207,6 +3237,61 @@ void Model2Video::geo_parse()
 
 
 /* ======================================= end of MAME code ======================================= */
+
+/* SCENE: the window the rasterizer has now, for the objects from here on */
+void Model2Video::scene_window()
+{
+  scene::Window &w = m_scene.windows.emplace_back();
+  std::memcpy(w.viewport, m_raster->viewport, sizeof w.viewport);
+  std::memcpy(w.center, m_raster->center, sizeof w.center);
+}
+
+/* SCENE, VC2_SCENE=check: the object just parsed against what its mesh and its instance give */
+void Model2Video::scene_check(const scene::Instance &in, bool relit)
+{
+  SceneCheck &c = m_scene_check;
+  c.objects++;
+  c.points_ram += (in.texture_points & 0x800000) != 0, c.headers_ram += (in.texture_headers & 0x800000) != 0;
+  c.scaled += in.scale != 1.f, c.aside += in.tag != 0;
+  const uint64_t look = uint64_t(in.texture_points) << 32 | in.texture_headers;
+  const auto found = c.looks.emplace(in.model, look);
+  if (!found.second && found.first->second != look) c.other_looks++;
+  if (!in.in_rom()) { c.not_rom++; return; }
+  if (in.window >= m_scene.windows.size() || m_raster->cur_window != m_scene.windows.size() - 1 ||
+      std::memcmp(m_scene.windows[in.window].viewport, m_raster->viewport, sizeof m_raster->viewport) != 0 ||
+      std::memcmp(m_scene.windows[in.window].center, m_raster->center, sizeof m_raster->center) != 0) c.windows_off++;
+
+  const scene::Mesh &mesh = m_meshes.get(in.model & m_geo->polygon_rom_mask);
+  scene::board_words(mesh, in, m_scene.setups[in.setup], c.again);
+  c.faces += std::min<size_t>(in.links, mesh.faces.size());
+  std::vector<u32> &ours = c.again.words;
+  const std::vector<u32> &boards = c.words;
+  if (relit)   /* the light's bits as the board's path has them: a PC option's, not the game's */
+    for (u32 at : c.again.lights)
+      if (at < ours.size() && at < boards.size()) ours[at] = (ours[at] & ~0x007f8000u) | (boards[at] & 0x007f8000u);
+  if (ours == boards) { (relit ? c.same_relit : c.same)++; return; }
+  if (c.differ++ < 10)
+  {
+    size_t at = 0;
+    while (at < ours.size() && at < boards.size() && ours[at] == boards[at]) at++;
+    printf("scene check: list %llu, model %08x, mode %u: %zu words, the board's %zu; word %zu is %08x, the board's %08x\n",
+           (unsigned long long)c.lists, in.model, in.mode, ours.size(), boards.size(), at, at < ours.size() ? ours[at] : 0u, at < boards.size() ? boards[at] : 0u);
+  }
+}
+
+void Model2Video::scene_report() const
+{
+  const SceneCheck &c = m_scene_check;
+  if (!c.on || !c.lists) return;
+  const double lists = double(c.lists);
+  printf("scene: %llu lists, %.1f objects a list (most %llu; %llu in all with a scale, %llu the wide screen's side scenery), %.1f polygons of their models, %.2f light setups; %llu objects with a model in RAM, %llu polygons with no model\n",
+         (unsigned long long)c.lists, c.objects / lists, (unsigned long long)c.most, (unsigned long long)c.scaled, (unsigned long long)c.aside, c.faces / lists, c.setups / lists,
+         (unsigned long long)c.not_rom, (unsigned long long)c.loose);
+  printf("scene: %zu meshes (%llu faces, %llu points); texture corners in RAM for %llu objects, texture headers in RAM for %llu; %llu objects of a model with other textures than its first\n",
+         m_meshes.size(), (unsigned long long)m_meshes.faces(), (unsigned long long)m_meshes.points(), (unsigned long long)c.points_ram, (unsigned long long)c.headers_ram, (unsigned long long)c.other_looks);
+  printf("scene check: %llu objects the board's words bit for bit, %llu more but for the light a PC option changed, %llu differ; %llu in a window other than the board's\n",
+         (unsigned long long)c.same, (unsigned long long)c.same_relit, (unsigned long long)c.differ, (unsigned long long)c.windows_off);
+}
 
 /* SUN: the world's axes as the camera sees them. Up is the scenery's (the axis most of its
  * objects stand on). The heading follows the camera's turn since the previous list, kept on the
@@ -3252,12 +3337,14 @@ bool Model2Video::scenery_camera(Camera &out) const
     std::memcpy(words, m_data_rom + at, 16);
     float p[3];
     for (int k = 0; k < 3; k++) { const uint32_t b = m_peek32(a + 12 + 4 * k); std::memcpy(&p[k], &b, 4); }
-    for (const SceneObject &o : m_scene_objects)
+    for (const scene::Instance &in : m_scene.instances)   /* the game's own list's (not the wide screen's side scenery) */
     {
-      if (o.window != m_sun_window || o.words[0] != words[1] || o.words[1] != words[2] || o.words[2] != words[3]) continue;
+      if (in.tag != 0 || in.window != m_sun_window || in.texture_points != words[1] || in.texture_headers != words[2] || in.model != words[3]) continue;
+      float o[12];
+      for (int i = 0; i < 12; i++) o[i] = in.scale != 1.f ? in.matrix[i] * in.scale : in.matrix[i];
       Cand &c = cand.emplace_back();
-      std::copy(o.m, o.m + 9, c.m);
-      for (int i = 0; i < 3; i++) c.m[9 + i] = o.m[9 + i] - (o.m[i] * p[0] + o.m[3 + i] * p[1] + o.m[6 + i] * p[2]);
+      std::copy(o, o + 9, c.m);
+      for (int i = 0; i < 3; i++) c.m[9 + i] = o[9 + i] - (o[i] * p[0] + o[3 + i] * p[1] + o[6 + i] * p[2]);
     }
   }
   /* the camera most pairs agree on (a model used for several pieces pairs each of its objects with
@@ -3670,8 +3757,9 @@ Model2Video::Model2Video(const u16 *texture_rom, size_t texture_words, const u32
     m_destmap(512 * 512, 0), m_fillmap(512 * 512, 0),
     m_render_callbacks{&Model2Video::draw_scanline_solid<false>, &Model2Video::draw_scanline_solid<true>,
                        &Model2Video::draw_scanline_tex<false>, &Model2Video::draw_scanline_tex<true>},
-    m_motion(std::make_unique<FrameMotion>())
+    m_motion(std::make_unique<FrameMotion>()), m_meshes(polygon_rom, polygon_words)
 {
+  if (const char *mode = getenv("VC2_SCENE")) m_scene_check.on = std::strcmp(mode, "check") == 0;
   m_raster->texture_rom = texture_rom;                   /* raster_init */
   m_raster->texture_rom_mask = u32(texture_words - 1);
   m_geo->state = this;                                   /* geo_init */

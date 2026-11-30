@@ -17,6 +17,9 @@
 #include <unordered_set>
 #include <vector>
 #include "../common/screen.h"
+#include "../scene/board.h"
+#include "../scene/draw_list.h"
+#include "../scene/mesh.h"
 #include "hud_pack.h"
 
 struct FrameMotion;
@@ -403,8 +406,32 @@ private:
   static constexpr uint32_t SCENERY_LISTS = 0x63374;   /* [stage][route][stretch] (program ROM) */
   static constexpr size_t MODELS = 0x4c8000;           /* the models' table in the data ROM (the game copies it to 0x200000) */
   static constexpr uint32_t LAST_MODEL = 0xbb2;
-  struct SceneObject { u32 words[3]; float m[12]; u8 window; };   /* tpa, tha, oba; the matrix */
-  std::vector<SceneObject> m_scene_objects;   /* this list's objects */
+  /* SCENE (src/scene/): this list's objects as instances, each a model with the matrix, light and
+   * lens the game gave it, kept beside the polygons the board's path makes of them; and the
+   * models as meshes, each made once. The first step towards drawing as a renderer of today
+   * does, from meshes and matrices: for now the picture is the board's path's, and the list is
+   * read by the SUN's camera (scenery_camera) and by the check below */
+  scene::DrawList m_scene;
+  void scene_window();
+  scene::MeshCache m_meshes;
+  /* VC2_SCENE=check (tests): each object's words for the rasterizer worked out again from its
+   * mesh and its instance (scene::board_words) and compared with the board's path's, bit for
+   * bit; where a PC option relit the object (SUN, STEADY LIGHT) the light's bits are left out */
+  struct SceneCheck
+  {
+    bool on = false;
+    std::vector<u32> words;        /* the board's path's, for the object being parsed */
+    scene::BoardWords again;
+    uint64_t lists = 0, objects = 0, most = 0, same = 0, same_relit = 0, differ = 0, not_rom = 0, loose = 0;
+    uint64_t faces = 0, points_ram = 0, headers_ram = 0, setups = 0, windows_off = 0, scaled = 0, aside = 0;
+    std::unordered_map<u32, uint64_t> looks;   /* each model's texture points and headers the first time */
+    uint64_t other_looks = 0;             /* objects of a model seen with other ones since */
+  } m_scene_check;
+  std::vector<u32> *m_push_log = nullptr;   /* the words handed to the rasterizer, kept while an object is parsed */
+  void scene_check(const scene::Instance &in, bool relit);
+public:
+  void scene_report() const;
+private:
   static void to_world(const Camera &cam, const float *c, float *w);
   static void to_camera(const Camera &cam, const float *w, float *c);
   /* SUN shadows: every polygon of the list lit by the sun that casts a shadow (neither
