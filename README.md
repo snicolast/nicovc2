@@ -82,7 +82,7 @@ kept; files you edited are backed up to `out\update_backup\`.
 |---|---|---|
 | Aim | Mouse or light gun, or a gamepad's left stick | Second mouse or light gun, a gamepad, or the arrow keys |
 | Shoot | Left button, or A / RT | Right Ctrl |
-| Reload | Right button, or B / LT, or shoot off the screen | Right Shift |
+| Reload | Right or middle button, or B / LT, or shoot off the screen | Right Shift |
 | Coin + start | 5, then 1 (a gamepad's START does both) | 6, then 2 |
 | Pause | Esc, or the gamepad's START / BACK | |
 

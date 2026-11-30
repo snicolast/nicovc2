@@ -58,7 +58,7 @@ struct RawMice
   {
     HANDLE device;
     LONG x = 0, y = 0;                 /* screen pixels */
-    bool have_pos = false, left = false, right = false, clicked = false;
+    bool have_pos = false, left = false, right = false, middle = false, clicked = false;   /* right or middle: reload */
     std::string path;                  /* lower case */
     std::wstring name;
     bool absolute = false;
