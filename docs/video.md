@@ -431,6 +431,10 @@ them from a picture of any resolution, as Sega Rally 2's HD HUD and liveries do,
   pixel bolder all around and its edge tiles hold little of it. The tiles of a piece left out keep the board's pixels unless another copy is good. Of the good
   copies of a tile the `tile` line is used when it was painted (the tiles of one picture from
   one place), else the one painted most (the most different from the dump).
+  Sheets 08 and 09 hold the texts the export version shows instead of the Japanese ones
+  (LANGUAGE ENGLISH: the how-to-play bubbles, the FILE screens' names, SHOOT OUTSIDE THE SCREEN,
+  a rank), dumped with `--language english`, only the pieces with a tile the Japanese game never
+  shows, whole, and drawn smooth from the dump's pixels until they are painted.
   `VkRenderer::set_hud` puts it all on the GPU once.
 
 At run time a tile is found by its pixels (`Pack::tile_refs`: the char RAM of every tile the
@@ -439,7 +443,11 @@ texels (`Pack::texture`, once a frame each). Where the maps show a whole piece o
 from its first tile, three quarters of its tiles in their places, or a third with the rest of its
 place blank, as two hearts of three) its cells take that piece's
 own copies, so a message or a word shows as it was painted even if the painter moved its
-letters; the other cells take each tile's chosen copy (`Sys24Tiles::tile_ref` is per map cell). The front planes give, per pixel, the replaced
+letters; the other cells take each tile's chosen copy (`Sys24Tiles::tile_ref` is per map cell). A
+cell's copy alone keeps the board's pixels when it touches (corner to corner too, and through
+other such cells) a tile no sheet has (`Pack::drop_beside_unknown`): the same letter or frame
+painted in another text would otherwise show as squares in a text never dumped (a rank not
+reached, the other language's). The front planes give, per pixel, the replaced
 tile's entry, the pixel's place in it and its colour bank (`VideoHost::front_ref`, moved by
 `wide_hud::spread` with the pixels; a transparent pixel of a replaced tile over a plane below is
 marked `UNDER`); `join.frag` draws the pack there with the frame's pens (`palette_image`), each

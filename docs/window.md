@@ -198,5 +198,5 @@ the game has in two languages (stage names, the reload hint, how to play, the ra
 copy of it the power-on makes at 0x502100. `vc2::apply_language` (`src/runtime/game_state.h`)
 writes that copy every frame once the power-on is over: EXP for English on a Japanese cabinet,
 JPN for Japanese. The battery RAM (the test menu, `vcop2.nv`) and the power-on screens keep the
-cabinet's own. `--language english|japanese` does the same in test runs (without it they keep
-the cabinet's setting).
+cabinet's own. `--language english|japanese` sets it for test runs, the window's too (it wins over
+`settings.ini`; headless runs without it keep the cabinet's setting).

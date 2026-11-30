@@ -61,6 +61,7 @@ inline bool takes_credits()
 
 /* LANGUAGE (settings.ini "language"): -1 as the cabinet is set, 0 English, 1 Japanese */
 inline int text_language = -1;
+inline bool text_language_forced = false;   /* --language: the settings do not change it */
 
 /* Each frame: the texts' copy of the country as LANGUAGE asks. Not while the cabinet boots, so
  * the power-on screens and their timing stay the cabinet's own, nor in the battery RAM, so the
