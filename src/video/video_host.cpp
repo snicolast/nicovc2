@@ -7,7 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iterator>
-#include <thread>
+#include "../common/workers.h"
 #include "sys24_tiles.h"
 #include "wide_hud.h"
 #include "../runtime/memory.h"
@@ -157,9 +157,10 @@ void VideoHost::compose(bool cpu_3d)
   tiles.tile_ram = reinterpret_cast<const uint16_t *>(bus_ram(Ram::Tile).data());
   tiles.char_ram = reinterpret_cast<const uint16_t *>(bus_ram(Ram::Char).data());
   tiles.pens = pens;
-  std::thread polygons, front_planes;
+  std::vector<uint32_t> tile_ref, cells;
+  Workers::Group polygons, front_planes;
   if (layers & 2)
-    polygons = std::thread([this, &v, cpu_3d] {
+    polygons.start([this, &v, cpu_3d] {
       pack_texture(bus_ram(Ram::Texture0), tex0);
       pack_texture(bus_ram(Ram::Texture1), tex1);
       const std::vector<uint8_t> &lr = bus_ram(Ram::Luma);
@@ -169,10 +170,9 @@ void VideoHost::compose(bool cpu_3d)
       v.m_lumaram = luma.data();
       if (cpu_3d) v.rasterize();
     });
-  std::vector<uint32_t> tile_ref, cells;
   const bool with_ref = hud && !hud->empty() && !cpu_3d;
   if (layers & 4)
-    front_planes = std::thread([this, &tiles, &tile_ref, &cells, with_ref] {
+    front_planes.start([this, &tiles, &tile_ref, &cells, with_ref] {
       std::fill(front.begin(), front.end(), 0);
       Sys24Tiles t = tiles;
       if (with_ref)
@@ -213,6 +213,7 @@ void VideoHost::compose(bool cpu_3d)
       if (back_smooth) back_squeeze = 1.f;
       Sys24Tiles turned = tiles;
       turned.sky = &sky_now;
+      turned.sky_side = sky_reach(side);
       for (int layer = 3; layer >= 2; layer--) turned.draw(to, layer << 1, true, wide_hud::WIDTH, wide_hud::MARGIN, true);
       for (int layer = 1; layer >= 0; layer--) tiles.draw(to, layer << 1, false, wide_hud::WIDTH, side, back_stretch);
     }
@@ -226,9 +227,9 @@ void VideoHost::compose(bool cpu_3d)
       }
     }
   }
-  if (polygons.joinable())
+  if (layers & 2)
   {
-    polygons.join();
+    polygons.wait();
     if (hud_dump)
     {
       std::vector<hud_pack::TextureUse> uses;
@@ -237,9 +238,9 @@ void VideoHost::compose(bool cpu_3d)
     }
     if (cpu_3d) v.render_polygons(frame.data());
   }
-  if (front_planes.joinable())
+  if (layers & 4)
   {
-    front_planes.join();
+    front_planes.wait();
     flash = (front[0] >> 24) != 0 && std::all_of(front.begin(), front.end(), [c = front[0]](uint32_t p) { return p == c; });
     if (hud_dump && !flash) hud_dump->tiles(tiles.tile_ram, tiles.char_ram, tiles.tile_mask, pens, cells.data());
     if (!flash) { last_front = front; last_front_ref = front_ref; }
@@ -381,6 +382,15 @@ bool VideoHost::sky_ready(Sys24Tiles::Sky &out, int side)
   sky_step[1] = float(sky.dv);
   sky_focus[0] = sky.focus_before; sky_focus[1] = sky.focus; sky_horizon = float(horizon);
   return true;
+}
+
+int VideoHost::sky_reach(int side) const
+{
+  /* join.frag's sky_moved(): the picture's half width, zoomed back to the last frame's focus and
+   * moved back by the sky's step, and the columns around a pixel that the smooth sky blends */
+  const float zoom = std::max(1.f, sky_focus[0] > 1.f ? sky_focus[1] / sky_focus[0] : 1e9f);
+  const float half = (float(Model2Video::WIDTH) * 0.5f + float(side)) * zoom + std::abs(sky_step[0]) + 4.f;
+  return int(std::clamp(std::ceil(half - float(Model2Video::WIDTH) * 0.5f), float(side), float(wide_hud::MARGIN)));
 }
 
 /* A picture between frames, t of the way: the 3D is drawn with the camera between the last

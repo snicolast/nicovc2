@@ -603,10 +603,11 @@ bool SdlFront::show(VideoHost &v, Model2Board &b, bool fresh, uint64_t t_in)
      * took most of its time), and the first picture that shows the game makes them again */
     const bool unseen = vk.backdrop_mode >= 0;
     const bool hold_start = holds_start(v, fresh);
-    const bool compose = !unseen && !hold_start && (fresh || planes_stale);
+    /* (a wider picture than the back planes were made for, ASPECT changed in the pause menu: again) */
+    const bool compose = !unseen && !hold_start && (fresh || planes_stale || win.wide() > v.back_side);
     if (fresh && unseen) planes_stale = true;
     if (compose) planes_stale = false;
-    v.back_side = win.wide();                      /* the back planes as wide as the picture */
+    if (compose) v.back_side = win.wide();         /* the back planes as wide as the picture */
     v.back_stretch = vc2::stage_with_file();       /* from the FILE screen's first frame */
     vk.fx_scene = v.back_stretch;                  /* HDR LIGHTING, BLOOM: in a stage, not on the title, the menus or the attract's screens */
     v.back_smooth = !check.on && fe.settings.cur().sky;     /* the smooth sky (PC EDITION) */

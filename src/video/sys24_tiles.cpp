@@ -3,6 +3,8 @@
 #include "sys24_tiles.h"
 #include <algorithm>
 #include <cmath>
+#include <vector>
+#include "../common/workers.h"
 #include "hud_pack.h"
 
 bool Sys24Tiles::pixel(int map, int sx, int sy, int tpri, bool opaque, uint32_t &out) const
@@ -56,6 +58,41 @@ uint32_t Sys24Tiles::sky_texel(int column, float y) const
   return 0xff000000u | mix(mix(pens[line[x0]], pens[line[x1]], ax), mix(pens[next[x0]], pens[next[x1]], ax), ay);
 }
 
+void Sys24Tiles::sky_rows(uint32_t *bitmap, int stride, int side, int first, int last, int y_from, int y_to, const int *at) const
+{
+  /* sky_sample() and sky_texel() with what does not change from pixel to pixel kept at hand */
+  constexpr float BIAS = 1048576.f;
+  const Sky &s = *sky;
+  const float horizon = s.horizon, half = s.smooth ? 128.f : 0.f;
+  const float *reach = s.c;
+  const uint16_t *image = s.image;
+  const uint32_t *pen = pens;
+  const uint32_t fill = s.fill;
+  const bool smooth = s.smooth;
+  for (int row = y_from; row < y_to; row++)
+  {
+    const float e = s.e[row];
+    uint32_t *out = bitmap + ptrdiff_t(row) * stride - side;
+    for (int column = first; column < last; column++)
+    {
+      const float y = horizon - e * reach[column];
+      if (y <= 0.f) { out[column] = fill; continue; }
+      const int *a = at + 3 * (column - first);
+      const int yi = int(y * 256.f - half + BIAS) - int(BIAS);
+      const uint16_t *line = image + size_t(std::clamp(yi >> 8, 0, 511)) * 1024;
+      uint32_t c;
+      if (!smooth) c = pen[line[a[0]]];
+      else
+      {
+        const uint16_t *next = image + size_t(std::clamp((yi >> 8) + 1, 0, 511)) * 1024;
+        const uint32_t ax = uint32_t(a[2]), ay = uint32_t(yi & 255);
+        c = 0xff000000u | mix(mix(pen[line[a[0]]], pen[line[a[1]]], ax), mix(pen[next[a[0]]], pen[next[a[1]]], ax), ay);
+      }
+      out[column] = y >= Sky::FADE ? c : 0xff000000u | mix(fill, c, uint32_t(y * (256.f / Sky::FADE)));
+    }
+  }
+}
+
 void Sys24Tiles::put(uint32_t *bitmap, ptrdiff_t at, int map, int sx, int sy, int tpri, bool opaque) const
 {
   uint32_t c;
@@ -103,46 +140,67 @@ void Sys24Tiles::draw(uint32_t *bitmap, int layer, bool opaque, int stride, int 
     const int sy0 = vscr & 0x1ff;
     const uint16_t *hscrtb = tile_ram + 0x4000 + 0x200 * layer;
     const bool lines = hscr & 0x8000;
-    for (int y = 0; y < HEIGHT; y++)
+    if (sky_col && sky->image)
     {
-      const uint16_t hs = lines ? hscrtb[y] : hscr;
-      const int h = hs & 0x1ff;
-      for (int x = -side; x < WIDTH + side; x++)
+      /* SKY TURN through the lens: the whole plane is the sky, whatever the pair's split; only
+       * the columns the picture shows, their rows shared out among the threads */
+      constexpr float BIAS = 1048576.f;
+      const int cut = std::clamp(sky_side, 0, side), first = side - cut, last = WIDTH + side + cut;
+      const float half = sky->smooth ? 128.f : 0.f;
+      std::vector<int> at(size_t(last - first) * 3);
+      for (int column = first; column < last; column++)
       {
-        int l1 = layer;
-        if (mode == 1)
-        {
-          const int v = (-vscr) & 0x1ff;
-          if (!((-vscr) & 0x200)) l1 ^= 1;
-          if (y >= v) l1 ^= 1;
-        }
-        else
-        {
-          if (!(hs & 0x200)) l1 ^= 1;
-          if (board_x(x) >= h) l1 ^= 1;
-        }
-        if (sky_col && sky->image) bitmap[ptrdiff_t(y) * stride + x] = sky_sample(x + side, y);
-        else put(bitmap, ptrdiff_t(y) * stride + x, l1, sky_col ? sky_col[x] : board_x(x) - h, y + sy0, tpri, opaque);
+        const int xi = int(sky->u[column] * 256.f - half + BIAS) - int(BIAS), x0 = (xi >> 8) & 1023;
+        int *a = &at[size_t(column - first) * 3];
+        a[0] = x0; a[1] = (x0 + 1) & 1023; a[2] = xi & 255;
       }
+      Workers::shared().rows(0, HEIGHT, 48, [&](int y_from, int y_to) { sky_rows(bitmap, stride, side, first, last, y_from, y_to, at.data()); });
+      return;
     }
+    /* (the rows shared out among the threads: each pixel is its own) */
+    Workers::shared().rows(0, HEIGHT, 48, [&](int y_from, int y_to) {
+      for (int y = y_from; y < y_to; y++)
+      {
+        const uint16_t hs = lines ? hscrtb[y] : hscr;
+        const int h = hs & 0x1ff;
+        for (int x = -side; x < WIDTH + side; x++)
+        {
+          int l1 = layer;
+          if (mode == 1)
+          {
+            const int v = (-vscr) & 0x1ff;
+            if (!((-vscr) & 0x200)) l1 ^= 1;
+            if (y >= v) l1 ^= 1;
+          }
+          else
+          {
+            if (!(hs & 0x200)) l1 ^= 1;
+            if (board_x(x) >= h) l1 ^= 1;
+          }
+          put(bitmap, ptrdiff_t(y) * stride + x, l1, sky_col ? sky_col[x] : board_x(x) - h, y + sy0, tpri, opaque);
+        }
+      }
+    });
     return;
   }
 
   const int win = layer & 1;
   const bool lines = hscr & 0x8000;
   const uint16_t *hscrtb = tile_ram + 0x4000 + 0x200 * layer;
-  for (int y = 0; y < HEIGHT; y++)
-  {
-    const int sx0 = lines ? ((-hscrtb[y]) & 0x1ff) : ((-hscr) & 0x1ff);
-    const int sy = ((vscr & 0x1ff) + y) & 0x1ff;
-    for (int x = -side; x < WIDTH + side; x++)
+  Workers::shared().rows(0, HEIGHT, 48, [&](int y_from, int y_to) {
+    for (int y = y_from; y < y_to; y++)
     {
-      const int bx = board_x(x), mx = bx < 0 ? 0 : bx >= WIDTH ? WIDTH - 1 : bx;
-      uint16_t m = mask[y * 4 + (mx >> 7)];
-      if (win) m = ~m;
-      if (m & (0x8000 >> ((mx & 127) >> 3))) continue;          /* this part belongs to the other plane */
-      if (sky_col && sky->image && layer == 3) bitmap[ptrdiff_t(y) * stride + x] = sky_sample(x + side, y);
-      else put(bitmap, ptrdiff_t(y) * stride + x, layer, sky_col ? sky_col[x] : sx0 + bx, sy, tpri, opaque);
+      const int sx0 = lines ? ((-hscrtb[y]) & 0x1ff) : ((-hscr) & 0x1ff);
+      const int sy = ((vscr & 0x1ff) + y) & 0x1ff;
+      for (int x = -side; x < WIDTH + side; x++)
+      {
+        const int bx = board_x(x), mx = bx < 0 ? 0 : bx >= WIDTH ? WIDTH - 1 : bx;
+        uint16_t m = mask[y * 4 + (mx >> 7)];
+        if (win) m = ~m;
+        if (m & (0x8000 >> ((mx & 127) >> 3))) continue;        /* this part belongs to the other plane */
+        if (sky_col && sky->image && layer == 3) bitmap[ptrdiff_t(y) * stride + x] = sky_sample(x + side, y);
+        else put(bitmap, ptrdiff_t(y) * stride + x, layer, sky_col ? sky_col[x] : sx0 + bx, sy, tpri, opaque);
+      }
     }
-  }
+  });
 }

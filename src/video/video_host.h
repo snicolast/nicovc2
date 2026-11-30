@@ -116,4 +116,8 @@ private:
   void follow_sky();
   /* the panorama, its x for each column from -side and whether map 3 holds what the game streamed of it */
   bool sky_ready(Sys24Tiles::Sky &out, int side);
+  /* of the buffer's columns beyond the 4:3 picture, how many a picture made from this frame can
+   * show of the sky: the picture's own `side`, and what MOTION SMOOTH's pictures between frames
+   * reach beyond it (sky_between). After sky_ready() */
+  int sky_reach(int side) const;
 };
