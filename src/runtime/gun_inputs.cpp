@@ -139,7 +139,7 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
   {
     const int mp = slots.mouse_player();           /* the mouse's player: 1, or 2 once a pad took player 1 */
     /* the mouse, where it is whenever it moves or clicks (a gamepad may aim for that player too) */
-    if (mx != last_mouse[0] || my != last_mouse[1] || (buttons & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK)))
+    if (mx != last_mouse[0] || my != last_mouse[1] || (buttons & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK | SDL_BUTTON_MMASK)))
     {
       used_at[mp] = now;
       /* guarded as the raw mice above: a minimized window can have no size */
@@ -148,7 +148,7 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
       pad_aims = false;
     }
     last_mouse[0] = mx; last_mouse[1] = my;
-    trigger[mp] = buttons & SDL_BUTTON_LMASK; reload[mp] = buttons & SDL_BUTTON_RMASK;
+    trigger[mp] = buttons & SDL_BUTTON_LMASK; reload[mp] = buttons & (SDL_BUTTON_RMASK | SDL_BUTTON_MMASK);   /* middle too (issue #58) */
     /* the mouse as player 2's gun: a click while player 1 plays alone joins player 2 */
     if (mp == 1 && trigger[1] && !hold_fire && playing[0] && !playing[1]) slots.join(1);
     /* player 2: the arrows, Right Ctrl and Right Shift; the gamepads aim for their players */
