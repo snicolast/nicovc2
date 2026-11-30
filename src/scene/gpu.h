@@ -44,7 +44,7 @@ struct GpuFace   /* 144 bytes */
   static constexpr int32_t U_EVEN = 1, V_EVEN = 2;   /* textured, with the same u (v) at every corner */
 };
 
-struct GpuInstance   /* 176 bytes */
+struct GpuInstance   /* 208 bytes */
 {
   /* the matrix by columns, the scale in it: (m0 m1 m2) (m3 m4 m5) (m6 m7 m8) (m9 m10 m11);
    * their fourth numbers: the lens's x and y, the texture detail by distance, and what the
@@ -62,6 +62,10 @@ struct GpuInstance   /* 176 bytes */
   float view_focus[2];   /* the lens for what is measured in the camera's space */
   int32_t band[2];       /* VC2 wide screen: no pixel of it from this x to this one (band[1] < band[0]: none) */
   int32_t pad1[2];
+  /* the four planes through the eye the board cuts a polygon by, its window's left, right, top
+   * and bottom: each one's normal, x (the first two) or y, and z (the corners through the lens) */
+  float side[4];
+  float side_z[4];
   static constexpr int32_t SCENE_WINDOW = 1, HUD_WINDOW = 2;
 };
 

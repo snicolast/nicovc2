@@ -244,7 +244,7 @@ struct VkRenderer
    * windows are drawn one after another, each over the ones before. Not yet in it: MOTION SMOOTH's pictures between
    * two lists, STEADY COCKPIT, SUN and its shadows, SEAMS, SMOOTH CUTOUTS' blended edges */
   bool scene_draw = false;
-  bool scene_ok = false;                           /* this GPU can (clip distances in a vertex shader) */
+  static constexpr uint32_t FACE_VERTICES = 18;    /* a face cut by its window: up to 8 corners, a fan of 6 triangles (scene.vert) */
   bool scene_now = false;                          /* the list taken by draw_3d is drawn so */
   Model2Video::ScenePicture scene;
   enum { SCENE_FACES, SCENE_INSTANCES, SCENE_FRAME, SCENE_TABLES, SCENE_BUFFERS };

@@ -216,7 +216,6 @@ bool VkRenderer::pick_gpu()
     f2.pNext = &f13;
     vkGetPhysicalDeviceFeatures2(d, &f2);
     if (!f13.dynamicRendering) continue;
-    const bool clips = f2.features.shaderClipDistance;
     uint32_t qn = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(d, &qn, nullptr);
     std::vector<VkQueueFamilyProperties> q(qn);
@@ -227,7 +226,7 @@ bool VkRenderer::pick_gpu()
       vkGetPhysicalDeviceSurfaceSupportKHR(d, i, surface, &shows);
       if (!(q[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) || !shows) continue;
       const int rank = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
-      if (rank > best) { best = rank; gpu = d; queue_family = i; name = p.deviceName; scene_ok = clips; }
+      if (rank > best) { best = rank; gpu = d; queue_family = i; name = p.deviceName; }
       break;
     }
   }
@@ -245,7 +244,6 @@ bool VkRenderer::make_device()
   f13.dynamicRendering = VK_TRUE;
   const char *const extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
   VkPhysicalDeviceFeatures features{};
-  features.shaderClipDistance = scene_ok ? VK_TRUE : VK_FALSE;   /* SCENE DRAWN: scene.vert cuts each polygon to its window */
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
   di.pNext = &f13; di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.pEnabledFeatures = &features;
   di.enabledExtensionCount = 1; di.ppEnabledExtensionNames = extensions;
@@ -433,7 +431,7 @@ bool VkRenderer::make_pipeline(int kind, VkFormat color_format)
   }
   vkDestroyShaderModule(device, vs, nullptr);
   vkDestroyShaderModule(device, fs, nullptr);
-  if (polygons && made && scene_ok) made = make_scene_pipelines();
+  if (polygons && made) made = make_scene_pipelines();
   return made;
 }
 
@@ -960,7 +958,7 @@ bool VkRenderer::draw_scene(const Model2Video &v, const uint32_t *tex0, const ui
 
 bool VkRenderer::draw_3d(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, float t, bool again)
 {
-  scene_now = scene_draw && scene_ok && v.m_scene_listed;
+  scene_now = scene_draw && v.m_scene_listed;
   if (scene_now) return draw_scene(v, tex0, tex1, luma, again);
   v.export_polygons(vertices, t);
   drawn = vertices.size();
@@ -1033,7 +1031,7 @@ void VkRenderer::record_scene(int pipeline, const float *push, size_t first, siz
   vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scene_layout, 0, 2, sets, 0, nullptr);
   vkCmdPushConstants(cmd, scene_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32 * sizeof(float), push);
   for (size_t i = first; i < end; i++)
-    vkCmdDraw(cmd, uint32_t(scene.instances[i].faces) * 6, 1, uint32_t(scene.instances[i].first_face) * 6, uint32_t(i));
+    vkCmdDraw(cmd, uint32_t(scene.instances[i].faces) * FACE_VERTICES, 1, uint32_t(scene.instances[i].first_face) * FACE_VERTICES, uint32_t(i));
 }
 
 bool VkRenderer::fit_shadow(const Model2Video &v, float t)

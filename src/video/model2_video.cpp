@@ -4056,6 +4056,15 @@ void Model2Video::export_scene(ScenePicture &out) const
     g.band[0] = 0, g.band[1] = -1;
     if (more.aside == SceneMore::ITS_SIDES) g.band[0] = w.viewport[0] + m_xoffs + 2 * wide, g.band[1] = w.viewport[2] + m_xoffs;
     g.pad1[0] = g.pad1[1] = 0;
+    {   /* the planes its polygons are cut by, as the rasterizer makes them from its window (model2_3d_push) */
+      const int16_t *c = w.center[in.center & 3];
+      const float left = float(c[0] - w.viewport[0]), right = float(w.viewport[2] - c[0]);
+      const float top = float(w.viewport[3] - c[1]), bottom = float(c[1] - w.viewport[1]);
+      g.side[0] = 1.0f / std::hypot(1.0f, left), g.side_z[0] = left / std::hypot(1.0f, left);
+      g.side[1] = -1.0f / std::hypot(-1.0f, right), g.side_z[1] = right / std::hypot(-1.0f, right);
+      g.side[2] = -1.0f / std::hypot(-1.0f, top), g.side_z[2] = top / std::hypot(-1.0f, top);
+      g.side[3] = 1.0f / std::hypot(1.0f, bottom), g.side_z[3] = bottom / std::hypot(1.0f, bottom);
+    }
     out.faces += more.faces;
     /* HD HUD: the textures of its faces the pack replaces */
     if (m_hud_pack)

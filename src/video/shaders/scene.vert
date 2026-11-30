@@ -1,14 +1,16 @@
 #version 450
 // SCENE DRAWN: the 3D layer from the models and the frame's objects (src/scene/gpu.h), not from
-// polygons the CPU placed. Six vertices a face (two triangles; a triangle's second is empty),
-// one draw an object. Each vertex works its whole face out as the board does: the geometrizer's
-// arithmetic (scene/board.cpp: place, light, texture detail) and the rasterizer's choices
-// (model2_3d_process_polygon: what is left out, its depth for the sort), then what
+// polygons the CPU placed. Eighteen vertices a face (the fan of the most corners its window's
+// four sides can cut it into, 8; the triangles it does not need are empty), one draw an object.
+// Each vertex works its whole face out as the board does: the geometrizer's arithmetic
+// (scene/board.cpp: place, light, texture detail) and the rasterizer's (model2_3d_process_polygon:
+// what is left out, its depth for the sort, its cut by the window), then what
 // Model2Video::export_polygons adds for the PC picture. poly.frag (its SCENE variants) paints it.
 struct Face { vec4 p[4]; vec4 n; ivec4 th; ivec4 uv[2]; ivec4 k; };   // k: attribute, depth_from, tag, flags
 // m: the matrix's columns, w: lens x, lens y, texture detail, normals' scale; light.w: the depth before it
 // a: first face, faces, setup, mode; b: window, flags, sort setting, faces before it in its window; c: centre, lens for the camera's space
-struct Instance { vec4 m[4]; vec4 light; vec4 flash; ivec4 a; ivec4 b; ivec4 vp; vec4 c; ivec4 band; };
+// side, side_z: its window's left, right, top and bottom as planes through the eye (the normal's x or y, and z)
+struct Instance { vec4 m[4]; vec4 light; vec4 flash; ivec4 a; ivec4 b; ivec4 vp; vec4 c; ivec4 band; vec4 side; vec4 side_z; };
 layout(std430, set = 1, binding = 0) readonly buffer Faces { Face faces[]; };
 layout(std430, set = 1, binding = 1) readonly buffer Instances { Instance instances[]; };
 // 0: fit, wide, the HUD's shift, the z clip; 1: the world's up, COCKPIT; 2, 3: the HUD's boxes;
@@ -23,9 +25,9 @@ layout(location = 0) flat out ivec4 f_hdr; layout(location = 1) flat out ivec4 f
 layout(location = 3) flat out int f_hud;
 layout(location = 4) out vec3 s_view; layout(location = 5) flat out int f_sun;
 layout(location = 6) flat out float f_key; layout(location = 7) flat out ivec2 f_band;
-out gl_PerVertex { vec4 gl_Position; float gl_ClipDistance[4]; };
 
-const int CORNER[6] = int[6](0, 1, 2, 0, 2, 3);
+const int FACE_VERTICES = 18;                                     // (vk_renderer.h)
+const float TINY = 1.17549435e-38;                                // (the rasterizer adds it to a depth it divides by)
 const int FRAME_HEAD = 8, SETUP = 40, COLORS = 1024, DETAIL = 0x2000;
 const int SCENE_WINDOW = 1, HUD_WINDOW = 2;                       // Instance flags
 const int SCENE = 0x400, UNLIT = 0x800, REAL = 1 << 24, U_EVEN = 1 << 25, V_EVEN = 1 << 26;   // GpuVertex::sun
@@ -70,16 +72,15 @@ int sort_key(float z, int adjust)
   return 0xffff;
 }
 
-void none()                                        // a face left out: all its vertices at one place
+void none()                                        // a face, or a triangle of its fan, left out: its vertices at one place
 {
   gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
-  for (int i = 0; i < 4; i++) gl_ClipDistance[i] = 0.0;
 }
 
 void main()
 {
   Instance o = instances[gl_InstanceIndex];
-  int fi = gl_VertexIndex / 6, ci = CORNER[gl_VertexIndex % 6];
+  int fi = gl_VertexIndex / FACE_VERTICES, vi = gl_VertexIndex % FACE_VERTICES;
   Face f = faces[fi];
   int attr = f.k.x, mode = o.a.w;
   int th0 = f.th.x, th2 = f.th.z;
@@ -179,30 +180,72 @@ void main()
   int per_depth = int(frame[4].w);
   f_key = intBitsToFloat(0x00800000 + sort_key(z, o.b.z) * per_depth + (per_depth - 1 - min(o.b.w + (fi - o.a.x), per_depth - 1)));
 
-  // ---- the PC picture (Model2Video::export_polygons) ----
+  if (cull) { none(); return; }
+
+  // ---- the rasterizer's cut (Model2Video::clip_polygon): by each of its window's four sides in
+  // turn, a new corner where an edge crosses one, its texture's place along with it ----
+  vec3 C[8]; vec2 T[8];
+  for (int i = 0; i < 8; i++) { C[i] = S[min(i, 3)]; T[i] = vec2(0.0); }
+  T[0] = vec2(f.uv[0].xy); T[1] = vec2(f.uv[0].zw); T[2] = vec2(f.uv[1].xy); T[3] = vec2(f.uv[1].zw);
+  int count = corners;
+  for (int k = 0; k < 4; k++)
+  {
+    vec3 side = k < 2 ? vec3(o.side[k], 0.0, o.side_z[k]) : vec3(0.0, o.side[k], o.side_z[k]);
+    vec3 D[8] = C; vec2 U[8] = T;
+    int kept = 0;
+    precise float curdot = (C[0].x * side.x) + (C[0].y * side.y) + (C[0].z * side.z);
+    bool curin = curdot >= 0.0;
+    for (int i = 0; i < count; i++)
+    {
+      int next = i + 1 == count ? 0 : i + 1;
+      if (curin && kept < 8) { D[kept] = C[i]; U[kept] = T[i]; kept++; }
+      precise float nextdot = (C[next].x * side.x) + (C[next].y * side.y) + (C[next].z * side.z);
+      bool nextin = nextdot >= 0.0;
+      if (curin != nextin && !isnan(curdot) && !isnan(nextdot) && kept < 8)
+      {
+        precise float scale = (0.0 - curdot) / (nextdot - curdot);
+        precise vec3 d; precise vec2 t;
+        d.x = C[i].x + ((C[next].x - C[i].x) * scale);
+        d.y = C[i].y + ((C[next].y - C[i].y) * scale);
+        d.z = C[i].z + ((C[next].z - C[i].z) * scale);
+        t.x = T[i].x + ((T[next].x - T[i].x) * scale);
+        t.y = T[i].y + ((T[next].y - T[i].y) * scale);
+        D[kept] = d; U[kept] = t; kept++;
+      }
+      curdot = nextdot; curin = nextin;
+    }
+    count = kept; C = D; T = U;
+  }
+  if (count < 3) { none(); return; }
+
+  // ---- the PC picture (Model2Video::export_polygons): the cut polygon, a fan from its first corner ----
   bool in_scene = (o.b.y & SCENE_WINDOW) != 0;
-  vec3 V[4];                                       // in the camera's space
-  for (int i = 0; i < 4; i++) V[i] = vec3(S[i].x / o.c.z, S[i].y / o.c.w, S[i].z);
+  vec3 V[8];                                       // in the camera's space
+  for (int i = 0; i < 8; i++) V[i] = vec3(C[i].x / o.c.z, C[i].y / o.c.w, C[i].z);
   bool real = false;                               // REAL DEPTH: not the sprites, nor what lies flat
   if (in_scene && !checker)
   {
     bool sprite = ((th0 >> 13) & 3) == 3;
-    for (int i = 1; i < corners; i++) sprite = sprite && abs(S[i].z - S[0].z) <= S[0].z * 1e-4;
-    vec3 fan = cross(V[1] - V[0], V[2] - V[0]);
-    if (quad) fan += cross(V[2] - V[0], V[3] - V[0]);
+    for (int i = 1; i < count; i++) sprite = sprite && abs(C[i].z - C[0].z) <= C[0].z * 1e-4;
+    vec3 fan = vec3(0.0);
+    for (int i = 2; i < count; i++) fan += cross(V[i - 1] - V[0], V[i] - V[0]);
     float along = dot(fan, frame[1].xyz), size2 = dot(fan, fan);
     bool flat_ = size2 > 0.0 && along * along > 0.82 * size2;
     real = !sprite && !flat_;
   }
-  if (u.rd.x > 1.5) { if (!real || checker) cull = true; }          // REAL DEPTH's nearest depth: only those
-  else if (u.sc.x > 0.5) { if (!checker) cull = true; }             // ALPHA BLENDING: the checkered ones, after the rest
-  else if (u.smooth_checker != 0.0 && checker) cull = true;
-  if (cull) { none(); return; }
+  if (u.rd.x > 1.5) { if (!real || checker) { none(); return; } }          // REAL DEPTH's nearest depth: only those
+  else if (u.sc.x > 0.5) { if (!checker) { none(); return; } }             // ALPHA BLENDING: the checkered ones, after the rest
+  else if (u.smooth_checker != 0.0 && checker) { none(); return; }
+  int tri = vi / 3;                                // its triangle of the fan: corners 0, tri + 1, tri + 2
+  if (tri + 2 >= count) { none(); return; }
+  int ci = vi % 3 == 0 ? 0 : tri + vi % 3;
 
+  float farthest = 0.0;
+  for (int i = 0; i < count; i++) farthest = max(farthest, C[i].z);
   int sun = real ? REAL : 0;
   if ((f.k.w & 1) != 0) sun |= U_EVEN;
   if ((f.k.w & 2) != 0) sun |= V_EVEN;
-  if (in_scene && max_z > frame[1].w) sun |= SCENE | (light_past == -2 ? UNLIT : 0) | (light_past > 255 ? light_past << 12 : 0);
+  if (in_scene && farthest > frame[1].w) sun |= SCENE | (light_past == -2 ? UNLIT : 0) | (light_past > 255 ? light_past << 12 : 0);
   f_sun = sun;
   f_hdr = ivec4(th0 | ((luma & 0xff) << 16), th2 | ((f.th.y & 0xff) << 16), int(tables[(f.th.w >> 6) & 0x3ff]), texlod);
   if ((th0 & 0x4000) != 0)                         // HD HUD: the pack's entry for its texture
@@ -212,29 +255,28 @@ void main()
     for (int i = 0; i < in_pack; i++)
       if (tables[COLORS + DETAIL + i * 2] == key) f_hud = int(tables[COLORS + DETAIL + i * 2 + 1]);
   }
-  ivec2 uv = ci == 0 ? f.uv[0].xy : ci == 1 ? f.uv[0].zw : ci == 2 || !quad ? f.uv[1].xy : f.uv[1].zw;
-  s_uv = vec2(uv) * 0.125;
+  s_uv = T[ci] * 0.125;
   s_view = V[ci];
 
   // the corner on the picture: x across the board's 496 (the wide picture fitted into them), y down its 384
   float fit = frame[0].x, wide = frame[0].y;
-  vec3 s = S[ci];
+  vec3 s = C[ci];
   float cx = (o.c.x * s.z + s.x) * fit, cy = o.c.y * s.z - s.y;   // times its depth
   float shift = 0.0;                               // a move across, in fitted pixels
   bool moved = false; float to = 0.0;              // or its place
-  if ((wide > 0.0 || (o.b.y & HUD_WINDOW) != 0) && min_z > 0.0)
+  if (wide > 0.0 || (o.b.y & HUD_WINDOW) != 0)
   {
     float x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
     bool level = true;
-    for (int i = 0; i < corners; i++)
+    for (int i = 0; i < count; i++)
     {
-      float x = o.c.x + S[i].x / S[i].z, y = o.c.y - S[i].y / S[i].z;
+      float x = o.c.x + C[i].x / (C[i].z + TINY), y = o.c.y - C[i].y / (C[i].z + TINY);
       x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y);
-      level = level && S[i].z == S[0].z;
+      level = level && C[i].z == C[0].z;
     }
     // a flat piece that goes exactly from one side of the board's screen to the other (a band, a
     // shade over the scene) goes on to the sides of the wide picture
-    float left = wide * fit, right = (wide + 496.0) * fit, mine = (o.c.x + s.x / s.z) * fit;
+    float left = wide * fit, right = (wide + 496.0) * fit, mine = (o.c.x + s.x / (s.z + TINY)) * fit;
     if (wide > 0.0 && level && abs(x0 * fit - left) < 0.5 && abs(x1 * fit - right) < 0.5)
     {
       if (abs(mine - left) < 0.5) { moved = true; to = 0.0; }
@@ -250,15 +292,6 @@ void main()
   }
   if (moved) cx = to * s.z;
   cx += shift * s.z;
-  // cut to its window as the board cuts it (half a pixel more: poly.frag keeps the exact pixels),
-  // so the card never works on more of a polygon than its window shows. (A quad's texture is
-  // spread over its two triangles, the same two however it is cut; the usual path fans the cut
-  // polygon from its first corner left and the board goes line by line between its edges: three
-  // ways that agree on a flat quad evenly painted and are a texel apart on others)
-  gl_ClipDistance[0] = cx - (float(o.vp.x) - 0.5) * fit * s.z;
-  gl_ClipDistance[1] = (float(o.vp.y) + 1.5) * fit * s.z - cx;
-  gl_ClipDistance[2] = cy - (float(o.vp.z) - 0.5) * s.z;
-  gl_ClipDistance[3] = (float(o.vp.w) + 1.5) * s.z - cy;
   // REAL DEPTH's nearest depth (rd.x 2): 1/z scaled down, the greater the nearer; else the fragment's is f_key
   float depth = u.rd.x > 1.5 ? min(REAL_SCALE, s.z) : 0.5 * s.z;
   gl_Position = vec4(cx / 248.0 - s.z, cy / 192.0 - s.z, depth, s.z);
