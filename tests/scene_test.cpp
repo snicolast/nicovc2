@@ -1,0 +1,125 @@
+/* SCENE (src/scene/): a model's strip read into a mesh (model2_mesh), and the words the board's
+ * geometrizer would hand its rasterizer worked out from a mesh and an instance (board_words).
+ * The strip here is made up: no ROM. Against the game's own models the same is checked object
+ * by object with VC2_SCENE=check (Model2Video::scene_check). */
+#include <cstdio>
+#include <cstring>
+#include <vector>
+#include "../src/scene/board.h"
+#include "../src/scene/draw_list.h"
+#include "../src/scene/mesh.h"
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+  if (!ok) { printf("FAILED: %s\n", what); failures++; }
+}
+
+static uint32_t bits(float f) { uint32_t v; std::memcpy(&v, &f, 4); return v; }
+
+static void point(std::vector<uint32_t> &w, float x, float y, float z) { w.push_back(bits(x)), w.push_back(bits(y)), w.push_back(bits(z)); }
+
+/* a link: its attribute, its normal (0, 0, 1), its point and, for a quad, another (a triangle: three words of no use) */
+static void link(std::vector<uint32_t> &w, uint32_t attr, const float *a, const float *b)
+{
+  w.push_back(attr);
+  point(w, 0.f, 0.f, 1.f);
+  point(w, a[0], a[1], a[2]);
+  if (b) point(w, b[0], b[1], b[2]);
+  else w.push_back(0xdeadbeefu), w.push_back(0xdeadbeefu), w.push_back(0xdeadbeefu);
+}
+
+static bool corners(const scene::Face &f, uint32_t a, uint32_t b, uint32_t c, uint32_t d) { return f.v[0] == a && f.v[1] == b && f.v[2] == c && f.v[3] == d; }
+
+int main()
+{
+  using namespace scene;
+  constexpr uint32_t QUAD = 1, TRIANGLE = 2, END = 0x100;
+  const float P[][3] = {{-1, -1, 0}, {1, -1, 0}, {-1, 1, 0}, {1, 1, 0}, {-1, 3, 0}, {3, 3, 0}, {3, 1, 0}, {5, 3, 0}, {5, 1, 0}};
+  std::vector<uint32_t> rom(7, 0u);   /* the model 7 words in */
+  point(rom, P[0][0], P[0][1], P[0][2]), point(rom, P[1][0], P[1][1], P[1][2]);
+  link(rom, QUAD | 2 << 8 | 3u << 18 | 5u << 27, P[2], P[3]);   /* the next takes both its points */
+  link(rom, TRIANGLE | 1 << 8, P[4], nullptr);                  /* the next takes its point and the first of before */
+  link(rom, QUAD | 3 << 8, P[5], P[6]);                         /* the next takes its second point and the second of before */
+  link(rom, QUAD | 0 << 8, P[7], P[8]);                         /* not drawn */
+  rom.push_back(END), point(rom, 0.f, 0.f, 0.f);
+
+  {
+    const Mesh mesh = model2_mesh(rom.data(), rom.size(), 7);
+    check(mesh.points.size() == 9 && mesh.faces.size() == 4 && mesh.ended && mesh.end_attr == END && mesh.words == 50, "a strip of four links: nine points, four faces, its end");
+    check(mesh.faces.size() == 4 && corners(mesh.faces[0], 1, 0, 2, 3) && corners(mesh.faces[1], 3, 2, 4, 4) &&
+          corners(mesh.faces[2], 4, 2, 5, 6) && corners(mesh.faces[3], 4, 6, 7, 8), "each face's corners as its link type says");
+    check(mesh.faces[0].corners() == 4 && mesh.faces[1].corners() == 3 && mesh.faces[0].link() == 2 && mesh.faces[3].link() == 0 &&
+          mesh.faces[0].shade() == 3 && mesh.faces[0].lod() == 5 && mesh.faces[0].normal[2] == 1.f, "a face's attributes");
+    check(mesh.lo[0] == -1.f && mesh.hi[0] == 5.f && mesh.lo[1] == -1.f && mesh.hi[1] == 3.f && mesh.lo[2] == 0.f && mesh.hi[2] == 0.f, "the box around its points");
+    Face f;
+    f.attr = 0x1fu << 12 | 1u << 17 | 2u << 10;
+    check(f.header_step() == -1 && f.two_sided() && f.depth_from() == 2, "a step back in the texture headers, two sides, the depth of its farthest corner");
+
+    const Mesh two = model2_mesh(rom.data(), rom.size(), 7, 2);
+    check(two.faces.size() == 2 && !two.ended && two.points.size() == 5, "no more links than asked for");
+    const Mesh cut = model2_mesh(rom.data(), 7 + 6 + 10 + 4, 7);
+    check(cut.faces.size() == 1 && !cut.ended, "the data's end in the middle of a link: the links before it");
+    check(model2_mesh(rom.data(), rom.size(), rom.size() - 2).points.empty(), "no room for its two first points: nothing");
+
+    MeshCache cache(rom.data(), rom.size());
+    const Mesh &a = cache.get(7);
+    check(&a == &cache.get(7) && cache.size() == 1 && cache.faces() == 4 && cache.points() == 9, "a model's mesh made once");
+  }
+
+  /* the first quad alone, 10 before the camera and facing it, the light straight at it */
+  std::vector<uint32_t> one(rom.begin() + 7, rom.begin() + 7 + 16);
+  one.push_back(END), point(one, 0.f, 0.f, 0.f);
+  const Mesh mesh = model2_mesh(one.data(), one.size(), 0);
+  Setup setup;
+  setup.shade[3].diffuse = 100.f, setup.shade[3].ambient = 20.f, setup.shade[3].specular_control = 1, setup.shade[3].specular_scale = 30.f;
+  setup.lod[5] = 0.5f;
+  Instance in;
+  in.command = 0x21, in.texture_points = 0x1234, in.texture_headers = 0x805678, in.links = 0xfffff;
+  in.matrix[0] = in.matrix[4] = in.matrix[8] = 1.f, in.matrix[11] = 10.f;
+  in.light[2] = 1.f, in.focus[0] = 2.f, in.focus[1] = 3.f, in.lod = 2.f;
+  BoardWords out;
+
+  board_words(mesh, in, setup, out);
+  const std::vector<uint32_t> expected = {
+    0x21, 0x1234, 0x805678,
+    bits(-2.f) >> 8, bits(-3.f) >> 8, bits(10.f) >> 8, bits(2.f) >> 8, bits(-3.f) >> 8, bits(10.f) >> 8,
+    (QUAD | 2 << 8) & 0x3ffff, 120u << 15, bits(10.f) >> 8,
+    bits(-2.f) >> 8, bits(3.f) >> 8, bits(10.f) >> 8, bits(2.f) >> 8, bits(3.f) >> 8, bits(10.f) >> 8,
+    END, 0};
+  check(out.words == expected, "a quad facing the camera: its points through the lens, its light and its texture detail");
+  check(out.lights.size() == 1 && out.lights[0] == 10, "which word is its light");
+
+  in.mode = 2;
+  board_words(mesh, in, setup, out);
+  check(out.words == expected, "the normal worked out from its corners: the same");
+
+  in.mode = 1;
+  board_words(mesh, in, setup, out);
+  check(out.words.size() == 20 && out.words[10] == 150u << 15, "with specular light");
+
+  in.mode = 0, in.light[2] = -1.f;
+  board_words(mesh, in, setup, out);
+  check(out.words.size() == 20 && out.words[10] == 20u << 15, "lit from behind: its ambient light alone");
+
+  in.light[2] = 1.f, in.matrix[8] = -1.f;   /* turned away from the camera */
+  board_words(mesh, in, setup, out);
+  check(out.words.size() == 20 && out.words[10] == (0x100u | 120u) << 15, "seen from behind, the light behind it too: marked, and lit as from the front");
+
+  in.matrix[8] = 1.f, setup.shade[3].ambient = 300.f;
+  board_words(mesh, in, setup, out);
+  check(out.words.size() == 20 && out.words[10] == 255u << 15, "no more light than the board's white");
+
+  setup.shade[3].ambient = 20.f, in.scale = 0.5f;
+  board_words(mesh, in, setup, out);
+  check(out.words.size() == 20 && out.words[3] == bits(-1.f) >> 8 && out.words[5] == bits(5.f) >> 8 && out.words[10] == 120u << 15 && out.words[11] == bits(10.f) >> 8,
+        "drawn half as big and half as far: its light and its texture detail as they were");
+
+  in.scale = 1.f, in.links = 0;
+  board_words(mesh, in, setup, out);
+  check(out.words.size() == 10 && out.words.back() == 0, "no links: its two first points alone");
+
+  printf(failures ? "%d FAILED\n" : "scene: all passed\n", failures);
+  return failures != 0;
+}
