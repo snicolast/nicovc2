@@ -952,7 +952,10 @@ void Model2Video::horizontal_sync_w(u16 data)
 
 void Model2Video::vertical_sync_w(u16 data)
 {
-	m_crtc_yoffset = 130 + (int16_t)data;
+	/* MAME's 130 put the 3D one line too high: the game's full-screen viewport (y 128..512, sync
+	 * -3) then ran from line -1 to 383 and left the bottom line to the back planes (a thin blue
+	 * line, issue #60). With 131 it fills lines 0..383 exactly, as its x does 0..495. */
+	m_crtc_yoffset = 131 + (int16_t)data;
 //  printf("V %04x %d %d\n",data,(int16_t)data,m_crtc_yoffset);
 	m_yoffs = m_crtc_yoffset;
 }
