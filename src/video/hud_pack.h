@@ -172,6 +172,9 @@ private:
   std::vector<uint32_t> stamp_, tile_entry_;
   std::vector<uint64_t> tile_hash_;
   std::vector<uint8_t> tile_anchor_, tile_blank_;      /* a tile starting a piece; one of pen 0 only */
+  std::vector<uint8_t> tile_unknown_;                  /* a tile no sheet has, not blank (a picture never dumped) */
+  std::vector<uint32_t> queue_;
+  void drop_beside_unknown(const uint16_t *tile_ram, uint16_t tile_mask, std::vector<uint32_t> &out);
   std::vector<int> score_;
   std::vector<uint32_t> place_;                       /* a whole piece's cell: piece << 12 | its tile */
   uint32_t frame_ = 0;

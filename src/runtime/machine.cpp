@@ -167,7 +167,7 @@ int Machine::option(int argc, char **argv, int &i)
   else if (!strcmp(argv[i], "--sky-turn") && i + 1 < argc)   /* world|game: SKY TURN (video_host.h), always on in the window */
     video.sky_world = (sky_turn = strcmp(argv[++i], "game") != 0) != 0;
   else if (!strcmp(argv[i], "--language") && i + 1 < argc)   /* english|japanese: LANGUAGE, as in the window (game_state.h) */
-    vc2::text_language = !strcmp(argv[++i], "japanese") ? 1 : 0;
+    vc2::text_language = !strcmp(argv[++i], "japanese") ? 1 : 0, vc2::text_language_forced = true;
   else if (!strcmp(argv[i], "--steady-turns")) rt_steady_turns = true;   /* STEADY TURNS (steady_turns.cpp), as in the window */
   else if (!strcmp(argv[i], "--invincible")) invincible = true;   /* with --debug-jump: the lives kept all the game */
   else if (!strcmp(argv[i], "--aim-side") && i + 1 < argc)  /* a wide picture's sides, in screen widths (Model2Board::aim_side) */

@@ -1710,7 +1710,7 @@ void Pack::tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_
   out.assign(2 * MAP, 0);                               /* the front planes: maps 0 and 1 */
   if (empty()) return;
   const size_t n = size_t(tile_mask) + 1;
-  if (stamp_.size() != n) { stamp_.assign(n, 0); tile_entry_.assign(n, 0); tile_hash_.assign(n, 0); tile_anchor_.assign(n, 0); tile_blank_.assign(n, 0); }
+  if (stamp_.size() != n) { stamp_.assign(n, 0); tile_entry_.assign(n, 0); tile_hash_.assign(n, 0); tile_anchor_.assign(n, 0); tile_blank_.assign(n, 0); tile_unknown_.assign(n, 0); }
   if (++frame_ == 0) { std::fill(stamp_.begin(), stamp_.end(), 0); frame_ = 1; }
   bool any = false;
   for (int i = 0; i < 2 * MAP; i++)
@@ -1726,11 +1726,12 @@ void Pack::tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_
       tile_entry_[tile] = it != tiles_.end() && !memcmp(it->second.pattern, p, 32) ? it->second.entry : 0;
       tile_anchor_[tile] = anchors_.count(h) ? 1 : 0;
       tile_blank_[tile] = std::all_of(p, p + 16, [](uint16_t w) { return w == 0; });
+      tile_unknown_[tile] = it == tiles_.end() && !tile_blank_[tile];
     }
     out[size_t(i)] = tile_entry_[tile];
     any = any || tile_anchor_[tile];
   }
-  if (!any) return;
+  if (!any) { drop_beside_unknown(tile_ram, tile_mask, out); return; }
   /* the pieces on the maps: each found from its first tile, taken where most of its tiles are in
    * their places (or a third of them, the rest of its place blank); a cell in two takes the one
    * with more tiles there */
@@ -1807,6 +1808,32 @@ void Pack::tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_
       const Piece &pc = pieces_[place_[size_t(j)] >> 12];
       out[size_t(j)] = pc.entry[(place_[size_t(j)] & 0xfff) + size_t(want[size_t(j)])] | WHOLE;
     }
+  }
+  drop_beside_unknown(tile_ram, tile_mask, out);
+}
+
+/* A tile's copy alone (not in a whole piece) touching, through other such copies, a tile no sheet
+ * has keeps the board's pixels: the same letter painted in another word would show as a square
+ * in a word never dumped (a text of the other language, a rank never reached), the rest of the
+ * word the board's. Whole pieces keep theirs */
+void Pack::drop_beside_unknown(const uint16_t *tile_ram, uint16_t tile_mask, std::vector<uint32_t> &out)
+{
+  queue_.clear();
+  for (int i = 0; i < 2 * MAP; i++)
+    if (tile_unknown_[tile_ram[i] & tile_mask]) queue_.push_back(uint32_t(i));
+  for (size_t q = 0; q < queue_.size(); q++)
+  {
+    const int i = int(queue_[q]), base = i & ~(MAP - 1), cx = i & 63, cy = (i >> 6) & 63;
+    for (int dy = -1; dy <= 1; dy++)
+      for (int dx = -1; dx <= 1; dx++)
+      {
+        const int x = cx + dx, y = cy + dy;
+        if ((!dx && !dy) || x < 0 || y < 0 || x > 63 || y > 63) continue;
+        const size_t at = size_t(base | (y << 6) | x);
+        if (!out[at] || (out[at] & WHOLE)) continue;
+        out[at] = 0;
+        queue_.push_back(uint32_t(at));
+      }
   }
 }
 
