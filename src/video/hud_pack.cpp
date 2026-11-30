@@ -1429,6 +1429,35 @@ bool Pack::load(const std::string &dir, const std::vector<uint8_t> &rom_data)
         ref_alpha[at] = e.values[size_t(y * e.w + x2)] == e.clear ? 0.f : 1.f;
       }
   }
+  /* the pens a tile's painted pixels may take: its own and those of the tiles around it in the
+   * same piece, in the same colours. With its own alone, a picture painted over tiles that use
+   * different pens of one ramp (a heart's right column has only the two darkest reds) took a
+   * different pen in each, and the game's colours of the moment (the hearts darker in a stage
+   * than in the attract's tutorial, where they were dumped) showed them as stripes */
+  {
+    std::vector<std::array<uint8_t, 16>> own(entries.size());
+    std::vector<int> own_count(entries.size());
+    for (size_t i = 0; i < entries.size(); i++) { std::copy_n(entries[i].candidates, 16, own[i].begin()); own_count[i] = entries[i].count; }
+    for (size_t i = 0; i < entries.size(); i++)
+    {
+      Entry &e = entries[i];
+      if (e.count == 0 || e.piece < 0 || e.w != 8 || e.h != 8) continue;
+      bool have[16] = {};
+      for (int dy = -8; dy <= 8; dy += 8)
+        for (int dx = -8; dx <= 8; dx += 8)
+        {
+          const int nx = e.x + dx, ny = e.y + dy;
+          if (nx < 0 || ny < 0 || nx >= aw || ny >= ah) continue;
+          const int32_t o = owner[size_t(ny) * size_t(aw) + size_t(nx)];
+          if (o < 0) continue;
+          const Entry &n = entries[size_t(o)];
+          if (n.piece != e.piece || n.clear != e.clear || memcmp(n.colors, e.colors, sizeof e.colors) != 0) continue;
+          for (int c = 0; c < own_count[size_t(o)]; c++) have[own[size_t(o)][size_t(c)]] = true;
+        }
+      e.count = 0;
+      for (int v = 0; v < 16; v++) if (have[v]) e.candidates[e.count++] = uint8_t(v);
+    }
+  }
   /* level 0: each sheet's picture at its place, resized to the common scale when it is smaller */
   std::vector<float> level(size_t(pw) * size_t(ph) * 4, 0.f);
   for (const Sheet &sh : sheets)
