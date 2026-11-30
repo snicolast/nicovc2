@@ -48,6 +48,13 @@ struct VideoHost
    * and the camera's focus then and now, and the horizon's row now (sky_between) */
   float sky_step[2] = {0.f, 0.f};
   float sky_focus[2] = {1.f, 1.f}, sky_horizon = 0.f;
+  /* The pictures between frames are made from this frame's back planes, stretched: one of them
+   * that sees more sky than the planes hold (the camera zooming in: the frame before saw more)
+   * had only their last rows and columns to repeat, streaks at the sky's edges while the zoom
+   * closed fast (snap_19121). With sky_open (MOTION SMOOTH on) the sky is drawn for the more
+   * open of the two views, sky_drawn its focus (sky_step[0] is in pixels at sky_focus[1]) */
+  bool sky_open = false;
+  float sky_drawn = 1.f;
   /* the back planes of a picture t of the way from the last frame to this one (VkRenderer::sky_shift, sky_zoom) */
   void sky_between(float t, float shift[2], float &zoom) const;
   /* The shot flash: at each shot the game fills its front planes with one opaque colour for a
@@ -102,7 +109,8 @@ private:
    * the panorama's x at the middle of the picture (the game's own at the frame's heading), the
    * focus, and how far both moved since the last frame (dx in screen pixels, dv) */
   struct SkyFollow { const uint8_t *pano = nullptr; int rows = 0; bool on = false; uint16_t heading = 0; double x = 0.0, dx = 0.0; float focus = SKY_SCALE;
-                     uint16_t v_now = 0; double dv = 0.0, v_fine = 0.0, v_speed = 0.0; float focus_before = SKY_SCALE; };
+                     uint16_t v_now = 0; double dv = 0.0, v_fine = 0.0, v_speed = 0.0; float focus_before = SKY_SCALE;
+                     float eye[3] = {0.f, 0.f, 0.f}; };
   SkyFollow sky;
   std::vector<int> sky_cols;
   std::vector<float> sky_u, sky_c, sky_e;
@@ -116,4 +124,8 @@ private:
   void follow_sky();
   /* the panorama, its x for each column from -side and whether map 3 holds what the game streamed of it */
   bool sky_ready(Sys24Tiles::Sky &out, int side);
+  /* of the buffer's columns beyond the 4:3 picture, how many a picture made from this frame can
+   * show of the sky: the picture's own `side`, and what MOTION SMOOTH's pictures between frames
+   * reach beyond it (sky_between). After sky_ready() */
+  int sky_reach(int side) const;
 };

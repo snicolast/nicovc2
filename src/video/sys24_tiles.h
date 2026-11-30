@@ -49,6 +49,9 @@ struct Sys24Tiles
     static constexpr float FADE = 32.f;
   };
   const Sky *sky = nullptr;
+  /* SKY TURN through the lens: of the `side` columns at each side, only this many are drawn (the
+   * picture shows no more of them: VideoHost::sky_reach); the rest are left alone */
+  int sky_side = 1 << 20;
 
   /* MAME draw(): layer = (plane << 1) | priority, plane 0-3. Writes pens into `bitmap`
    * (WIDTH x HEIGHT, rows `stride` pixels apart); pixels it does not cover are left alone.
@@ -64,6 +67,9 @@ struct Sys24Tiles
   /* SKY TURN through the lens (Sky::image): map 3's colour for a column (from -side, as col) and row */
   uint32_t sky_sample(int column, int row) const;
   uint32_t sky_texel(int column, float y) const;   /* the same at map 3's row y, without the top's fade */
+  /* sky_sample() for the whole of rows [y_from, y_to), columns [first, last) (from -side, as col):
+   * the same colours, each column's part worked out once (`at`: x0, x1 and the blend for each) */
+  void sky_rows(uint32_t *bitmap, int stride, int side, int first, int last, int y_from, int y_to, const int *at) const;
 
   /* the palette index of a map's pixel (pen 0 too), as pixel() reads it */
   uint16_t index(int map, int sx, int sy) const
