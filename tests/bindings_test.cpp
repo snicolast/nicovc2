@@ -110,6 +110,12 @@ int main()
   bind_reset(1);
   check(bind_is_default(), "and player 2's");
 
+  /* player 1 took player 2's arrows; player 2's RESET KEYS takes them back, player 1 left without */
+  bind_load_text("[keyboard]\np1_up = UP\np1_left = LEFT, A\np2_up =\np2_left =\n");
+  bind_reset(1);
+  check(keys_are(P2_UP, SDL_SCANCODE_UP) && keys_are(P2_LEFT, SDL_SCANCODE_LEFT), "player 2's arrows back");
+  check(keys_are(P1_UP, -1) && keys_are(P1_LEFT, SDL_SCANCODE_A), "and gone from player 1 (A stays)");
+
   printf(failures ? "bindings: %d FAILED\n" : "bindings: all passed\n", failures);
   return failures ? 1 : 0;
 }

@@ -451,6 +451,14 @@ void bind_reset(int player)
   for (int a = 0; a < ACT_COUNT; a++)
     if (player < 0 || a / ACTS_PER_PLAYER == player)
       for (int s = 0; s < BIND_SLOTS; s++) lay().key[a][s] = KEY_DEFAULT[a][s];
+  if (player >= 0)   /* the keys it got back leave the other player (a key is one action's) */
+    for (int a = 0; a < ACT_COUNT; a++)
+      if (a / ACTS_PER_PLAYER != player)
+        for (int s = 0; s < BIND_SLOTS; s++)
+          for (int d = player * ACTS_PER_PLAYER; d < (player + 1) * ACTS_PER_PLAYER; d++)
+            if (lay().key[a][s] >= 0 && (lay().key[a][s] == KEY_DEFAULT[d][0] || lay().key[a][s] == KEY_DEFAULT[d][1])) lay().key[a][s] = -1;
+  for (int a = 0; a < ACT_COUNT; a++)   /* what is left first */
+    std::sort(lay().key[a], lay().key[a] + BIND_SLOTS, [](int x, int y) { return (x >= 0) > (y >= 0); });
   save();
   printf(player < 0 ? "[controls] the defaults\n" : "[controls] player %d's defaults\n", player + 1);
 }
