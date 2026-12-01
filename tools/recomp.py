@@ -39,7 +39,10 @@ HOOKS = {0x1939c: "rt_gun_x(c, 0);", 0x19458: "rt_gun_x(c, 1);",
          # ROM bug (FILE 2 right-hand route objects, issue #39): "lda 0xa011xx, g0" then "addo r3, r7, g0" with r7
          # never set, so a garbage word went to the sound queue and silenced both sound boards; the same code
          # elsewhere (0x42cc0, 0x48ea0) adds to g0, so r7 = g0 sends the sound the game meant
-         0x46bb4: "c.r[7] = c.r[16];", 0x47514: "c.r[7] = c.r[16];", 0x47c68: "c.r[7] = c.r[16];"}
+         0x46bb4: "c.r[7] = c.r[16];", 0x47514: "c.r[7] = c.r[16];", 0x47c68: "c.r[7] = c.r[16];",
+         # ROM bug (issue #66): a tumbling shot object whose touching corners' weights add up to 0 divided by
+         # that 0 (0x3b6c4) and turned NaN, then took every shot; the corners weigh the same then (i960_rt.h)
+         0x3b6ac: "rt_contacts_even(c);"}
 FILE_SHIFT = 13            # generated files group functions by address >> FILE_SHIFT
 
 COND_MASK = {"g": 1, "e": 2, "ge": 3, "l": 4, "ne": 5, "le": 6, "o": 7, "no": 0}

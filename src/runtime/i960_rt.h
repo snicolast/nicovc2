@@ -141,6 +141,22 @@ inline double round_to_int(const Ctx &c, double v)
                               case 2: return std::ceil(v); default: return std::trunc(v); }
 }
 
+/* ROM bug (issue #66): 0x3b464 moves a shot object that tumbles (a box on the ship's bridge), from
+ * the corners that touch (mask in r11, up to 8). Each corner gets a weight (0x50e000[i]), their sum
+ * is in g2, and 0x3b6c4 divides each weight by that sum to find the point it pushes from. Corners
+ * that touch in opposite pairs weigh +w and -w: the sum is 0, the division gives infinities, and
+ * from then on the object's place is NaN, so every shot "hits" it first and the enemy behind it
+ * can no longer be shot. Run before 0x3b6ac: with a sum of 0 every touching corner weighs the same,
+ * so the point is their middle one */
+inline void rt_contacts_even(Ctx &c)
+{
+  if (as_f(c.r[18]) != 0.0) return;
+  int n = 0;
+  for (int i = 0; i < 8; i++)
+    if (c.r[11] >> i & 1) { wr32(0x50e000 + 4 * uint32_t(i), f_bits(1.0)); n++; }
+  if (n) c.r[18] = f_bits(double(n));
+}
+
 /* ---- calls (MAME do_call / do_ret_0) ---- */
 inline void rt_call(Ctx &c, uint32_t ret_ip, int type = 0, uint32_t stack = 0)
 {
