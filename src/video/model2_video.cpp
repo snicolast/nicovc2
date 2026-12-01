@@ -2069,6 +2069,7 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 
 	/* push the initial set of data to the 3d rasterizer */
 	m_motion->begin_object(uint64_t(oba) << 24 ^ uint64_t(tha) << 4 ^ tpa, oba, true, m_geo->matrix, m_geo->focus);   /* MOTION SMOOTH */
+	m_scene_more.back().object = m_motion->object();
 	model2_3d_push(raster, opcode >> 23);
 	model2_3d_push(raster, tpa);
 	model2_3d_push(raster, tha);
@@ -3986,11 +3987,14 @@ void Model2Video::scene_faces_for(const scene::Instance &in, SceneMore &more)
   more.first_face = found.first->second[0], more.faces = found.first->second[1];
 }
 
-void Model2Video::export_scene(ScenePicture &out) const
+void Model2Video::export_scene(ScenePicture &out, bool between) const
 {
   using scene::GpuInstance;
   const raster_state *raster = m_raster.get();
-  out.instances.clear(), out.faces = 0, out.left_out = 0;
+  out.instances.clear(), out.faces = 0, out.left_out = 0, out.between = between, out.moving = 0;
+  /* MOTION SMOOTH: how the camera and each object turned since the previous list (once a list: the
+   * pictures between two lists are this one's objects again, another part of the way) */
+  const FrameMotion::Turns turns = between ? m_motion->turns(raster->poly_list, raster->poly_list_index) : FrameMotion::Turns();
   int scene_window = 0, hud_window = -1;
   float box[2][4];
   picture_windows(scene_window, hud_window, box);
@@ -4056,6 +4060,16 @@ void Model2Video::export_scene(ScenePicture &out) const
     g.band[0] = 0, g.band[1] = -1;
     if (more.aside == SceneMore::ITS_SIDES) g.band[0] = w.viewport[0] + m_xoffs + 2 * wide, g.band[1] = w.viewport[2] + m_xoffs;
     g.pad1[0] = g.pad1[1] = 0;
+    {   /* its motion since the previous list (FrameMotion::between) */
+      const FrameMotion::Between m = m_motion->between(more.object, turns);
+      const bool moves = m.kind == FrameMotion::Between::STEADY || (between && m.kind == FrameMotion::Between::BETWEEN);
+      g.motion = float(!moves ? GpuInstance::NOW : m.kind == FrameMotion::Between::STEADY ? GpuInstance::STEADY : GpuInstance::BETWEEN);
+      std::memcpy(g.was, m.was, sizeof g.was), std::memcpy(g.to, m.to, sizeof g.to);
+      const float *was_focus = m_sun_focus_was[in.window & 0xff];
+      g.view_focus_was[0] = was_focus[0], g.view_focus_was[1] = was_focus[1];
+      g.pad2 = 0.f;
+      out.moving += moves;
+    }
     {   /* the planes its polygons are cut by, as the rasterizer makes them from its window (model2_3d_push) */
       const int16_t *c = w.center[in.center & 3];
       const float left = float(c[0] - w.viewport[0]), right = float(w.viewport[2] - c[0]);

@@ -78,8 +78,8 @@ struct SdlFront
   bool sun = false;                /* SUN: the scene lit by a sun fixed in the world (apply_settings) */
   /* SCENE DRAWN on trial (vk_renderer.h): 0 the picture as always; 2 the 3D drawn from the models
    * and each list's objects (SCENE_NEW); 1 the picture as always but without what the new way
-   * does not do yet (SUN, SMOOTH CUTOUTS, MOTION SMOOTH, the scenery's joined corners, STEADY
-   * COCKPIT), to compare the two like for like (SCENE_PLAIN). Tests: VC2_SCENE=draw (2), =plain
+   * does not do yet (SUN, SMOOTH CUTOUTS, the scenery's joined corners), to compare the two
+   * like for like (SCENE_PLAIN). Tests: VC2_SCENE=draw (2), =plain
    * (1). With DEBUG shown (debug_menu), F7 goes round the three; a mark in the picture's top
    * left corner says which: none, one square, two */
   enum { SCENE_USUAL, SCENE_PLAIN, SCENE_NEW };

@@ -81,6 +81,15 @@ struct FrameMotion
   static constexpr float COCKPIT = 4.f;
   int place_steady(const polygon &poly, float t, poly_vertex *out) const;
 
+  /* SCENE DRAWN: the same motion for an object as a whole. place() and place_steady() move every
+   * corner of an object's polygons by one rule, and that rule is a matrix: from a point of the
+   * model (as the geometrizer's matrix takes it) to where its corner was, through the lens.
+   * BETWEEN: a corner is drawn t of the way from `was` of its point to where it is now. STEADY:
+   * from `was` of it to `to` of it, at the list's own moment (t 1) too. NOW: where it is.
+   * A matrix here: 3 rows (x and y through the lens, z) of 4 (the point's x, y, z and 1) */
+  struct Between { enum { NOW, BETWEEN, STEADY } kind = NOW; float was[12] = {}, to[12] = {}; };
+  Between between(u32 object, const Turns &turns) const;
+
   /* SUN: the up axis and the x axis most of this list's polygons' objects share (the scenery's),
    * as the camera sees them; false with no object placed by a matrix. With `near_up`, the up
    * axis is one within 5 degrees of it (false when none is) */
@@ -96,6 +105,7 @@ private:
   bool previous(const polygon &poly, poly_vertex *out) const;
   bool carry_back(const polygon &poly, poly_vertex *out) const;
   bool carry_with(const polygon &poly, int by, poly_vertex *out) const;
+  bool carried(int by, float *map) const;
   int carrier(u32 object) const { return object < m_carrier.size() ? m_carrier[object] : -1; }
   u32 m_object_poly = 0;
   std::unordered_map<uint64_t, u32> m_copies;

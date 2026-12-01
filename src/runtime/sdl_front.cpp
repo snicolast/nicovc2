@@ -641,7 +641,8 @@ void SdlFront::game_options(VideoHost &v)
   v.no_flash = !fe.settings.cur().shot_flash;     /* SHOT FLASH */
   v.video->m_sun.on = sun;                       /* SUN, for the lists from now on */
   v.video->m_steady_light = !fe.settings.running && !check.on;   /* STEADY LIGHT: PC EDITION's */
-  v.video->m_steady_cockpit = !check.on && scene_test == SCENE_USUAL;   /* STEADY COCKPIT: both editions */
+  static const bool between_test = getenv("VC2_SHOT_T") != nullptr;   /* (tests: --gpu-check's pictures between two lists) */
+  v.video->m_steady_cockpit = !check.on || between_test;   /* STEADY COCKPIT: both editions */
   v.video->m_heli_front = !check.on;             /* HELICOPTER IN FRONT: both editions, as REAL DEPTH */
   if (scene_test != SCENE_USUAL) v.video->m_sun.on = false;
 }
@@ -1093,14 +1094,14 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
   /* MOTION SMOOTH: while the game waits for its next frame, the 3D between its last two
    * lists at the monitor's rate (the picture one game frame behind) */
   const bool attract = vc2::in_attract();
-  interp_on = win.use_gpu && fe.settings.cur().motion && !attract && !turbo && !check.on && shot_pattern.empty() && shot_file.empty() && scene_test == SCENE_USUAL;
+  interp_on = win.use_gpu && fe.settings.cur().motion && !attract && !turbo && !check.on && shot_pattern.empty() && shot_file.empty();
   const double period = double(freq) / FRAME_HZ;
   if (v.parsed != list_parsed) { list_parsed = v.parsed; list_at = t_in; }
   auto t_at = [&](uint64_t now) { return float(std::clamp(double(now - list_at) / period, 0.0, 1.0)); };
   interp_t = t_at(t_in);
   /* tests: VC2_SHOT_T=T draws every picture T of the way from the previous list (window shots) */
   static const char *const shot_t = getenv("VC2_SHOT_T");
-  if (shot_t && win.use_gpu && scene_test == SCENE_USUAL) { interp_on = true; interp_t = float(atof(shot_t)); }
+  if (shot_t && win.use_gpu) { interp_on = true; interp_t = float(atof(shot_t)); }
   /* At full speed (the power-on checks behind the main menu, LOADING, Tab) a picture at the
    * monitor's rate, so the menu and LOADING go on moving smoothly, and the game's frames in
    * between. With VSYNC a picture waits for the monitor: the time is counted from when it was
@@ -1131,7 +1132,7 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
   if (painter_failed.load()) { park(); printf("Vulkan stopped working\n"); quit = true; return; }
   if (need_sync.load()) sync_until_ready = true;
   const bool seen_alone = win.use_gpu && !fe.active() && !overlay_shown && !loading() && backdrop_mode() < 0 && !check.on;
-  bool threaded = seen_alone && !never_painter && !sync_until_ready && scene_test == SCENE_USUAL &&
+  bool threaded = seen_alone && !never_painter && !sync_until_ready &&
                   (test_painter ? !turbo : interp_on && !shot_t && !replaying);
   const uint64_t pictures_before = pictures.load();
   uint64_t picture_took = 0;
@@ -1299,7 +1300,7 @@ long SdlFront::replay_next(VideoHost &v, Model2Board &b, long i, long n)
   title();
   for (float shown_t = -1.f; replay_paused && replay_step == 0 && !quit;)
   {
-    if (win.use_gpu && fe.settings.cur().motion && scene_test == SCENE_USUAL) { interp_on = replay_t < 1.f; interp_t = replay_t; }
+    if (win.use_gpu && fe.settings.cur().motion) { interp_on = replay_t < 1.f; interp_t = replay_t; }
     if (replay_t != shown_t) { title(); shown_t = replay_t; }
     if (!show(v, b, false, SDL_GetPerformanceCounter())) return -1;
     SDL_Delay(15);

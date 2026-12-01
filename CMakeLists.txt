@@ -248,7 +248,7 @@ set(VC2_OWN_SOURCES
     src/scene/mesh.cpp src/scene/board.cpp src/scene/gpu.cpp
     src/ui/frontend.cpp src/ui/splash_video.cpp src/ui/menu_music.cpp
     tests/menu_shots.cpp tests/sound_jukebox.cpp tests/eeprom_test.cpp tests/player_slots_test.cpp tests/i960_ref/harness.cpp
-    tests/settings_test.cpp tests/bindings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp tests/scene_test.cpp
+    tests/settings_test.cpp tests/bindings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp tests/scene_test.cpp tests/motion_test.cpp
     tests/no_rom/i960_gen.cpp tests/no_rom/tgp_gen.cpp)
 if(NOT MSVC)
     set_source_files_properties(${VC2_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wshadow;-Wno-missing-field-initializers")
@@ -370,6 +370,9 @@ if(VC2_TESTS)
     # SCENE: a model's strip as a mesh, and the board's words from a mesh and an instance (no ROM)
     add_executable(scene_test tests/scene_test.cpp src/scene/mesh.cpp src/scene/board.cpp src/scene/gpu.cpp)
     add_test(NAME scene COMMAND scene_test)
+    # MOTION SMOOTH: an object's motion between two lists as matrices against its polygons placed one by one (no ROM)
+    add_executable(motion_test tests/motion_test.cpp src/video/frame_motion.cpp)
+    add_test(NAME motion COMMAND motion_test)
 
     # the recompiled program against the interpreter, from the reset
     add_test(NAME boot COMMAND ${CMAKE_COMMAND}

@@ -246,6 +246,8 @@ struct VkRenderer
   bool scene_draw = false;
   static constexpr uint32_t FACE_VERTICES = 18;    /* a face cut by its window: up to 8 corners, a fan of 6 triangles (scene.vert) */
   bool scene_now = false;                          /* the list taken by draw_3d is drawn so */
+  bool scene_listed = false;                       /* `scene` is the present list's */
+  float scene_t = 1.f;                             /* MOTION SMOOTH: the picture's part of the way from the previous list */
   Model2Video::ScenePicture scene;
   enum { SCENE_FACES, SCENE_INSTANCES, SCENE_FRAME, SCENE_TABLES, SCENE_BUFFERS };
   Buffer scene_buffer[SCENE_BUFFERS];
@@ -260,7 +262,7 @@ struct VkRenderer
   bool make_scene_pipelines();
   /* `bytes` at `from` into one of the scene's buffers from `at` on, made again larger when they do not fit (its first `keep` bytes kept) */
   bool scene_upload(int which, const void *from, size_t bytes, size_t at = 0, size_t keep = 0);
-  bool draw_scene(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, bool again);
+  bool draw_scene(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, float t, bool again);
   void stage_sheets(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma);
   /* the scene's objects from `first` to before `end` with one of its pipelines */
   void record_scene(int pipeline, const float *push, size_t first, size_t end);

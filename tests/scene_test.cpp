@@ -144,7 +144,7 @@ int main()
 
     std::vector<GpuFace> faces;
     gpu_faces(model, 0xfffff, 0x10, 0x800020, words, faces);
-    check(faces.size() == 4 && sizeof(GpuFace) == 144 && sizeof(GpuInstance) == 208, "a face for each link, of the size the shader reads");
+    check(faces.size() == 4 && sizeof(GpuFace) == 144 && sizeof(GpuInstance) == 320, "a face for each link, of the size the shader reads");
     if (faces.size() == 4)
     {
       const GpuFace &a = faces[0], &b = faces[1], &c = faces[2], &d = faces[3];

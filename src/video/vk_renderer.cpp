@@ -929,15 +929,20 @@ void VkRenderer::stage_sheets(const Model2Video &v, const uint32_t *tex0, const 
 }
 
 /* SCENE DRAWN: the list as objects, and the faces of the models not yet on the card */
-bool VkRenderer::draw_scene(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, bool again)
+bool VkRenderer::draw_scene(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, float t, bool again)
 {
-  v.export_scene(scene);
+  /* MOTION SMOOTH: a picture between two lists is the list's objects again, another part of the
+   * way from where they were (scene.vert, sc.y): nothing to make or to send for it */
+  scene_t = t;
+  measure_now = !again;
+  if (again && have_3d && scene_listed && (scene.between || !(t < 1.f))) return pending_3d = true;
+  v.export_scene(scene, t < 1.f);
+  scene_listed = true;
   const std::vector<scene::GpuFace> &faces = v.scene_faces();
   drawn = scene.instances.size();
   checker_from = drawn; shadow_from = near_from = near_to = edge_from = edge_to = 0;
   shadow_now = false;
   near_now = real_depth;
-  measure_now = !again;
   have_3d = drawn != 0;
   pending_3d = false;
   if (!have_3d) return true;
@@ -959,7 +964,8 @@ bool VkRenderer::draw_scene(const Model2Video &v, const uint32_t *tex0, const ui
 bool VkRenderer::draw_3d(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, float t, bool again)
 {
   scene_now = scene_draw && v.m_scene_listed;
-  if (scene_now) return draw_scene(v, tex0, tex1, luma, again);
+  if (scene_now) return draw_scene(v, tex0, tex1, luma, t, again);
+  scene_listed = false;
   v.export_polygons(vertices, t);
   drawn = vertices.size();
   checker_from = drawn;
@@ -1120,6 +1126,7 @@ void VkRenderer::record_3d()
   std::copy(shadow_matrix, shadow_matrix + 12, push + 8);
   push[20] = hdr_now ? 1.f : 0.f; push[21] = glow_now ? 1.f : 0.f; push[22] = float(exposure_slot);
   push[24] = near_now ? 2.f : 0.f;                 /* REAL DEPTH: its nearest depth first */
+  push[29] = scene_now ? scene_t : 1.f;            /* SCENE DRAWN: how far from the previous list */
   push[25] = texture_filter ? 1.f : 0.f;           /* TEXTURE FILTERING */
   push[26] = edge_to > edge_from ? 1.f : 0.f;      /* SMOOTH CUTOUTS: the picture first, only what is wholly drawn of them */
   push[27] = edge_width;

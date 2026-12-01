@@ -44,7 +44,7 @@ struct GpuFace   /* 144 bytes */
   static constexpr int32_t U_EVEN = 1, V_EVEN = 2;   /* textured, with the same u (v) at every corner */
 };
 
-struct GpuInstance   /* 208 bytes */
+struct GpuInstance   /* 320 bytes */
 {
   /* the matrix by columns, the scale in it: (m0 m1 m2) (m3 m4 m5) (m6 m7 m8) (m9 m10 m11);
    * their fourth numbers: the lens's x and y, the texture detail by distance, and what the
@@ -66,6 +66,16 @@ struct GpuInstance   /* 208 bytes */
    * and bottom: each one's normal, x (the first two) or y, and z (the corners through the lens) */
   float side[4];
   float side_z[4];
+  /* its motion between two frames (VC2: MOTION SMOOTH, STEADY COCKPIT). Each a matrix by rows, x
+   * and y through the lens and z, of 4: the model's point's x, y, z and 1. BETWEEN: a corner is
+   * drawn a part of the way from `was` of its point to where it is now. STEADY: from `was` of it
+   * to `to` of it, whatever the part (at the frame's own moment, all the way) */
+  float was[3][4];
+  float to[3][4];
+  float view_focus_was[2];   /* view_focus of the frame before (0: not known) */
+  float motion;              /* NOW, BETWEEN or STEADY */
+  float pad2;
+  static constexpr int32_t NOW = 0, BETWEEN = 1, STEADY = 2;
   static constexpr int32_t SCENE_WINDOW = 1, HUD_WINDOW = 2;
 };
 

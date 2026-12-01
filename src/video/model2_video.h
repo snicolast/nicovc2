@@ -339,13 +339,17 @@ struct Model2Video
     uint64_t faces = 0;        /* of all its objects */
     uint32_t left_out = 0;     /* objects it cannot draw (a model in the board's RAM) */
     uint32_t most_in_window = 0;   /* the faces of the window that has most */
+    bool between = false;      /* made with the objects' motion since the previous list */
+    uint32_t moving = 0;       /* objects drawn between two lists */
     /* how many depths a float holds between the smallest ordinary one and 1, each the next
      * number up: scene.vert makes each face's place in the board's order one of them */
     static constexpr uint32_t ORDER_KEYS = 0x3f800000u - 0x00800000u;
     static constexpr size_t FRAME_HEAD = 8, SETUP = 40, COLORS = 1024, DETAIL = 0x2000;
   };
   const std::vector<scene::GpuFace> &scene_faces() const { return m_gpu_faces; }
-  void export_scene(ScenePicture &out) const;
+  /* `between`: with each object's motion since the previous list (MOTION SMOOTH's pictures
+   * between two lists); STEADY COCKPIT's always */
+  void export_scene(ScenePicture &out, bool between) const;
   /* SEAMS: the corners of two pieces of scenery that nearly meet, joined (model2_video.cpp);
    * m_close_cracks off: as the game places them. m_cracks_closed: pairs joined, for tests */
   void close_cracks(std::vector<GpuVertex> &out) const;
@@ -464,6 +468,7 @@ private:
   struct SceneMore
   {
     u32 first_face = 0, faces = 0;
+    u32 object = 0;            /* FrameMotion's number for it */
     float flash[4] = {0.f, 0.f, 0.f, 0.f};
     enum : u8 { WHOLE, LEFT_OUT, ITS_SIDES } aside = WHOLE;
   };

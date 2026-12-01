@@ -10,7 +10,10 @@ struct Face { vec4 p[4]; vec4 n; ivec4 th; ivec4 uv[2]; ivec4 k; };   // k: attr
 // m: the matrix's columns, w: lens x, lens y, texture detail, normals' scale; light.w: the depth before it
 // a: first face, faces, setup, mode; b: window, flags, sort setting, faces before it in its window; c: centre, lens for the camera's space
 // side, side_z: its window's left, right, top and bottom as planes through the eye (the normal's x or y, and z)
-struct Instance { vec4 m[4]; vec4 light; vec4 flash; ivec4 a; ivec4 b; ivec4 vp; vec4 c; ivec4 band; vec4 side; vec4 side_z; };
+// was, to: its motion between two lists, matrices by rows from the model's point to a corner through
+// the lens; more: the lens for the camera's space of the list before, and which motion (MOVES_*)
+struct Instance { vec4 m[4]; vec4 light; vec4 flash; ivec4 a; ivec4 b; ivec4 vp; vec4 c; ivec4 band; vec4 side; vec4 side_z;
+                  vec4 was[3]; vec4 to[3]; vec4 more; };
 layout(std430, set = 1, binding = 0) readonly buffer Faces { Face faces[]; };
 layout(std430, set = 1, binding = 1) readonly buffer Instances { Instance instances[]; };
 // 0: fit, wide, the HUD's shift, the z clip; 1: the world's up, COCKPIT; 2, 3: the HUD's boxes;
@@ -18,7 +21,8 @@ layout(std430, set = 1, binding = 1) readonly buffer Instances { Instance instan
 layout(std430, set = 1, binding = 2) readonly buffer Frame { vec4 frame[]; };
 // 1024 colours, the detail table's 0x8000 bytes, the HD HUD's textures (header words, entry)
 layout(std430, set = 1, binding = 3) readonly buffer Tables { uint tables[]; };
-// (poly.frag's, and) sc.x: 1 only the checkered faces (ALPHA BLENDING's passes)
+// (poly.frag's, and) sc.x: 1 only the checkered faces (ALPHA BLENDING's passes); sc.y: MOTION
+// SMOOTH, the picture's part of the way from the previous list to this one (1: this list's own)
 layout(push_constant) uniform Push { float scale; float hud_k; float hud_w; float smooth_checker;
                                      float shadow; float shadow_k; float texel; float pad; vec4 m0, m1, m2; vec4 fx; vec4 rd; vec4 sc; } u;
 layout(location = 0) flat out ivec4 f_hdr; layout(location = 1) flat out ivec4 f_vp; layout(location = 2) out vec2 s_uv;
@@ -30,6 +34,7 @@ const int FACE_VERTICES = 18;                                     // (vk_rendere
 const float TINY = 1.17549435e-38;                                // (the rasterizer adds it to a depth it divides by)
 const int FRAME_HEAD = 8, SETUP = 40, COLORS = 1024, DETAIL = 0x2000;
 const int SCENE_WINDOW = 1, HUD_WINDOW = 2;                       // Instance flags
+const int MOVES_BETWEEN = 1, MOVES_STEADY = 2;                    // Instance more.z (scene::GpuInstance::motion)
 const int SCENE = 0x400, UNLIT = 0x800, REAL = 1 << 24, U_EVEN = 1 << 25, V_EVEN = 1 << 26;   // GpuVertex::sun
 const float REAL_SCALE = 1.0 / 1048576.0;                         // (poly.frag's)
 const vec3 WORLD_LIGHT = vec3(0.5774, -0.5774, 0.5774);           // the game's own light, the same in every stage
@@ -182,6 +187,50 @@ void main()
 
   if (cull) { none(); return; }
 
+  // ---- MOTION SMOOTH, STEADY COCKPIT (FrameMotion::between): the list's polygons, each corner a
+  // part of the way from where its object had it in the list before ----
+  vec2 view_focus = o.c.zw;
+  int moves = int(o.more.z);
+  float part = u.sc.y;
+  if (moves == MOVES_STEADY)
+  {
+    float s = clamp(part, 0.0, 1.0);
+    for (int i = 0; i < 4; i++)
+    {
+      vec4 p = vec4(f.p[i].xyz, 1.0);
+      vec3 a = vec3(dot(o.was[0], p), dot(o.was[1], p), dot(o.was[2], p)), c = vec3(dot(o.to[0], p), dot(o.to[1], p), dot(o.to[2], p));
+      S[i] = a + (c - a) * s;
+    }
+  }
+  else if (moves == MOVES_BETWEEN && part < 1.0)
+  {
+    // (but a picture laid over the whole of the board's screen, the red of a hit: it stays where it is)
+    bool whole = frame[0].y > 0.0;
+    if (whole)
+    {
+      float x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
+      for (int i = 0; i < corners; i++)
+      {
+        if (!(S[i].z > 0.0) || S[i].z != S[0].z) { whole = false; break; }
+        float x = o.c.x + S[i].x / S[i].z, y = o.c.y - S[i].y / S[i].z;
+        x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y);
+      }
+      float wide = frame[0].y;
+      whole = whole && abs(x0 - (float(o.vp.x) + wide)) < 0.5 && abs(x1 - (float(o.vp.y) + 1.0 - wide)) < 0.5 &&
+              abs(y0 - float(o.vp.z)) < 0.5 && abs(y1 - (float(o.vp.w) + 1.0)) < 0.5;
+    }
+    if (!whole)
+    {
+      for (int i = 0; i < 4; i++)
+      {
+        vec4 p = vec4(f.p[i].xyz, 1.0);
+        vec3 a = vec3(dot(o.was[0], p), dot(o.was[1], p), dot(o.was[2], p));
+        S[i] = a + (S[i] - a) * part;
+      }
+      if (o.more.x != 0.0 && o.more.y != 0.0) view_focus = o.more.xy + (o.c.zw - o.more.xy) * part;
+    }
+  }
+
   // ---- the rasterizer's cut (Model2Video::clip_polygon): by each of its window's four sides in
   // turn, a new corner where an edge crosses one, its texture's place along with it ----
   vec3 C[8]; vec2 T[8];
@@ -221,7 +270,7 @@ void main()
   // ---- the PC picture (Model2Video::export_polygons): the cut polygon, a fan from its first corner ----
   bool in_scene = (o.b.y & SCENE_WINDOW) != 0;
   vec3 V[8];                                       // in the camera's space
-  for (int i = 0; i < 8; i++) V[i] = vec3(C[i].x / o.c.z, C[i].y / o.c.w, C[i].z);
+  for (int i = 0; i < 8; i++) V[i] = vec3(C[i].x / view_focus.x, C[i].y / view_focus.y, C[i].z);
   bool real = false;                               // REAL DEPTH: not the sprites, nor what lies flat
   if (in_scene && !checker)
   {
