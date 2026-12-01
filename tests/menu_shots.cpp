@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstdlib>
 #include "frontend.h"
+#include "../runtime/bindings.h"
+#include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_timer.h>
 
 #include <algorithm>
 #include <chrono>
@@ -47,6 +50,17 @@ static void shot(Frontend& fe, const char* name) {
     fclose(f);
 }
 
+// PLAYER 1 / 2 KEYS' rows from runtime/bindings.h, as the window gives them (SdlFront::key_rows)
+static void sync_keys(Frontend& fe) {
+    fe.key_rows.clear();
+    for (const BindRow& r : bind_rows()) fe.key_rows.push_back({r.label, r.value, r.hint});
+    fe.key_listen = bind_listen_act();
+    fe.key_listen_text = bind_listen_text();
+    fe.key_listen_hint = bind_listen_hint();
+    fe.keys_default = bind_is_default();
+    fe.invalidate();
+}
+
 int main(int argc, char** argv) {
     if (argc < 4) {
         fprintf(stderr, "usage: menu_shots FONT_DIR RES_DIR OUT_DIR [WIDTH HEIGHT]\n");
@@ -67,6 +81,7 @@ int main(int argc, char** argv) {
     fe.has.color = fe.has.msaa = fe.has.fxaa = fe.has.sharpen = fe.has.widescreen = fe.has.sun = fe.has.shadows = fe.has.hdr = fe.has.bloom = true;   // as the window with Vulkan
     fe.has.msaa_counts = 2 | 4 | 8;
 
+    sync_keys(fe);   // (the defaults: no controls.ini)
     fe.show_debug = false;   // DEBUG's pages at the end (the keys below go as the menu was without it)
     fe.open(Frontend::Screen::Main);
     shot(fe, "main");
@@ -152,6 +167,36 @@ int main(int argc, char** argv) {
         shot(fe, "controls_gun_outputs_on");   // on, Hook Of The Reaper connected
         fe.key(MenuKey::Left);
         fe.outputs_note.clear();
+        // PLAYER 1 / 2 KEYS (issue #59): player 1's SHOOT, waiting for its key, then Left Ctrl taken
+        for (int k = 0; k < 5; k++) fe.key(MenuKey::Down);
+        shot(fe, "controls_keys_p1_shoot");
+        fe.key(MenuKey::Enter);
+        for (Frontend::Action a : fe.take_actions())
+            if (a == Frontend::Action::BindKey) bind_listen(fe.key_row);
+        sync_keys(fe);
+        shot(fe, "controls_keys_listen");
+        SDL_Delay(200);
+        bind_take_key(SDL_SCANCODE_LCTRL);
+        sync_keys(fe);
+        shot(fe, "controls_keys_taken");
+        bind_listen_cancel();
+        bind_listen(P1_RELOAD);   // Right Shift from player 2's RELOAD: they swap
+        SDL_Delay(200);
+        bind_take_key(SDL_SCANCODE_RSHIFT);
+        fe.key(MenuKey::Down);
+        sync_keys(fe);
+        shot(fe, "controls_keys_swap");
+        bind_listen_cancel();
+        sync_keys(fe);
+        for (int k = 0; k < 7; k++) fe.key(MenuKey::Down);
+        shot(fe, "controls_keys_p2_shoot");
+        for (int k = 0; k < 4; k++) fe.key(MenuKey::Down);
+        shot(fe, "controls_keys_reset");
+        fe.key(MenuKey::Enter);
+        for (Frontend::Action a : fe.take_actions())
+            if (a == Frontend::Action::BindReset) bind_reset();
+        sync_keys(fe);
+        for (int k = 0; k < 17; k++) fe.key(MenuKey::Up);
         for (int k = 0; k < 3; k++) fe.key(MenuKey::Up);
         fe.key(MenuKey::Up);
         fe.key(MenuKey::Up);

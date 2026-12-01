@@ -223,7 +223,7 @@ endif()
 # The machine as both programs run it (machine.h), and the game's window around it
 set(VC2_MACHINE_SOURCES src/runtime/machine.cpp src/runtime/game_outputs.cpp src/audio/sound_host.cpp src/video/video_host.cpp src/video/snapshot.cpp)
 set(VC2_WINDOW_SOURCES
-    src/runtime/sdl_front.cpp src/runtime/game_window.cpp src/runtime/gun_inputs.cpp src/runtime/player_slots.cpp
+    src/runtime/sdl_front.cpp src/runtime/game_window.cpp src/runtime/gun_inputs.cpp src/runtime/bindings.cpp src/runtime/player_slots.cpp
     src/runtime/frame_pacer.cpp src/runtime/gpu_check.cpp src/runtime/raw_mice.cpp src/runtime/crosshairs.cpp src/video/vk_renderer.cpp)
 
 set(VC2_OWN_SOURCES
@@ -233,7 +233,7 @@ set(VC2_OWN_SOURCES
     src/scene/mesh.cpp src/scene/board.cpp
     src/ui/frontend.cpp src/ui/splash_video.cpp src/ui/menu_music.cpp
     tests/menu_shots.cpp tests/sound_jukebox.cpp tests/eeprom_test.cpp tests/player_slots_test.cpp tests/i960_ref/harness.cpp
-    tests/settings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp tests/scene_test.cpp
+    tests/settings_test.cpp tests/bindings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp tests/scene_test.cpp
     tests/no_rom/i960_gen.cpp tests/no_rom/tgp_gen.cpp)
 if(NOT MSVC)
     set_source_files_properties(${VC2_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wshadow;-Wno-missing-field-initializers")
@@ -300,8 +300,9 @@ if(VC2_TESTS)
 
     # the PC menu's pages drawn to files, to look at them without a window:
     #   menu_shots third_party/fonts res OUT_DIR [WIDTH HEIGHT]
-    add_executable(menu_shots tests/menu_shots.cpp src/ui/frontend.cpp src/ui/splash_video.cpp)
+    add_executable(menu_shots tests/menu_shots.cpp src/ui/frontend.cpp src/ui/splash_video.cpp src/runtime/bindings.cpp)
     target_include_directories(menu_shots PRIVATE src/ui third_party/stb)
+    target_link_libraries(menu_shots PRIVATE SDL3::SDL3-static)
 
     # the game's tunes one by one, from the sound board alone (tests/sound_jukebox.cpp)
     add_executable(sound_jukebox tests/sound_jukebox.cpp $<TARGET_OBJECTS:sound>)
@@ -315,6 +316,12 @@ if(VC2_TESTS)
     add_executable(player_slots_test tests/player_slots_test.cpp src/runtime/player_slots.cpp)
     target_include_directories(player_slots_test PRIVATE src/runtime)
     add_test(NAME player_slots COMMAND player_slots_test)
+
+    # the players' keys: controls.ini with Sega Rally 2's names, swaps, the game's keys kept (bindings.h)
+    add_executable(bindings_test tests/bindings_test.cpp src/runtime/bindings.cpp)
+    target_include_directories(bindings_test PRIVATE src/runtime)
+    target_link_libraries(bindings_test PRIVATE SDL3::SDL3-static)
+    add_test(NAME bindings COMMAND bindings_test)
 
     # settings.ini written and read back (FrontendSettings, src/ui/frontend.cpp)
     add_executable(settings_test tests/settings_test.cpp src/ui/frontend.cpp src/ui/splash_video.cpp)

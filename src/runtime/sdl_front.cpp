@@ -12,6 +12,7 @@
 #include "game_state.h"
 #include "game_outputs.h"
 #include "debug_jump.h"
+#include "bindings.h"
 #include "memory.h"
 
 std::string SdlFront::find_dir(const char *name)
@@ -43,6 +44,7 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
     const char *base = SDL_GetBasePath();
     settings_path = std::string(base ? base : "") + "settings.ini";
     fe.settings.load(settings_path.c_str());
+    bind_init(std::string(base ? base : "") + "controls.ini");   /* the players' keys (bindings.h) */
     fe.settings.running = fe.settings.experience;
   }
   else fe.settings.look[0] = FrontendSettings::Look::arcade(), fe.settings.look[0].scale_3d = 0;   /* the cabinet's picture, as the tests expect */
@@ -179,6 +181,24 @@ void SdlFront::apply_settings()
   outputs_clients = -1;
   outputs_note();
   pointer();
+}
+
+/* PLAYER 1 / 2 KEYS' rows in CONTROLS (bindings.h), and the one waiting for its key */
+void SdlFront::key_rows()
+{
+  if (!fe.active()) return;
+  std::vector<Frontend::KeyRow> rows;
+  for (const BindRow &r : bind_rows()) rows.push_back({r.label, r.value, r.hint});
+  const int listen = bind_listen_act();
+  const std::wstring text = bind_listen_text(), hint = bind_listen_hint();
+  const bool def = bind_is_default();
+  if (rows == fe.key_rows && listen == fe.key_listen && text == fe.key_listen_text && hint == fe.key_listen_hint && def == fe.keys_default) return;
+  fe.key_rows = std::move(rows);
+  fe.key_listen = listen;
+  fe.key_listen_text = text;
+  fe.key_listen_hint = hint;
+  fe.keys_default = def;
+  fe.invalidate();
 }
 
 /* GUN OUTPUTS' line in the menu: what its server does now */
@@ -360,6 +380,9 @@ void SdlFront::menu_actions()
     case Frontend::Action::SettingsChanged: apply_settings(); save_settings(); break;
     case Frontend::Action::DisplayChanged: apply_display(); save_settings(); break;
     case Frontend::Action::PickCrosshair: crosshairs.pick(win.window, fe.crosshair_pick); break;
+    case Frontend::Action::BindKey: bind_listen(fe.key_row); break;
+    case Frontend::Action::BindClear: bind_clear(fe.key_row); break;
+    case Frontend::Action::BindReset: bind_reset(); break;
     default: break;
     }
   if (const int got = crosshairs.picked())         /* PLAYER 1 / 2 PICTURE: copied beside the game; shown from now on */
@@ -430,6 +453,7 @@ bool SdlFront::menu_draw()
 {
   park();                                          /* (the renderer's overlay) */
   gun_test();
+  key_rows();
   if (!fe.active() && loading())
   {
     int w, h;
@@ -484,6 +508,15 @@ void SdlFront::events()
     if (e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_RESTORED || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
         e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED)
     { park(); win.keep_composited(); }
+    if (fe.active() && bind_listening())           /* PLAYER 1 / 2 KEYS waits for a key: the next one is it, Esc cancels */
+    {
+      if (e.type == SDL_EVENT_KEY_DOWN)
+      {
+        if (!e.key.repeat) { if (e.key.scancode == SDL_SCANCODE_ESCAPE) bind_listen_cancel(); else bind_take_key(int(e.key.scancode)); }
+        continue;
+      }
+      if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) { bind_listen_cancel(); continue; }
+    }
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat)
     {
       if (e.key.key == SDLK_PLUS || e.key.key == SDLK_KP_PLUS || e.key.key == SDLK_EQUALS) set_volume(fe.settings.volume + 1);

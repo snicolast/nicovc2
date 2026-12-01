@@ -1,0 +1,57 @@
+/* The keyboard's keys for the two players (issue #59), chosen in OPTIONS > CONTROLS and kept in
+ * controls.ini next to settings.ini. As Sega Rally 2's (SegaRally2Native src/runtime/bindings.*):
+ * the same controls.ini ([keyboard], the same names of the keys), up to two keys for an action, a
+ * key given to another action leaves the first (and one left with nothing takes the old keys:
+ * they swap), RESET TO DEFAULTS. Here the actions are each player's, read as SDL scancodes.
+ *
+ * Kept for the game whatever controls.ini says: Esc (the pause), 5 / 1 and 6 / 2 (coin and start:
+ * the light guns and J-PAC send them), F2 / 9 (test, service), F3, F9, F11, Tab and + / -. COIN and
+ * START take keys besides those, never in their place. Mice, light guns and gamepads keep their
+ * own buttons: the keys only add to them */
+#pragma once
+#include <string>
+#include <vector>
+
+enum BindAct
+{
+  P1_UP, P1_DOWN, P1_LEFT, P1_RIGHT, P1_SHOOT, P1_RELOAD, P1_COIN, P1_START,
+  P2_UP, P2_DOWN, P2_LEFT, P2_RIGHT, P2_SHOOT, P2_RELOAD, P2_COIN, P2_START,
+  ACT_COUNT
+};
+constexpr int ACTS_PER_PLAYER = ACT_COUNT / 2;
+constexpr int BIND_SLOTS = 2;
+inline int bind_act(int player, int act0) { return player * ACTS_PER_PLAYER + act0; }   /* act0: P1's (P1_UP..P1_START) */
+
+/* controls.ini's path, read now (a missing file is written with the defaults: today's keys, to be
+ * edited by hand too). Without it (tests, no menu) the defaults, nothing written */
+void bind_init(const std::string &path);
+/* The keys of an action (BIND_SLOTS SDL scancodes, -1 = none); COIN and START's fixed key aside */
+const int *bind_keys(int act);
+/* Any key of the action held in `keys` (SDL_GetKeyboardState); COIN and START's fixed key too */
+bool bind_held(int act, const bool *keys);
+
+/* OPTIONS > CONTROLS: PLAYER 1 KEYS and PLAYER 2 KEYS, one row per action (ACT_COUNT, in order),
+ * then RESET TO DEFAULTS */
+struct BindRow
+{
+  std::wstring label, value, hint;
+};
+std::vector<BindRow> bind_rows();
+bool bind_is_default();
+void bind_listen(int act);          /* the row chosen: the next key pressed becomes it */
+bool bind_listening();              /* waiting for a key (8 seconds, then it gives up) */
+int bind_listen_act();              /* which action (-1: none) */
+std::wstring bind_listen_text();    /* the row's value meanwhile: PRESS A KEY, or what was taken or refused */
+std::wstring bind_listen_hint();    /* and the panel's description */
+void bind_listen_cancel();          /* Esc, a click, a gamepad's button */
+void bind_take_key(int scancode);   /* a key pressed while listening */
+void bind_clear(int act);           /* Delete / R / the pad's Y on a row: the action has no key (COIN, START: only theirs) */
+void bind_reset();                  /* RESET TO DEFAULTS */
+
+/* controls.ini's name of a key, as Sega Rally 2 writes it (A, 7, NUM 0, F5, LEFT CTRL, OEM 1...),
+ * and back (-1: not a key) */
+std::string bind_key_name(int scancode);
+int bind_key_from_name(const std::string &name);
+/* controls.ini as bind_init reads it (for the tests): the text in, the layout out */
+void bind_load_text(const std::string &text);
+std::string bind_text();

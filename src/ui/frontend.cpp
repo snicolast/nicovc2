@@ -301,12 +301,13 @@ const Frontend::OptionTab Frontend::OPTION_TABS[] = {
     {OPT_CROSSHAIR, CONTROLS_TAB, L"SIGHTS"}, {OPT_CROSS_STYLE, CONTROLS_TAB}, {OPT_CROSS_P1, CONTROLS_TAB}, {OPT_CROSS_P2, CONTROLS_TAB},
     {OPT_PAD_SPEED, CONTROLS_TAB},
     {OPT_GUN_OUTPUTS, CONTROLS_TAB, L"FEEDBACK"},
+    {OPT_KEYS_P1, CONTROLS_TAB, L"PLAYER 1 KEYS"}, {OPT_KEYS_P2, CONTROLS_TAB, L"PLAYER 2 KEYS"}, {OPT_KEYS_RESET, CONTROLS_TAB},
     {OPT_LANGUAGE, GAME_TAB, L"TEXTS"},
 };
 
 // Under each section's name in the column at the left
 static const wchar_t* const TAB_ABOUT[] = {L"PC edition or the arcade as it was", L"Screen, smoothing, picture",
-                                           L"Lighting, ray tracing, arcade art", L"Volume, music, effects", L"Guns, mice, gamepad",
+                                           L"Lighting, ray tracing, arcade art", L"Volume, music, effects", L"Guns, mice, gamepad, keys",
                                            L"Language of the texts"};
 
 const wchar_t* Frontend::group_of(Id id) {
@@ -503,7 +504,7 @@ std::vector<Frontend::Item> Frontend::items() const {
             {OPT_EFFECTS, L"EFFECTS", std::to_wstring(settings.effects), L"The part of the volume of the shots, the explosions and the voices"},
             {OPT_CONNECTED, L"GAMEPAD", connected,
              gamepads.empty() ? L"No gamepad found. Plug one in: it shows here as soon as the game sees it.  "
-                                L"The mouse is player 1; the arrows with Right Ctrl and Right Shift are player 2"
+                                L"The mouse is player 1; the keys are in PLAYER 1 KEYS and PLAYER 2 KEYS below"
                               : L"Found: " + gamepads + L".  The stick moves the sight, A or RT shoots, B or LT reloads, START joins in or pauses",
              false},
             {OPT_PAD_PLAYER, L"GAMEPAD PLAYER", settings.pad_player == 1 ? L"PLAYER 1" : settings.pad_player == 2 ? L"PLAYER 2" : L"AUTO",
@@ -542,7 +543,7 @@ std::vector<Frontend::Item> Frontend::items() const {
                                 : L"Pick a PNG for player 2's crosshair (crosshair_p2.png).  Without one, player 2 uses player 1's picture",
              settings.crosshair},
             {OPT_PAD_SPEED, L"GAMEPAD SPEED", std::to_wstring(settings.pad_speed),
-             L"How fast the gamepad's stick and the arrow keys move their sight"},
+             L"How fast the gamepad's stick and the aiming keys (PLAYER 1 / 2 KEYS) move their sight"},
             {OPT_GUN_OUTPUTS, L"GUN OUTPUTS", on_off(settings.gun_outputs),
              !outputs_note.empty() ? outputs_note
              : settings.gun_outputs ? L"Recoil, hits, bullets and lives for Hook Of The Reaper or QMamehook (MAME network outputs, port 8000)"
@@ -551,6 +552,19 @@ std::vector<Frontend::Item> Frontend::items() const {
              settings.language ? L"The texts as the Japanese cabinet shows them: stage names, reload hint, how to play, ranks"
                                : L"The texts of the export cabinets: stage names, reload hint, how to play and ranks in English"},
         };
+        // PLAYER 1 / 2 KEYS: a row per action, as the window gives them (runtime/bindings.h)
+        for (int i = 0; i < int(key_rows.size()); i++) {
+            const KeyRow& r = key_rows[size_t(i)];
+            const bool listening = i == key_listen;
+            Item it{i < int(key_rows.size()) / 2 ? OPT_KEYS_P1 : OPT_KEYS_P2, r.label, listening ? key_listen_text : r.value,
+                    listening ? key_listen_hint : r.hint};
+            it.index = i;
+            all.push_back(it);
+        }
+        if (!key_rows.empty())
+            all.push_back({OPT_KEYS_RESET, L"RESET KEYS", keys_default ? L"DEFAULT" : L"CHANGED",
+                           L"Choose it to put back the keys as they came: player 1 with the mouse alone, player 2 with the arrows, "
+                           L"Right Ctrl (shoot) and Right Shift (reload).  5 / 1 and 6 / 2 always put the coins in and start"});
         std::vector<Item> list = {{TABS, L"", L"", pad_prompts ? L"LB / RB change the section" : L"Q / E or Tab change the section, or click one"}};
         for (const OptionTab& o : OPTION_TABS)   // the section's options in their order
             for (const Item& it : all)
@@ -814,6 +828,8 @@ void Frontend::activate(const Item& it, int dir) {
         crosshair_pick = it.id == OPT_CROSS_P2 ? 1 : 0;
         push(Action::PickCrosshair);
         break;
+    case OPT_KEYS_P1: case OPT_KEYS_P2: key_row = it.index; push(Action::BindKey); break;
+    case OPT_KEYS_RESET: push(Action::BindReset); break;
     case OPT_PAD_SPEED:
         settings.pad_speed = dir > 0 && settings.pad_speed == 10 && wrap_ ? 1 : std::clamp(settings.pad_speed + dir, 1, 10);
         push(Action::SettingsChanged);
@@ -910,6 +926,7 @@ bool Frontend::key(MenuKey k) {
         return true;
     bool option_row = list[selected_].id > OPT_FIRST || debug_choice(list[selected_].id);
     bool tabs_row = list[selected_].id == TABS;
+    bool keys_row = key_row_id(list[selected_].id) || list[selected_].id == OPT_KEYS_RESET;   // (only ENTER: no values to step through)
     if (screen_ == Screen::Options) switch (k) {
         case MenuKey::TabPrev: case MenuKey::PageUp: set_tab(tab_ - 1); return true;
         case MenuKey::TabNext: case MenuKey::PageDown: set_tab(tab_ + 1); return true;
@@ -923,11 +940,14 @@ bool Frontend::key(MenuKey k) {
     case MenuKey::Down: select((selected_ + 1) % n); return true;
     case MenuKey::Left:
         if (tabs_row) set_tab(tab_ - 1);
-        else if (option_row && list[selected_].enabled) activate(list[selected_], -1);
+        else if (option_row && list[selected_].enabled && !keys_row) activate(list[selected_], -1);
         return true;
     case MenuKey::Right:
         if (tabs_row) set_tab(tab_ + 1);
-        else if (option_row && list[selected_].enabled) activate(list[selected_], +1);
+        else if (option_row && list[selected_].enabled && !keys_row) activate(list[selected_], +1);
+        return true;
+    case MenuKey::Clear:   // PLAYER 1 / 2 KEYS: the action's key gone
+        if (key_row_id(list[selected_].id)) { key_row = list[selected_].index; push(Action::BindClear); }
         return true;
     case MenuKey::Enter:
         hovered_ = -1;
@@ -1901,7 +1921,8 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
     std::vector<const wchar_t*> group_name(size_t(std::max(0, n_opts)), L"");  // the group each row is in
     const wchar_t* current = L"";
     for (int k = 0; k < n_opts; k++) {
-        if (const wchar_t* g = group_of(list[1 + k].id)) current = group[k] = g;
+        if (const wchar_t* g = group_of(list[1 + k].id); g && (k == 0 || list[k].id != list[1 + k].id))   // (PLAYER 1 / 2 KEYS: on their first row)
+            current = group[k] = g;
         group_name[k] = current;
     }
     auto height = [&](int k, bool first) {   // a row with its heading (the first one shown always has one)
@@ -1974,7 +1995,7 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
             uint32_t vc = it.enabled ? VALUE : PAGE_FAINT;
             vx0 = right - text(ROW, label_px, it.value, right, ty, 2, sel && it.enabled ? gold : Style{vc, vc, 0, 0, 1, U(2)});
         }
-        if (sel && it.enabled) {
+        if (sel && it.enabled && !key_row_id(it.id) && it.id != OPT_KEYS_RESET) {   // (a key row: ENTER, no values to step through)
             triangle(vx0 - U(20), cy, U(14), -1, GOLD_BOTTOM, 1);
             triangle(right + U(13), cy, U(14), +1, GOLD_BOTTOM, 1);
         }
@@ -2038,7 +2059,13 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
         ? std::vector<Key>{{L"LS", nullptr, L"SELECT / CHANGE"}, {L"LB", nullptr, L""}, {L"RB", nullptr, L"SECTION"}, {L"B", nullptr, L"BACK"}}
         : std::vector<Key>{{nullptr, L"UP / DOWN", L"SELECT"}, {nullptr, L"LEFT / RIGHT", L"CHANGE"},
                            {nullptr, L"Q / E", L"SECTION"}, {nullptr, L"ESC", L"BACK"}};
-    keys.insert(keys.begin() + (pad_prompts ? 1 : 2), pad_prompts ? Key{L"A", nullptr, L"LIST"} : Key{nullptr, L"ENTER", L"LIST"});
+    // PLAYER 1 / 2 KEYS: ENTER listens, DEL clears; RESET KEYS: ENTER resets (no values to step through: CHANGE gone)
+    const bool key_sel = selected_ > 0 && selected_ < n && key_row_id(list[selected_].id);
+    const bool reset_sel = selected_ > 0 && selected_ < n && list[selected_].id == OPT_KEYS_RESET;
+    const wchar_t* enter = key_sel ? L"SET KEY" : reset_sel ? L"RESET" : L"LIST";
+    keys.insert(keys.begin() + (pad_prompts ? 1 : 2), pad_prompts ? Key{L"A", nullptr, enter} : Key{nullptr, L"ENTER", enter});
+    if (key_sel) keys.insert(keys.begin() + (pad_prompts ? 2 : 3), pad_prompts ? Key{L"Y", nullptr, L"CLEAR"} : Key{nullptr, L"DEL", L"CLEAR"});
+    if ((key_sel || reset_sel) && !pad_prompts) keys.erase(keys.begin() + 1);
     int kh = U(34), kx = mx;
     for (const Key& k : keys) prompt(kx, h - U(38) - kh / 2, kh, k.pad, k.key, k.what);
 }
