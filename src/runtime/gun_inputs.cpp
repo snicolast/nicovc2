@@ -8,6 +8,7 @@
 #include "i960_rt.h"
 #include "game_state.h"
 #include "model2_video.h"
+#include "bindings.h"
 
 static void set(uint8_t &port, uint8_t bit, bool pressed) { if (pressed) port &= ~bit; else port |= bit; }
 
@@ -81,10 +82,11 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
 {
   bool pointer_changes = false;
   const bool *k = SDL_GetKeyboardState(nullptr);
-  set(b.in0, Model2Board::COIN1, k[SDL_SCANCODE_5] || coin[0]);
-  set(b.in0, Model2Board::COIN2, k[SDL_SCANCODE_6] || coin[1]);
-  set(b.in0, Model2Board::START1, k[SDL_SCANCODE_1] || start[0]);
-  set(b.in0, Model2Board::START2, k[SDL_SCANCODE_2] || start[1]);
+  /* 5 / 1 and 6 / 2, and the keys OPTIONS > CONTROLS adds to them (bindings.h) */
+  set(b.in0, Model2Board::COIN1, bind_held(P1_COIN, k) || coin[0]);
+  set(b.in0, Model2Board::COIN2, bind_held(P2_COIN, k) || coin[1]);
+  set(b.in0, Model2Board::START1, bind_held(P1_START, k) || start[0]);
+  set(b.in0, Model2Board::START2, bind_held(P2_START, k) || start[1]);
   set(b.in0, Model2Board::TEST, k[SDL_SCANCODE_F2]);
   set(b.in0, Model2Board::SERVICE, k[SDL_SCANCODE_9]);
   float mx, my;
@@ -105,6 +107,16 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
   const float dt = input_tick ? std::min(float(tick - input_tick) / float(SDL_GetPerformanceFrequency()), 0.1f) : 0.f;
   input_tick = tick;
   bool trigger[2] = {false, false}, reload[2] = {false, false};
+  /* the players' keys (OPTIONS > CONTROLS, bindings.h): they add to the guns, mice and gamepads */
+  bool key_shoot[2], key_reload[2];
+  float key_x[2], key_y[2];
+  for (int p = 0; p < 2; p++)
+  {
+    key_shoot[p] = bind_held(bind_act(p, P1_SHOOT), k);
+    key_reload[p] = bind_held(bind_act(p, P1_RELOAD), k);
+    key_x[p] = float(bind_held(bind_act(p, P1_RIGHT), k)) - float(bind_held(bind_act(p, P1_LEFT), k));
+    key_y[p] = float(bind_held(bind_act(p, P1_DOWN), k)) - float(bind_held(bind_act(p, P1_UP), k));
+  }
   bool pointing[2] = {false, false};                /* aimed by a mouse or a light gun, not by a gamepad or keys */
   /* SECOND MOUSE: a click from another mouse or light gun during a game makes it player 2's gun
    * and joins player 2 (credit and start). The game's own flags say who plays (vc2::playing) */
@@ -131,7 +143,8 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
       sight[p].shown = !idle(p);
       sight[p].x = x;
       sight[p].y = y;
-      trigger[p] = g.trigger; reload[p] = g.reload; pointing[p] = true;
+      trigger[p] = g.trigger || key_shoot[p]; reload[p] = g.reload || key_reload[p]; pointing[p] = true;
+      if (key_shoot[p] || key_reload[p]) used_at[p] = now;
       if (g.clicked && !playing[p] && playing[1 - p]) slots.join(p);
     }
   }
@@ -151,10 +164,10 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
     trigger[mp] = buttons & SDL_BUTTON_LMASK; reload[mp] = buttons & (SDL_BUTTON_RMASK | SDL_BUTTON_MMASK);   /* middle too (issue #58) */
     /* the mouse as player 2's gun: a click while player 1 plays alone joins player 2 */
     if (mp == 1 && trigger[1] && !hold_fire && playing[0] && !playing[1]) slots.join(1);
-    /* player 2: the arrows, Right Ctrl and Right Shift; the gamepads aim for their players */
-    float vx[2] = {0.f, float(k[SDL_SCANCODE_RIGHT]) - float(k[SDL_SCANCODE_LEFT])};
-    float vy[2] = {0.f, float(k[SDL_SCANCODE_DOWN]) - float(k[SDL_SCANCODE_UP])};
-    trigger[1] = trigger[1] || k[SDL_SCANCODE_RCTRL]; reload[1] = reload[1] || k[SDL_SCANCODE_RSHIFT];
+    /* the players' keys (player 2's: the arrows, Right Ctrl and Right Shift unless changed); the
+     * gamepads aim for their players */
+    float vx[2] = {key_x[0], key_x[1]}, vy[2] = {key_y[0], key_y[1]};
+    for (int p = 0; p < 2; p++) { trigger[p] = trigger[p] || key_shoot[p]; reload[p] = reload[p] || key_reload[p]; }
     for (int i = 0; i < 2; i++)
     {
       SDL_Gamepad *pad = pads[i];
