@@ -191,13 +191,16 @@ void SdlFront::key_rows()
   for (const BindRow &r : bind_rows()) rows.push_back({r.label, r.value, r.hint});
   const int listen = bind_listen_act();
   const std::wstring text = bind_listen_text(), hint = bind_listen_hint();
-  const bool def = bind_is_default();
-  if (rows == fe.key_rows && listen == fe.key_listen && text == fe.key_listen_text && hint == fe.key_listen_hint && def == fe.keys_default) return;
+  const bool def[2] = {bind_is_default(0), bind_is_default(1)};
+  if (rows == fe.key_rows && listen == fe.key_listen && text == fe.key_listen_text && hint == fe.key_listen_hint &&
+      def[0] == fe.keys_default[0] && def[1] == fe.keys_default[1])
+    return;
   fe.key_rows = std::move(rows);
   fe.key_listen = listen;
   fe.key_listen_text = text;
   fe.key_listen_hint = hint;
-  fe.keys_default = def;
+  fe.keys_default[0] = def[0];
+  fe.keys_default[1] = def[1];
   fe.invalidate();
 }
 
@@ -382,7 +385,7 @@ void SdlFront::menu_actions()
     case Frontend::Action::PickCrosshair: crosshairs.pick(win.window, fe.crosshair_pick); break;
     case Frontend::Action::BindKey: bind_listen(fe.key_row); break;
     case Frontend::Action::BindClear: bind_clear(fe.key_row); break;
-    case Frontend::Action::BindReset: bind_reset(); break;
+    case Frontend::Action::BindReset: bind_reset(fe.key_row); break;
     default: break;
     }
   if (const int got = crosshairs.picked())         /* PLAYER 1 / 2 PICTURE: copied beside the game; shown from now on */

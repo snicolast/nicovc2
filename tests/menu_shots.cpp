@@ -57,7 +57,8 @@ static void sync_keys(Frontend& fe) {
     fe.key_listen = bind_listen_act();
     fe.key_listen_text = bind_listen_text();
     fe.key_listen_hint = bind_listen_hint();
-    fe.keys_default = bind_is_default();
+    fe.keys_default[0] = bind_is_default(0);
+    fe.keys_default[1] = bind_is_default(1);
     fe.invalidate();
 }
 
@@ -167,8 +168,12 @@ int main(int argc, char** argv) {
         shot(fe, "controls_gun_outputs_on");   // on, Hook Of The Reaper connected
         fe.key(MenuKey::Left);
         fe.outputs_note.clear();
-        // PLAYER 1 / 2 KEYS (issue #59): player 1's SHOOT, waiting for its key, then Left Ctrl taken
-        for (int k = 0; k < 5; k++) fe.key(MenuKey::Down);
+        // KEYBOARD > PLAYER 1 / 2 KEYS (issue #59): player 1's page, SHOOT waiting for its key,
+        // Left Ctrl taken, Right Shift taken from player 2 (they swap); player 2's page
+        fe.key(MenuKey::Down);
+        shot(fe, "controls_keyboard");
+        fe.key(MenuKey::Enter);
+        for (int k = 0; k < 4; k++) fe.key(MenuKey::Down);
         shot(fe, "controls_keys_p1_shoot");
         fe.key(MenuKey::Enter);
         for (Frontend::Action a : fe.take_actions())
@@ -180,7 +185,7 @@ int main(int argc, char** argv) {
         sync_keys(fe);
         shot(fe, "controls_keys_taken");
         bind_listen_cancel();
-        bind_listen(P1_RELOAD);   // Right Shift from player 2's RELOAD: they swap
+        bind_listen(P1_RELOAD);
         SDL_Delay(200);
         bind_take_key(SDL_SCANCODE_RSHIFT);
         fe.key(MenuKey::Down);
@@ -188,15 +193,21 @@ int main(int argc, char** argv) {
         shot(fe, "controls_keys_swap");
         bind_listen_cancel();
         sync_keys(fe);
-        for (int k = 0; k < 7; k++) fe.key(MenuKey::Down);
+        fe.key(MenuKey::Back);
+        shot(fe, "controls_keyboard_changed");
+        fe.key(MenuKey::Down);
+        fe.key(MenuKey::Enter);
+        for (int k = 0; k < 4; k++) fe.key(MenuKey::Down);
         shot(fe, "controls_keys_p2_shoot");
         for (int k = 0; k < 4; k++) fe.key(MenuKey::Down);
         shot(fe, "controls_keys_reset");
         fe.key(MenuKey::Enter);
         for (Frontend::Action a : fe.take_actions())
-            if (a == Frontend::Action::BindReset) bind_reset();
+            if (a == Frontend::Action::BindReset) bind_reset(fe.key_row);
         sync_keys(fe);
-        for (int k = 0; k < 17; k++) fe.key(MenuKey::Up);
+        fe.key(MenuKey::Back);
+        bind_reset();
+        sync_keys(fe);
         for (int k = 0; k < 3; k++) fe.key(MenuKey::Up);
         fe.key(MenuKey::Up);
         fe.key(MenuKey::Up);

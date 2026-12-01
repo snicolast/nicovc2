@@ -2,7 +2,7 @@
  * controls.ini next to settings.ini. As Sega Rally 2's (SegaRally2Native src/runtime/bindings.*):
  * the same controls.ini ([keyboard], the same names of the keys), up to two keys for an action, a
  * key given to another action leaves the first (and one left with nothing takes the old keys:
- * they swap), RESET TO DEFAULTS. Here the actions are each player's, read as SDL scancodes.
+ * they swap), RESET KEYS. Here the actions are each player's, read as SDL scancodes.
  *
  * Kept for the game whatever controls.ini says: Esc (the pause), 5 / 1 and 6 / 2 (coin and start:
  * the light guns and J-PAC send them), F2 / 9 (test, service), F3, F9, F11, Tab and + / -. COIN and
@@ -30,14 +30,14 @@ const int *bind_keys(int act);
 /* Any key of the action held in `keys` (SDL_GetKeyboardState); COIN and START's fixed key too */
 bool bind_held(int act, const bool *keys);
 
-/* OPTIONS > CONTROLS: PLAYER 1 KEYS and PLAYER 2 KEYS, one row per action (ACT_COUNT, in order),
- * then RESET TO DEFAULTS */
+/* OPTIONS > CONTROLS > PLAYER 1 KEYS and PLAYER 2 KEYS: a page each, one row per action (ACT_COUNT
+ * rows here, player 1's then player 2's), and RESET KEYS on each */
 struct BindRow
 {
   std::wstring label, value, hint;
 };
 std::vector<BindRow> bind_rows();
-bool bind_is_default();
+bool bind_is_default(int player = -1);   /* -1: both players */
 void bind_listen(int act);          /* the row chosen: the next key pressed becomes it */
 bool bind_listening();              /* waiting for a key (8 seconds, then it gives up) */
 int bind_listen_act();              /* which action (-1: none) */
@@ -46,7 +46,7 @@ std::wstring bind_listen_hint();    /* and the panel's description */
 void bind_listen_cancel();          /* Esc, a click, a gamepad's button */
 void bind_take_key(int scancode);   /* a key pressed while listening */
 void bind_clear(int act);           /* Delete / R / the pad's Y on a row: the action has no key (COIN, START: only theirs) */
-void bind_reset();                  /* RESET TO DEFAULTS */
+void bind_reset(int player = -1);    /* RESET KEYS: a player's keys as they came (-1: both) */
 
 /* controls.ini's name of a key, as Sega Rally 2 writes it (A, 7, NUM 0, F5, LEFT CTRL, OEM 1...),
  * and back (-1: not a key) */

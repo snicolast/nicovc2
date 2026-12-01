@@ -371,9 +371,10 @@ std::vector<BindRow> bind_rows()
   return rows;
 }
 
-bool bind_is_default()
+bool bind_is_default(int player)
 {
   for (int a = 0; a < ACT_COUNT; a++)
+    if (player < 0 || a / ACTS_PER_PLAYER == player)
     for (int s = 0; s < BIND_SLOTS; s++)
       if (lay().key[a][s] != KEY_DEFAULT[a][s]) return false;
   return true;
@@ -444,9 +445,11 @@ void bind_clear(int act)
   printf("[controls] %s cleared\n", ini_key(act).c_str());
 }
 
-void bind_reset()
+void bind_reset(int player)
 {
-  defaults(lay());
+  for (int a = 0; a < ACT_COUNT; a++)
+    if (player < 0 || a / ACTS_PER_PLAYER == player)
+      for (int s = 0; s < BIND_SLOTS; s++) lay().key[a][s] = KEY_DEFAULT[a][s];
   save();
-  printf("[controls] the defaults\n");
+  printf(player < 0 ? "[controls] the defaults\n" : "[controls] player %d's defaults\n", player + 1);
 }

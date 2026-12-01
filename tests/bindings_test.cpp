@@ -104,8 +104,11 @@ int main()
   bind_listen_cancel();
   bind_clear(P2_UP);
   check(keys_are(P2_UP, -1), "a key cleared");
-  bind_reset();
-  check(bind_is_default(), "RESET KEYS");
+  check(!bind_is_default(0) && !bind_is_default(1), "both players changed");
+  bind_reset(0);
+  check(bind_is_default(0) && !bind_is_default(1) && keys_are(P1_SHOOT, -1), "player 1's RESET KEYS: only player 1's");
+  bind_reset(1);
+  check(bind_is_default(), "and player 2's");
 
   printf(failures ? "bindings: %d FAILED\n" : "bindings: all passed\n", failures);
   return failures ? 1 : 0;
