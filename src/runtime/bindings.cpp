@@ -13,6 +13,7 @@ namespace {
 constexpr double SETTLE = 0.15;     /* the key that chose the row is let go first */
 constexpr double LISTEN_FOR = 8.0;  /* then it gives up */
 constexpr double SHOW_DONE = 1.1;   /* a key taken: shown a moment */
+constexpr double SHOW_NOTE = 3.0;   /* longer when it was another action's (the other player's, often): read what moved */
 
 struct ActInfo
 {
@@ -259,7 +260,7 @@ void expire()
 {
   if (!g_l.on) return;
   const double now = now_s();
-  if (g_l.done_at >= 0 ? now - g_l.done_at >= SHOW_DONE : now - g_l.since >= LISTEN_FOR) g_l = Listen{};
+  if (g_l.done_at >= 0 ? now - g_l.done_at >= (g_l.note.empty() ? SHOW_DONE : SHOW_NOTE) : now - g_l.since >= LISTEN_FOR) g_l = Listen{};
 }
 
 }  // namespace
