@@ -1,0 +1,121 @@
+/* The players' keys (src/runtime/bindings.h): controls.ini read and written with Sega Rally 2's
+ * names, the defaults (today's keys), a key taken from another action (they swap), COIN and START
+ * always on 5 / 1 and 6 / 2, the game's own keys refused. No window: SDL only for the scancodes */
+#include "bindings.h"
+#include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_timer.h>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+  if (!ok) { printf("FAILED: %s\n", what); failures++; }
+}
+
+static bool keys_are(int act, int a, int b = -1) { return bind_keys(act)[0] == a && bind_keys(act)[1] == b; }
+
+int main()
+{
+  /* names: as Sega Rally 2's controls.ini writes them, and back */
+  check(bind_key_name(SDL_SCANCODE_A) == "A" && bind_key_name(SDL_SCANCODE_0) == "0" && bind_key_name(SDL_SCANCODE_KP_7) == "NUM 7",
+        "letters, digits and the number pad");
+  check(bind_key_name(SDL_SCANCODE_F5) == "F5" && bind_key_name(SDL_SCANCODE_RCTRL) == "RIGHT CTRL" && bind_key_name(SDL_SCANCODE_SEMICOLON) == "OEM 1",
+        "F keys, words and the signs' OEM names");
+  for (int sc = 1; sc < SDL_SCANCODE_COUNT; sc++)
+  {
+    const std::string n = bind_key_name(sc);
+    if (bind_key_from_name(n) != sc) { printf("  %d -> %s -> %d\n", sc, n.c_str(), bind_key_from_name(n)); check(false, "every name reads back as its key"); break; }
+  }
+  check(bind_key_from_name("left ctrl") == SDL_SCANCODE_LCTRL && bind_key_from_name(" num 0 ") == SDL_SCANCODE_KP_0, "names read in any case");
+  check(bind_key_from_name("NOT A KEY") < 0, "not a key");
+
+  /* the defaults: player 2 the arrows, Right Ctrl, Right Shift; player 1 nothing */
+  bind_load_text("");
+  check(bind_is_default(), "no controls.ini: the defaults");
+  check(keys_are(P2_UP, SDL_SCANCODE_UP) && keys_are(P2_LEFT, SDL_SCANCODE_LEFT) && keys_are(P2_SHOOT, SDL_SCANCODE_RCTRL) &&
+            keys_are(P2_RELOAD, SDL_SCANCODE_RSHIFT),
+        "player 2's keys as before");
+  check(keys_are(P1_SHOOT, -1) && keys_are(P1_UP, -1) && keys_are(P1_COIN, -1), "player 1 without keys");
+
+  /* COIN and START: 5 / 1 and 6 / 2 always */
+  bool keys[SDL_SCANCODE_COUNT] = {};
+  keys[SDL_SCANCODE_5] = true;
+  check(bind_held(P1_COIN, keys) && !bind_held(P2_COIN, keys) && !bind_held(P1_START, keys), "5 is player 1's coin");
+  keys[SDL_SCANCODE_5] = false, keys[SDL_SCANCODE_2] = true;
+  check(bind_held(P2_START, keys) && !bind_held(P1_START, keys), "2 is player 2's start");
+  keys[SDL_SCANCODE_2] = false, keys[SDL_SCANCODE_RCTRL] = true;
+  check(bind_held(P2_SHOOT, keys) && !bind_held(P1_SHOOT, keys), "Right Ctrl shoots for player 2");
+  keys[SDL_SCANCODE_RCTRL] = false;
+
+  /* a J-PAC's layout by hand: player 1 the arrows and Left Ctrl / Left Alt, player 2 R F D G and A / S */
+  bind_load_text("; comment\n[keyboard]\np1_up = UP\np1_down = DOWN\np1_left = LEFT\np1_right = RIGHT\np1_shoot = LEFT CTRL\n"
+                 "p1_reload = LEFT ALT, SPACE\np1_coin = 5\np1_start = F2\np2_up = R\np2_down = F\np2_left = D\np2_right = G\n"
+                 "p2_shoot = A\np2_reload = S\np2_coin = Q, W, E\n[other]\np2_start = Z\n");
+  check(keys_are(P1_UP, SDL_SCANCODE_UP) && keys_are(P1_SHOOT, SDL_SCANCODE_LCTRL) && keys_are(P1_RELOAD, SDL_SCANCODE_LALT, SDL_SCANCODE_SPACE),
+        "player 1's keys read, two for an action");
+  check(keys_are(P2_UP, SDL_SCANCODE_R) && keys_are(P2_SHOOT, SDL_SCANCODE_A) && keys_are(P2_RELOAD, SDL_SCANCODE_S), "player 2's keys read");
+  check(keys_are(P1_COIN, -1) && keys_are(P1_START, -1), "the game's keys refused (5 and F2)");
+  check(keys_are(P2_COIN, SDL_SCANCODE_Q, SDL_SCANCODE_W), "two keys at most");
+  check(keys_are(P2_START, -1), "only the [keyboard] section");
+  keys[SDL_SCANCODE_W] = true;
+  check(bind_held(P2_COIN, keys), "a coin key added");
+  keys[SDL_SCANCODE_W] = false, keys[SDL_SCANCODE_6] = true;
+  check(bind_held(P2_COIN, keys), "and 6 still player 2's coin");
+  keys[SDL_SCANCODE_6] = false;
+
+  /* written and read back the same */
+  const std::string text = bind_text();
+  check(text.find("[keyboard]") != std::string::npos && text.find("p1_reload = LEFT ALT, SPACE\n") != std::string::npos &&
+            text.find("p2_start = \n") != std::string::npos,
+        "controls.ini written with the names");
+  bind_load_text(text);
+  check(bind_text() == text, "and read back the same");
+
+  /* a key taken from another action: there it goes; one left with nothing takes the old keys */
+  bind_load_text("");
+  bind_listen(P1_SHOOT);
+  check(bind_listening() && bind_listen_act() == P1_SHOOT, "listening for player 1's SHOOT");
+  bind_take_key(SDL_SCANCODE_RCTRL);   /* (too soon: the key that chose the row) */
+  check(bind_listening() && keys_are(P1_SHOOT, -1), "the key that chose the row is not taken");
+  SDL_Delay(200);
+  bind_take_key(SDL_SCANCODE_F11);
+  check(bind_listening() && keys_are(P1_SHOOT, -1), "F11 is the game's: refused, still listening");
+  bind_take_key(SDL_SCANCODE_RCTRL);
+  check(!bind_listening() && keys_are(P1_SHOOT, SDL_SCANCODE_RCTRL), "Right Ctrl taken for player 1's SHOOT");
+  check(keys_are(P2_SHOOT, -1), "player 2's SHOOT left with player 1's old keys: none");
+  check(!bind_is_default(), "changed");
+  bind_listen_cancel();
+  bind_listen(P2_SHOOT);
+  SDL_Delay(200);
+  bind_take_key(SDL_SCANCODE_A);
+  bind_listen_cancel();
+  bind_listen(P1_SHOOT);
+  SDL_Delay(200);
+  bind_take_key(SDL_SCANCODE_A);
+  check(keys_are(P1_SHOOT, SDL_SCANCODE_A) && keys_are(P2_SHOOT, SDL_SCANCODE_RCTRL), "they swap");
+  bind_listen_cancel();
+  bind_listen(P1_COIN);
+  SDL_Delay(200);
+  bind_take_key(SDL_SCANCODE_5);
+  check(bind_listening() && keys_are(P1_COIN, -1), "5 is already player 1's coin");
+  bind_listen_cancel();
+  bind_clear(P2_UP);
+  check(keys_are(P2_UP, -1), "a key cleared");
+  check(!bind_is_default(0) && !bind_is_default(1), "both players changed");
+  bind_reset(0);
+  check(bind_is_default(0) && !bind_is_default(1) && keys_are(P1_SHOOT, -1), "player 1's RESET KEYS: only player 1's");
+  bind_reset(1);
+  check(bind_is_default(), "and player 2's");
+
+  /* player 1 took player 2's arrows; player 2's RESET KEYS takes them back, player 1 left without */
+  bind_load_text("[keyboard]\np1_up = UP\np1_left = LEFT, A\np2_up =\np2_left =\n");
+  bind_reset(1);
+  check(keys_are(P2_UP, SDL_SCANCODE_UP) && keys_are(P2_LEFT, SDL_SCANCODE_LEFT), "player 2's arrows back");
+  check(keys_are(P1_UP, -1) && keys_are(P1_LEFT, SDL_SCANCODE_A), "and gone from player 1 (A stays)");
+
+  printf(failures ? "bindings: %d FAILED\n" : "bindings: all passed\n", failures);
+  return failures ? 1 : 0;
+}

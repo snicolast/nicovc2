@@ -114,7 +114,10 @@ public:
     // Restart: the machine from its reset (the other EXPERIENCE)
     // StartDebug: DEBUG's START, a game on to settings.debug_* (runtime/debug_jump.h)
     // PickCrosshair: PLAYER 1 / 2 PICTURE, the system's file dialog for crosshair_pick's picture
-    enum class Action { None, Play, Resume, Quit, QuitToMenu, SettingsChanged, DisplayChanged, Restart, StartDebug, PickCrosshair };
+    // BindKey: a row of PLAYER 1 / 2 KEYS chosen (key_row): the window listens for its key
+    // (runtime/bindings.h); BindClear: Delete on one; BindReset: RESET KEYS (key_row: the player)
+    enum class Action { None, Play, Resume, Quit, QuitToMenu, SettingsChanged, DisplayChanged, Restart, StartDebug, PickCrosshair,
+                        BindKey, BindClear, BindReset };
 
     Frontend();
     ~Frontend();
@@ -174,6 +177,18 @@ public:
     bool crosshair_own[2] = {}; // crosshair.png / crosshair_p2.png are beside the game (set_crosshair)
     std::wstring outputs_note;  // what GUN OUTPUTS' server is doing (the window: waiting, its programs connected, the port taken)
     std::wstring crosshair_note[2];   // what came of the last PLAYER 1 / 2 PICTURE (the window: saved, or not a picture)
+    // CONTROLS > PLAYER 1 KEYS and PLAYER 2 KEYS, a page each: a row per action, player 1's then
+    // player 2's (runtime/bindings.h, the window fills them in). key_listen: the row waiting for its
+    // key (-1 none), its value meanwhile key_listen_text and the panel's key_listen_hint
+    struct KeyRow {
+        std::wstring label, value, hint;
+        bool operator==(const KeyRow&) const = default;
+    };
+    std::vector<KeyRow> key_rows;
+    bool keys_default[2] = {true, true};   // each player's keys as they came (RESET KEYS)
+    int key_listen = -1;
+    std::wstring key_listen_text, key_listen_hint;
+    int key_row = 0;            // BindKey / BindClear's row
     // A player's crosshair picture with CROSSHAIR STYLE CUSTOM (0xAARRGGBB straight alpha; empty:
     // none), shown under the description of the crosshair rows at its size on a 1080-line screen;
     // own: the player's own file (player 2 without one: player 1's picture)
@@ -225,13 +240,19 @@ private:
         OPT_SUN, OPT_SHADOWS, OPT_HDR, OPT_AO, OPT_BLOOM, OPT_RT, OPT_REFLECT, OPT_HUD, OPT_FLASH, OPT_ALPHA, OPT_CUTOUTS, OPT_MOTION,
         OPT_VOLUME, OPT_MUSIC, OPT_EFFECTS,
         OPT_CONNECTED, OPT_PAD_PLAYER, OPT_MICE, OPT_GUN_TEST, OPT_EDGE_RELOAD, OPT_CROSSHAIR, OPT_CROSS_STYLE, OPT_CROSS_P1, OPT_CROSS_P2, OPT_PAD_SPEED, OPT_GUN_OUTPUTS,
+        OPT_KEYS_OPEN_P1, OPT_KEYS_OPEN_P2, OPT_KEYS_P1, OPT_KEYS_P2, OPT_KEYS_RESET,
         OPT_LANGUAGE,
     };
     struct Item {
         Id id;
         std::wstring label, value, hint;
         bool enabled = true;
+        int index = 0;   // PLAYER 1 / 2 KEYS: the row of key_rows
     };
+    static bool key_row_id(Id id) { return id == OPT_KEYS_P1 || id == OPT_KEYS_P2; }
+    // CONTROLS' PLAYER 1 / 2 KEYS page open (0, 1; -1: the section's rows)
+    int keys_page_ = -1;
+    void open_keys_page(int player);
     struct Mask {   // text coverage (0..255) with `pad` pixels around the text box
         int w = 0, h = 0, pad = 0, text_w = 0, text_h = 0;
         int grad0 = 0, grad1 = 0;   // rows of the colour gradient (top of the capitals to the baseline)

@@ -303,6 +303,7 @@ struct SdlFront
   /* everything else, whenever one changes */
   void apply_settings();
   void outputs_note();                    /* GUN OUTPUTS' line in the menu (fe.outputs_note) */
+  void key_rows();                        /* PLAYER 1 / 2 KEYS' rows (fe.key_rows, bindings.h) */
   /* the pointer's sight at the picture's present scale and for the mouse's player (the
    * crosshair pictures too) */
   void fit_cursor();

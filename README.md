@@ -91,6 +91,12 @@ START on another gamepad, joins in as player 2. **OPTIONS > CONTROLS > GUN TEST*
 and gun Windows sees: fire player 1's gun and then player 2's there to keep them as those
 players' guns.
 
+Every key above can be changed, for each player, in **OPTIONS > CONTROLS > PLAYER 1 KEYS** and
+**PLAYER 2 KEYS** (aim, shoot, reload, coin, start): choose a row and press the key. They are kept
+in `controls.ini` next to the game, which can be edited by hand too (an arcade cabinet's J-PAC, for
+example). 5 / 1 and 6 / 2 always put the coins in and start, as light guns send them; Esc, F2, 9,
+F3, F9, F11, Tab and + / - stay the game's.
+
 Want your own crosshair? In **OPTIONS > CONTROLS**, **PLAYER 1 PICTURE** picks a PNG (with
 transparency), copied next to the game as `crosshair.png`; **PLAYER 2 PICTURE** gives player 2 their
 own (`crosshair_p2.png`, otherwise they use player 1's). It is centred on the gun, and its size is
