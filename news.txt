@@ -11,6 +11,10 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[12] 2026-12-01
+- Fixed an enemy on the ship's bridge that could not be shot
+- Choose each player's keys in Options > Controls
+
 [11] 2026-12-01
 - The final stage no longer stops before the end
 - The middle mouse button now also reloads
