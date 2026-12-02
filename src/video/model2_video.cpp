@@ -2051,32 +2051,6 @@ scene::Instance &Model2Video::scene_instance(geo_state &geo, u32 command, u32 tp
 	return in;
 }
 
-/* SCENE DRAWN: the sort depth the board is left with after the last polygon of an object placed
- * by `matrix` (the next object's polygons "as the polygon before" take it: scene::Instance::
- * depth_before); `depth`, the one it had, when none of its faces has one of its own */
-float Model2Video::depth_after(u32 first_face, u32 faces, const float *matrix, float depth) const
-{
-	for (u32 f = faces; f-- > 0;)
-	{
-		const scene::GpuFace &face = m_gpu_faces[first_face + f];
-		const int from = (face.attr >> 10) & 3;
-		if (from == 0) continue;   /* (as the polygon before) */
-		if (from == 3) return 1e10f;
-		float lo = 1e30f, hi = -1e30f;
-		for (int j = 0; j < (face.attr & 1 ? 4 : 3); j++)
-		{
-			float z = (face.corner[j][0] * matrix[2]) + (face.corner[j][1] * matrix[5]) + (face.corner[j][2] * matrix[8]) + matrix[11];
-			uint32_t bits;
-			std::memcpy(&bits, &z, 4);
-			bits &= ~0xffu;   /* (the rasterizer gets 24 bits of it) */
-			std::memcpy(&z, &bits, 4);
-			lo = std::min(lo, z), hi = std::max(hi, z);
-		}
-		return from == 1 ? lo : hi;
-	}
-	return depth;
-}
-
 /* Command 01: Object Data */
 const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *input)
 {
@@ -2173,7 +2147,7 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 	}
 	if (whole)
 	{
-		raster->polygon_z = depth_after(m_scene_more[scene_at].first_face, m_scene_more[scene_at].faces, geo.matrix, raster->polygon_z);
+		raster->polygon_z = scene::depth_after(m_gpu_faces.data() + m_scene_more[scene_at].first_face, m_scene_more[scene_at].faces, geo.matrix, raster->polygon_z);
 		m_scene_left += m_scene_more[scene_at].faces;
 	}
 	else switch (geo.mode & 3)
@@ -3305,7 +3279,12 @@ void Model2Video::geo_parse()
 		bool world = false;
 		for (const SceneMore &more : m_scene_more) world = world || m_motion->world(more.object);
 		for (size_t i = 0; !world && i < m_scene.instances.size() && i < m_scene_more.size(); i++)
-			m_motion->weigh(m_scene_more[i].object, faces_seen(m_scene.instances[i], m_scene_more[i]));
+		{
+			const scene::Instance &in = m_scene.instances[i];
+			const SceneMore &more = m_scene_more[i];
+			const bool known = more.faces && in.window < m_scene.windows.size();
+			m_motion->weigh(more.object, known ? scene::faces_seen(in, m_scene.windows[in.window], m_gpu_faces.data() + more.first_face, more.faces, m_raster->master_z_clip) : 0);
+		}
 	}
 	m_motion->finish(m_raster->poly_list, m_raster->poly_list_index);   /* MOTION SMOOTH */
 	if (m_sun.on)
@@ -3565,7 +3544,7 @@ void Model2Video::add_world_side(geo_state &geo, int stretch)
       probe.model = words[3], probe.texture_points = words[1], probe.texture_headers = words[2], probe.links = 0xfffff;
       SceneMore look;
       scene_faces_for(probe, look);
-      depth = depth_after(welded(i, look.first_face), look.faces, to, depth);
+      depth = scene::depth_after(m_gpu_faces.data() + welded(i, look.first_face), look.faces, to, depth);
     }
     if (last[size_t(i)] != at_order) continue;   /* (it comes again) */
     /* as keep_if_aside begins: one refused or dressed out stays out, but one the game's own list
@@ -3652,36 +3631,12 @@ void Model2Video::judge_world_side()
     for (u32 fi = 0; fi < more.faces; fi++)
     {
       const scene::GpuFace &face = m_gpu_faces[more.first_face + fi];
-      if (((face.attr >> 8) & 3) == 0) continue;   /* (those of a texture kind never drawn count too, as the board's path has them) */
       if (hiding && (face.header[0] & 0x8000)) continue;   /* (checkered: glass and the like hide nothing) */
       int n = face.attr & 1 ? 4 : 3;
       float P[4][3], S[8][3], T[8][3];
-      float min_z = 1e30f, max_z = -1e30f;
-      for (int j = 0; j < n; j++)
-      {
-        for (int k = 0; k < 3; k++) P[j][k] = face.corner[j][0] * m[k] + face.corner[j][1] * m[3 + k] + face.corner[j][2] * m[6 + k] + m[9 + k];
-        S[j][0] = P[j][0] * in.focus[0], S[j][1] = P[j][1] * in.focus[1], S[j][2] = P[j][2];
-        min_z = std::min(min_z, P[j][2]), max_z = std::max(max_z, P[j][2]);
-      }
-      if (max_z < 0.f) continue;
-      if (raster->master_z_clip != 0xff && min_z > 0.f)
-        if (const float inv = 1.f / min_z; inv >= float(raster->master_z_clip) + 1.f && inv < 2147483648.f) continue;
-      if (((face.attr >> 17) & 1) == 0)   /* one-sided */
-      {
-        float nx, ny, nz;
-        if (in.mode & 2)
-        {
-          const float a[3] = {P[0][0] - P[1][0], P[0][1] - P[1][1], P[0][2] - P[1][2]}, b[3] = {P[2][0] - P[1][0], P[2][1] - P[1][1], P[2][2] - P[1][2]};
-          nx = a[1] * b[2] - a[2] * b[1], ny = a[2] * b[0] - a[0] * b[2], nz = a[0] * b[1] - a[1] * b[0];
-        }
-        else
-        {
-          nx = face.normal[0] * m[0] + face.normal[1] * m[3] + face.normal[2] * m[6];
-          ny = face.normal[0] * m[1] + face.normal[1] * m[4] + face.normal[2] * m[7];
-          nz = face.normal[0] * m[2] + face.normal[1] * m[5] + face.normal[2] * m[8];
-        }
-        if (!(nx * P[2][0] + ny * P[2][1] + nz * P[2][2] >= 0.f)) continue;
-      }
+      /* (those of a texture kind never drawn count too, as the board's path has them) */
+      if (!scene::face_placed(in, m, face, raster->master_z_clip, P)) continue;
+      for (int j = 0; j < n; j++) S[j][0] = P[j][0] * in.focus[0], S[j][1] = P[j][1] * in.focus[1], S[j][2] = P[j][2];
       for (int side = 0; side < 4 && n > 2; side++)
       {
         const float *pl = planes[side];
@@ -4671,45 +4626,9 @@ int Model2Video::faces_window() const
   return int(std::max_element(count, count + 256) - count);
 }
 
-/* SCENE DRAWN: a face of an object placed by the matrix m, the scale in it (P: its corners in the
- * camera's space), and whether the board's path draws it: not a link only, not behind the camera
- * or too far, not seen from behind */
-bool Model2Video::face_placed(const scene::Instance &in, const float *m, const scene::GpuFace &face, float P[4][3]) const
-{
-  const raster_state *raster = m_raster.get();
-  if (((face.attr >> 8) & 3) == 0) return false;
-  const int n = face.attr & 1 ? 4 : 3;
-  float min_z = 1e30f, max_z = -1e30f;
-  for (int j = 0; j < n; j++)
-  {
-    for (int k = 0; k < 3; k++) P[j][k] = face.corner[j][0] * m[k] + face.corner[j][1] * m[3 + k] + face.corner[j][2] * m[6 + k] + m[9 + k];
-    min_z = std::min(min_z, P[j][2]), max_z = std::max(max_z, P[j][2]);
-  }
-  if (max_z < 0.f) return false;
-  if (raster->master_z_clip != 0xff && min_z > 0.f)
-    if (const float inv = 1.f / min_z; inv >= float(raster->master_z_clip) + 1.f && inv < 2147483648.f) return false;
-  if (((face.attr >> 17) & 1) == 0)   /* one-sided */
-  {
-    float nx, ny, nz;
-    if (in.mode & 2)
-    {
-      const float a[3] = {P[0][0] - P[1][0], P[0][1] - P[1][1], P[0][2] - P[1][2]}, b[3] = {P[2][0] - P[1][0], P[2][1] - P[1][1], P[2][2] - P[1][2]};
-      nx = a[1] * b[2] - a[2] * b[1], ny = a[2] * b[0] - a[0] * b[2], nz = a[0] * b[1] - a[1] * b[0];
-    }
-    else
-    {
-      nx = face.normal[0] * m[0] + face.normal[1] * m[3] + face.normal[2] * m[6];
-      ny = face.normal[0] * m[1] + face.normal[1] * m[4] + face.normal[2] * m[7];
-      nz = face.normal[0] * m[2] + face.normal[1] * m[5] + face.normal[2] * m[8];
-    }
-    if (!(nx * P[2][0] + ny * P[2][1] + nz * P[2][2] >= 0.f)) return false;
-  }
-  return true;
-}
-
 /* SCENE DRAWN: picture_windows' HUD window and boxes from the objects' faces with m_hud_texture,
- * placed as the board's path does (those it draws: face_placed), each one's box no further than
- * its window lets it through (a revolver coming in from outside the screen) */
+ * placed as the board's path does (those it draws: scene::face_placed), each one's box no further
+ * than its window lets it through (a revolver coming in from outside the screen) */
 void Model2Video::hud_from_faces(int &hud_window, float box[2][4]) const
 {
   hud_window = -1;
@@ -4730,7 +4649,7 @@ void Model2Video::hud_from_faces(int &hud_window, float box[2][4]) const
     {
       const scene::GpuFace &face = m_gpu_faces[more.first_face + fi];
       float P[4][3];
-      if (face.header[2] != m_hud_texture || !face_placed(in, m, face, P)) continue;
+      if (face.header[2] != m_hud_texture || !scene::face_placed(in, m, face, m_raster->master_z_clip, P)) continue;
       float b[4] = {1e9f, 1e9f, -1e9f, -1e9f};
       for (int j = 0; j < (face.attr & 1 ? 4 : 3); j++)
       {
@@ -4746,35 +4665,6 @@ void Model2Video::hud_from_faces(int &hud_window, float box[2][4]) const
       to[2] = std::max(to[2], b[2] + 16); to[3] = std::max(to[3], b[3] + 16);
     }
   }
-}
-
-/* SCENE DRAWN: how many of an object's faces are seen, much as the board's path would draw them
- * (face_placed, and reaching the object's window by the box of their corners through the lens;
- * one with a corner behind the camera counts): what its polygons in the list were */
-u32 Model2Video::faces_seen(const scene::Instance &in, const SceneMore &more) const
-{
-  if (!more.faces || in.window >= m_scene.windows.size()) return 0;
-  const scene::Window &w = m_scene.windows[in.window];
-  const int16_t *c = w.center[in.center & 3];
-  float m[12];
-  for (int k = 0; k < 12; k++) m[k] = in.scale != 1.f ? in.matrix[k] * in.scale : in.matrix[k];
-  u32 seen = 0;
-  for (u32 fi = 0; fi < more.faces; fi++)
-  {
-    const scene::GpuFace &face = m_gpu_faces[more.first_face + fi];
-    float P[4][3];
-    if (!face_placed(in, m, face, P)) continue;
-    float b[4] = {1e9f, 1e9f, -1e9f, -1e9f};
-    bool behind = false;
-    for (int j = 0; j < (face.attr & 1 ? 4 : 3) && !behind; j++)
-    {
-      behind = !(P[j][2] > 1e-6f);
-      const float x = float(c[0]) + P[j][0] * in.focus[0] / P[j][2], y = float(c[1]) + P[j][1] * in.focus[1] / P[j][2];
-      b[0] = std::min(b[0], x); b[1] = std::min(b[1], y); b[2] = std::max(b[2], x); b[3] = std::max(b[3], y);
-    }
-    seen += behind || (b[2] >= float(w.viewport[0]) && b[0] <= float(w.viewport[2]) && b[3] >= float(w.viewport[1]) && b[1] <= float(w.viewport[3]));
-  }
-  return seen;
 }
 
 void Model2Video::picture_windows(int &scene_window, int &hud_window, float box[2][4]) const

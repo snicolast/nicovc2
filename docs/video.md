@@ -196,7 +196,10 @@ draws it), after Sega Rally 2 and Lost World: the 3D is drawn again between the 
 frames, at the monitor's refresh rate, one game frame behind.
 
 - It lives in `src/video/frame_motion.*` (FrameMotion), apart from MAME's code: Model2Video
-  only calls it at a few points of the parse and of `export_polygons`.
+  only calls it at a few points of the parse and of `export_polygons`. What it knows of the
+  objects alone (their keys and copies, the camera's turn, the car's steady place, each object's
+  motion as a matrix) is `scene::Motion`, `src/scene/motion.*`, with nothing of the game or of
+  its polygons in it; FrameMotion adds the polygons followed one by one.
 - Each polygon gets a key while the list is parsed (the object's addresses, which copy of it in
   this list, the polygon's place in it: `FrameMotion::begin_object`) and keeps its corners
   before the clipping and the clip planes it was clipped with (`keep`). `keep_previous` keeps

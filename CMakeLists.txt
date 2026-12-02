@@ -225,6 +225,7 @@ add_library(machine OBJECT
     src/scene/mesh.cpp
     src/scene/board.cpp
     src/scene/gpu.cpp
+    src/scene/motion.cpp
     ${TGP_GEN}
     ${GEN_SOURCES}
 )
@@ -251,7 +252,7 @@ set(VC2_OWN_SOURCES
     src/runtime/main_game.cpp src/runtime/main_headless.cpp ${VC2_MACHINE_SOURCES} ${VC2_WINDOW_SOURCES}
     src/runtime/i960_rt.cpp src/runtime/wide_scenery.cpp src/runtime/steady_turns.cpp src/runtime/debug_jump.cpp src/runtime/memory.cpp src/runtime/model2_board.cpp
     src/runtime/model2_tgp.cpp src/video/frame_motion.cpp src/video/sys24_tiles.cpp src/video/hud_pack.cpp src/audio/sound_board.cpp
-    src/scene/mesh.cpp src/scene/board.cpp src/scene/gpu.cpp
+    src/scene/mesh.cpp src/scene/board.cpp src/scene/gpu.cpp src/scene/motion.cpp
     src/ui/frontend.cpp src/ui/splash_video.cpp src/ui/menu_music.cpp
     tests/menu_shots.cpp tests/sound_jukebox.cpp tests/eeprom_test.cpp tests/player_slots_test.cpp tests/i960_ref/harness.cpp
     tests/settings_test.cpp tests/bindings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp tests/scene_test.cpp tests/motion_test.cpp
@@ -381,7 +382,7 @@ if(VC2_TESTS)
     add_executable(scene_test tests/scene_test.cpp src/scene/mesh.cpp src/scene/board.cpp src/scene/gpu.cpp)
     add_test(NAME scene COMMAND scene_test)
     # MOTION SMOOTH: an object's motion between two lists as matrices against its polygons placed one by one (no ROM)
-    add_executable(motion_test tests/motion_test.cpp src/video/frame_motion.cpp)
+    add_executable(motion_test tests/motion_test.cpp src/video/frame_motion.cpp src/scene/motion.cpp)
     add_test(NAME motion COMMAND motion_test)
 
     # the recompiled program against the interpreter, from the reset

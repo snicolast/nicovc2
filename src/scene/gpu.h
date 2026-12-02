@@ -92,4 +92,25 @@ void gpu_faces(const Mesh &mesh, uint32_t links, uint32_t texture_points, uint32
  * the RAM are painted alike when it is the same */
 uint64_t texture_words_hash(const Mesh &mesh, uint32_t links, uint32_t texture_points, uint32_t texture_headers, const TextureWords &words);
 
+/* ---- the board's arithmetic for a face, on the CPU ----
+ * What a renderer that draws from faces and instances still has to know of a list before it is
+ * drawn (the sort depth an object leaves for the next, which faces of an object the board would
+ * draw at all), with no polygon list to read it from. */
+
+/* A face of `in` placed by the matrix m, the instance's own with its scale in it (P: its corners
+ * in the camera's space), and whether the board draws it: not a link only, not behind the camera
+ * or too far (z_clip: the board's far limit as the game set it, 0xff for none), not seen from
+ * behind */
+bool face_placed(const Instance &in, const float *m, const GpuFace &face, uint32_t z_clip, float P[4][3]);
+
+/* The sort depth the board is left with after the last of an object's faces, placed by `matrix`
+ * (the next object's polygons "as the polygon before" take it: Instance::depth_before); `depth`,
+ * the one it had, when none of the faces has one of its own */
+float depth_after(const GpuFace *faces, uint32_t count, const float *matrix, float depth);
+
+/* How many of an instance's faces are seen, much as the board would draw them (face_placed, and
+ * reaching the instance's window by the box of their corners through the lens; one with a corner
+ * behind the camera counts): what its polygons in the board's list were */
+uint32_t faces_seen(const Instance &in, const Window &window, const GpuFace *faces, uint32_t count, uint32_t z_clip);
+
 }  // namespace scene
