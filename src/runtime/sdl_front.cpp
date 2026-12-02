@@ -1021,8 +1021,9 @@ void SdlFront::watch_attract(Model2Board &b)
   if (!menu || fe.settings.running) { hide_attract = false; return; }
   /* A game also goes through the attract's states for a few frames on its way to a stage, its
    * players in: the attract is those states with nobody playing for a third of a second (a game
-   * over), and the main menu comes back only then, not after a stage */
-  attract_frames = vc2::in_attract() && !vc2::anyone_playing() ? attract_frames + 1 : 0;
+   * over), and the main menu comes back only then, not after a stage. Nor in the ending: the game
+   * also clears its players there, for the staff roll and their rank (issue #72) */
+  attract_frames = vc2::in_attract() && !vc2::anyone_playing() && !vc2::in_ending() ? attract_frames + 1 : 0;
   hide_attract = (b.frames < BOOT_FRAMES && !vc2::anyone_playing()) || attract_frames >= 20 || (hide_attract && attract_frames > 0);
   if (!checks_done && vc2::takes_credits())
   {
