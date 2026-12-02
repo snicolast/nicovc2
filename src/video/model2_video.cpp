@@ -3572,7 +3572,8 @@ void Model2Video::add_world_side(geo_state &geo, int stretch)
  * list whole as the usual path judges the scenery the game sends for the sides (keep_if_aside,
  * judge_aside, keep_casters_aside: the same rules and the same memory of them, m_extra_shown and
  * the others), but from the pieces' faces, placed here for it: none of them went through the
- * board's path. What hides them on the 4:3 screen is still the game's own polygons */
+ * board's path. What hides them on the 4:3 screen is the game's own objects' faces, placed the
+ * same way */
 void Model2Video::judge_world_side()
 {
   constexpr float WAS_OWN_REACH = 48.f, TWIN_DEPTH = 0.005f;
@@ -3598,17 +3599,19 @@ void Model2Video::judge_world_side()
   /* a piece's faces on the screen as the board would have them: the ones it draws (not a link
    * only, not seen from behind, not too far), cut by its window's four sides */
   std::vector<Flat> flats;
-  const auto place = [&](const scene::Instance &in, const SceneMore &more) {
+  const auto place = [&](const scene::Instance &in, const SceneMore &more, bool hiding = false) {
     flats.clear();
     const scene::Window &w = m_scene.windows[in.window];
     const int16_t *c = w.center[in.center & 3];
     const float planes[4][3] = {{1.f, 0.f, float(c[0] - w.viewport[0])}, {-1.f, 0.f, float(w.viewport[2] - c[0])}, {0.f, -1.f, float(w.viewport[3] - c[1])}, {0.f, 1.f, float(c[1] - w.viewport[1])}};
     const float cx = float(c[0]), cy = float(HEIGHT - c[1] + m_crtc_yoffset);
-    const float *m = in.matrix;
+    float m[12];
+    for (int k = 0; k < 12; k++) m[k] = in.scale != 1.f ? in.matrix[k] * in.scale : in.matrix[k];   /* (as export_scene) */
     for (u32 fi = 0; fi < more.faces; fi++)
     {
       const scene::GpuFace &face = m_gpu_faces[more.first_face + fi];
       if (((face.attr >> 8) & 3) == 0) continue;   /* (those of a texture kind never drawn count too, as the board's path has them) */
+      if (hiding && (face.header[0] & 0x8000)) continue;   /* (checkered: glass and the like hide nothing) */
       int n = face.attr & 1 ? 4 : 3;
       float P[4][3], S[8][3], T[8][3];
       float min_z = 1e30f, max_z = -1e30f;
@@ -3679,26 +3682,41 @@ void Model2Video::judge_world_side()
   std::vector<Flat> near;
   std::vector<u8> near_window;
   std::vector<std::vector<u32>> cells(size_t(cols) * rows);
-  for (u32 i = 0; i < raster->poly_list_index; i++)
-  {
-    const polygon &p = raster->poly_list[i];
-    if ((p.texheader[0] & 0x8000) || p.viewport[2] < p.viewport[0]) continue;
-    Flat f;
-    f.k = std::min<int>(p.num_vertices, 8);
-    for (int k = 0; k < f.k; k++)
-    {
-      const float depth = std::max(p.v[k].pz, 1e-6f);
-      f.x[k] = p.center[0] + p.v[k].x / depth, f.y[k] = float(HEIGHT - p.center[1] + m_crtc_yoffset) - p.v[k].y / depth, f.iz[k] = 1.f / depth;
-    }
-    bounds(f);
+  const auto hides = [&](const Flat &f, u8 window) {
     const int c0 = std::max(0, int(std::floor((f.x0 - left) / CELL))), c1 = std::min(cols - 1, int(std::floor((f.x1 - left) / CELL)));
     const int r0 = std::max(0, int(std::floor(f.y0 / CELL))), r1 = std::min(rows - 1, int(std::floor(f.y1 / CELL)));
-    if (c0 > c1 || r0 > r1) continue;
+    if (c0 > c1 || r0 > r1) return;
     for (int r = r0; r <= r1; r++)
       for (int c = c0; c <= c1; c++) cells[size_t(r) * cols + c].push_back(u32(near.size()));
     near.push_back(f);
-    near_window.push_back(p.window);
+    near_window.push_back(window);
+  };
+  static const bool from_polygons = getenv("VC2_JUDGE_POLYGONS") != nullptr;   /* (tests: the board's path's polygons, as it was) */
+  if (!from_polygons)   /* the game's own objects' faces, placed as the pieces' are */
+  {
+    for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
+    {
+      const scene::Instance &in = m_scene.instances[i];
+      if (in.tag != 0 || !in.in_rom() || !m_scene_more[i].faces || in.window >= m_scene.windows.size()) continue;
+      place(in, m_scene_more[i], true);
+      for (const Flat &f : flats) hides(f, in.window);
+    }
   }
+  else
+    for (u32 i = 0; i < raster->poly_list_index; i++)
+    {
+      const polygon &p = raster->poly_list[i];
+      if ((p.texheader[0] & 0x8000) || p.viewport[2] < p.viewport[0]) continue;
+      Flat f;
+      f.k = std::min<int>(p.num_vertices, 8);
+      for (int k = 0; k < f.k; k++)
+      {
+        const float depth = std::max(p.v[k].pz, 1e-6f);
+        f.x[k] = p.center[0] + p.v[k].x / depth, f.y[k] = float(HEIGHT - p.center[1] + m_crtc_yoffset) - p.v[k].y / depth, f.iz[k] = 1.f / depth;
+      }
+      bounds(f);
+      hides(f, p.window);
+    }
   for (const WorldSide &j : m_world_sides)
   {
     const scene::Instance &in = m_scene.instances[j.instance];
