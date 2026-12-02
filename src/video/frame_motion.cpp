@@ -602,6 +602,133 @@ int FrameMotion::place_steady(const polygon &poly, float t, poly_vertex *out) co
   return kept;
 }
 
+/* ---- SCENE DRAWN: an object's motion as matrices (frame_motion.h, Between) ---- */
+
+/* where an object puts a point of its model: 3 rows of 4, x and y through its lens */
+static void place_map(const float *axes, const Model2Video::poly_vertex &origin, float fx, float fy, float *map)
+{
+  const float f[3] = {fx, fy, 1.f}, o[3] = {origin.x, origin.y, origin.p[0]};
+  for (int k = 0; k < 3; k++)
+  {
+    for (int j = 0; j < 3; j++) map[4 * k + j] = axes[3 * j + k] * f[k];
+    map[4 * k + 3] = o[k];
+  }
+}
+
+/* b after a: both 3 rows of 4 */
+static void after(const float *b, const float *a, float *out)
+{
+  for (int k = 0; k < 3; k++)
+  {
+    for (int j = 0; j < 4; j++) out[4 * k + j] = b[4 * k] * a[j] + b[4 * k + 1] * a[4 + j] + b[4 * k + 2] * a[8 + j];
+    out[4 * k + 3] += b[4 * k + 3];
+  }
+}
+
+/* carry_with() as a matrix: from a corner as it is now to where the object `by` of this list would
+ * have put it in the previous one */
+bool FrameMotion::carried(int by, float *map) const
+{
+  if (by < 0 || size_t(by) >= m_objects.size()) return false;
+  const ObjectPlace &now = m_objects[by];
+  const auto b = m_prev_objects.find(now.key);
+  if (!now.placed || b == m_prev_objects.end() || !b->second.placed) return false;
+  const ObjectPlace &was = b->second;
+  if (now.fx == 0.f || now.fy == 0.f) return false;
+  const float *m = now.axes;
+  const float c00 = m[4] * m[8] - m[5] * m[7], c01 = m[5] * m[6] - m[3] * m[8], c02 = m[3] * m[7] - m[4] * m[6];
+  const float det = m[0] * c00 + m[1] * c01 + m[2] * c02;
+  if (!(std::fabs(det) > 1e-12f)) return false;
+  const float inv[9] = {c00 / det, (m[2] * m[7] - m[1] * m[8]) / det, (m[1] * m[5] - m[2] * m[4]) / det,
+                        c01 / det, (m[0] * m[8] - m[2] * m[6]) / det, (m[2] * m[3] - m[0] * m[5]) / det,
+                        c02 / det, (m[1] * m[6] - m[0] * m[7]) / det, (m[0] * m[4] - m[1] * m[3]) / det};
+  const float nf[3] = {now.fx, now.fy, 1.f}, wf[3] = {was.fx, was.fy, 1.f};
+  const float no[3] = {now.origin.x, now.origin.y, now.origin.pz}, wo[3] = {was.origin.x, was.origin.y, was.origin.pz};
+  for (int k = 0; k < 3; k++)
+  {
+    map[4 * k + 3] = wo[k];
+    for (int i = 0; i < 3; i++)
+    {
+      float g = 0.f;
+      for (int a = 0; a < 3; a++) g += inv[3 * i + a] * was.axes[3 * a + k];
+      g = g * wf[k] / nf[i];
+      map[4 * k + i] = g;
+      map[4 * k + 3] -= g * no[i];
+    }
+  }
+  return true;
+}
+
+FrameMotion::Between FrameMotion::between(u32 object, const Turns &turns) const
+{
+  Between r;
+  if (object >= m_objects.size()) return r;
+  const ObjectPlace &now = m_objects[object];
+  if (!now.placed) return r;
+  const auto b = m_prev_objects.find(now.key);
+  const ObjectPlace *before = b != m_prev_objects.end() ? &b->second : nullptr;
+  /* STEADY COCKPIT (place_steady): from the previous list's average place to this one's */
+  if (now.steady)
+  {
+    const float *m = now.axes;
+    const float det = m[0] * (m[4] * m[8] - m[5] * m[7]) + m[1] * (m[5] * m[6] - m[3] * m[8]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+    if (std::fabs(det) > 1e-12f)
+    {
+      const ObjectPlace &was = before ? *before : now;
+      poly_vertex o = was.steady_origin;       /* through this list's lens */
+      o.x = was.fx != 0.f ? was.steady_origin.x / was.fx * now.fx : 0.f;
+      o.y = was.fy != 0.f ? was.steady_origin.y / was.fy * now.fy : 0.f;
+      place_map(was.steady_axes, o, now.fx, now.fy, r.was);
+      place_map(now.steady_axes, now.steady_origin, now.fx, now.fy, r.to);
+      r.kind = Between::STEADY;
+      return r;
+    }
+  }
+  /* a wheel (place): this list's shape turned back by the camera's turn, at its origin of then */
+  if (object < turns.spins.size() && turns.spins[object])
+  {
+    if (!before || now.fx == 0.f || now.fy == 0.f) return r;
+    const poly_vertex &a = before->origin, &c = now.origin;
+    bool near = a.pz > 0 && c.pz > 0;
+    if (near)
+    {
+      const float dx = a.x / a.pz - c.x / c.pz, dy = a.y / a.pz - c.y / c.pz;
+      near = dx * dx + dy * dy < 80.f * 80.f && std::fabs(a.pz - c.pz) < 0.5f * std::max(a.pz, c.pz);
+    }
+    if (!near) return r;
+    const float *camera = turns.camera;
+    const float bf[3] = {before->fx, before->fy, 1.f}, o0[3] = {a.x, a.y, a.pz};
+    for (int k = 0; k < 3; k++)
+    {
+      for (int j = 0; j < 3; j++)
+        r.was[4 * k + j] = (camera[k] * now.axes[3 * j] + camera[3 + k] * now.axes[3 * j + 1] + camera[6 + k] * now.axes[3 * j + 2]) * bf[k];
+      r.was[4 * k + 3] = o0[k];
+    }
+    r.kind = Between::BETWEEN;
+    return r;
+  }
+  /* where it was: its own place in the previous list, or with its carrier (previous, carry_back) */
+  float here[12], back[12];
+  place_map(now.axes, now.origin, now.fx, now.fy, here);
+  bool known = before && before->placed;
+  if (known) place_map(before->axes, before->origin, before->fx, before->fy, r.was), r.was_own = true;
+  else
+  {
+    known = carried(carrier(object), back);
+    if (known) after(back, here, r.was);
+  }
+  if (!known || object >= turns.near.size()) return r;
+  /* and not too far from there; else as its carrier moved, if that is near */
+  if (!turns.near[object])
+  {
+    const int by = carrier(object);
+    if (by < 0 || size_t(by) >= turns.near.size() || !turns.near[by] || (size_t(by) < turns.spins.size() && turns.spins[by]) || !carried(by, back)) return r;
+    after(back, here, r.was);
+  }
+  r.kind = Between::BETWEEN;
+  return r;
+}
+
 void FrameMotion::dump_objects(FILE *f) const
 {
   for (size_t i = 0; i < m_objects.size(); i++)

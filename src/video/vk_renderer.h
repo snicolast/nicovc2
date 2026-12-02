@@ -153,6 +153,7 @@ struct VkRenderer
   VkSampler shadow_sampler = VK_NULL_HANDLE;
   bool shadow_now = false;                         /* the next picture has a map */
   size_t shadow_from = 0;                          /* the casters' vertices (Model2Video::export_casters), from `drawn` to here */
+  size_t shadow_first = 0;                         /* the first vertex the shadow map's pass draws (SCENE DRAWN: none, its casters are the objects' faces) */
   float shadow_matrix[12] = {};                    /* view -> the map: x, y in -1..1 and depth 0..1 */
   float shadow_size = 0.f;                         /* the map's side in the world (fit_shadow: it only grows) */
   /* ANTI-ALIASING: samples per pixel of the 3D picture (1: none). want_samples is taken by the
@@ -236,6 +237,38 @@ struct VkRenderer
   size_t checker_from = 0;                         /* ALPHA BLENDING: its checkerboard polygons' vertices, from here to `drawn` */
   bool have_3d = false;
   bool pending_3d = false;                         /* a list waits in the buffers to be drawn */
+
+  /* SCENE DRAWN (src/scene/gpu.h; the tests' VC2_SCENE=draw sets scene_draw): the 3D picture
+   * from the models' faces, kept on the card, and each list's objects, placed and lit by
+   * shaders/scene.vert; poly.frag paints them as it does the polygons the CPU places. One draw an
+   * object; the board's order within a window is their depth (scene.vert, f_key), and the
+   * windows are drawn one after another, each over the ones before. Not yet in it: MOTION SMOOTH's pictures between
+   * two lists, STEADY COCKPIT, SUN and its shadows, SEAMS, SMOOTH CUTOUTS' blended edges */
+  bool scene_draw = false;
+  static constexpr uint32_t FACE_VERTICES = 18;    /* a face cut by its window: up to 8 corners, a fan of 6 triangles (scene.vert) */
+  bool scene_now = false;                          /* the list taken by draw_3d is drawn so */
+  bool scene_listed = false;                       /* `scene` is the present list's */
+  float scene_t = 1.f;                             /* MOTION SMOOTH: the picture's part of the way from the previous list */
+  Model2Video::ScenePicture scene;
+  enum { SCENE_FACES, SCENE_INSTANCES, SCENE_FRAME, SCENE_TABLES, SCENE_BUFFERS };
+  Buffer scene_buffer[SCENE_BUFFERS];
+  size_t scene_faces_up = 0;                       /* the faces already in their buffer */
+  bool scene_checkered = false;                    /* (ALPHA BLENDING: the picture may have checkered faces) */
+  VkDescriptorSetLayout scene_set_layout = VK_NULL_HANDLE;
+  VkDescriptorSet scene_set = VK_NULL_HANDLE;
+  VkPipelineLayout scene_layout = VK_NULL_HANDLE;
+  std::vector<uint32_t> scene_far_first;           /* SMOOTH CUTOUTS: the list's objects with see-through textures, farthest first */
+  enum { SCENE_PICTURE, SCENE_CHECKER_DEPTH, SCENE_CHECKER_BLEND, SCENE_EDGES, SCENE_NEAR, SCENE_CASTERS, SCENE_PIPELINES };   /* SCENE_CASTERS: SUN shadows, the objects that cast one seen from the sun */
+  VkPipeline scene_pipeline[SCENE_PIPELINES] = {};
+  bool make_scene_layout();
+  bool make_scene_pipelines();
+  /* `bytes` at `from` into one of the scene's buffers from `at` on, made again larger when they do not fit (its first `keep` bytes kept) */
+  bool scene_upload(int which, const void *from, size_t bytes, size_t at = 0, size_t keep = 0);
+  bool draw_scene(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, float t, bool again);
+  void stage_sheets(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma);
+  /* the scene's objects from `first` to before `end` with one of its pipelines */
+  /* (only: the objects with this flag. SCENE_CASTERS: those that cast a shadow; the others: not those of which only the shadow is left) */
+  void record_scene(int pipeline, const float *push, size_t first, size_t end, int32_t only = 0);
 
   static bool ok(VkResult r, const char *what);
 
@@ -346,7 +379,7 @@ struct VkRenderer
   bool draw_3d(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, float t = 1.f, bool again = false);
 
   /* SUN shadows: shadow_matrix for the list taken by draw_3d; false with no sun or nothing lit by it */
-  bool fit_shadow(const Model2Video &v, float t);
+  bool fit_shadow(const Model2Video &v, float t, size_t receivers, size_t casters);
 
   /* the commands that draw the list taken by draw_3d */
   void record_3d();

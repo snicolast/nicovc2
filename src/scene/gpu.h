@@ -1,0 +1,95 @@
+/* SCENE: meshes and instances as a graphics card takes them.
+ *
+ * The board's path places and lights every polygon on the CPU and hands the card finished
+ * triangles. Here the card gets what a renderer of today gives it: each model's faces once
+ * (GpuFace: corners in the model's own space, normal, what it is painted with), and each frame
+ * a short list of objects (GpuInstance: which faces, the matrix, the light, the lens, the
+ * window). A vertex shader does the rest, the board's arithmetic of board.h step by step.
+ *
+ * Plain records of 16-byte fields (std430 as they are), no renderer and no game in them. */
+#pragma once
+#include "draw_list.h"
+#include "mesh.h"
+#include <cstdint>
+#include <vector>
+
+namespace scene {
+
+/* Where the board keeps what a model's polygons are painted with. An object names two
+ * addresses, its texture corners' and its texture headers', and the rasterizer goes on from
+ * them polygon by polygon: 2 words a corner, and after each polygon as many headers (4 words
+ * each) forward or back as its attribute says. Bit 23 of an address: the rasterizer's own RAM
+ * (which a game may write between two objects), else the texture ROM */
+struct TextureWords
+{
+  const uint16_t *rom = nullptr;
+  uint32_t rom_mask = 0;
+  const uint16_t *ram = nullptr;   /* 0x10000 words */
+  uint16_t at(uint32_t address) const { return address & 0x800000 ? ram[address & 0xffff] : rom[address & rom_mask]; }
+};
+
+struct GpuFace   /* 144 bytes */
+{
+  float corner[4][4];    /* x, y, z in the model's space, in the board's order (Face::v); a triangle's fourth is its third */
+  float normal[4];       /* x, y, z as the model has it */
+  int32_t header[4];     /* its texture header's four words */
+  int32_t uv[4][2];      /* each corner's place in its texture: u, v (13.3 fixed point) */
+  int32_t attr;          /* the board's attribute word */
+  /* the face of this mesh whose depth it has for the board's sort: itself, or (attribute
+   * bits 10-11 zero: "as the polygon before") the nearest one before it that has its own;
+   * -1: none in the mesh, the last polygon's of the object before */
+  int32_t depth_from;
+  int32_t tag;           /* the renderer's own (VC2: the HD HUD's replacement of its texture) */
+  int32_t flags;
+  static constexpr int32_t U_EVEN = 1, V_EVEN = 2;   /* textured, with the same u (v) at every corner */
+};
+
+struct GpuInstance   /* 320 bytes */
+{
+  /* the matrix by columns, the scale in it: (m0 m1 m2) (m3 m4 m5) (m6 m7 m8) (m9 m10 m11);
+   * their fourth numbers: the lens's x and y, the texture detail by distance, and what the
+   * model's normals are multiplied by (1 but for a scale) */
+  float matrix[4][4];
+  float light[4];        /* towards the light; [3]: the depth the rasterizer had before this object (GpuFace::depth_from -1) */
+  float flash[4];        /* VC2 STEADY LIGHT: a second light the first only adds to; [3] 1: there is one */
+  int32_t first_face, faces, setup, mode;
+  int32_t window;        /* the board draws a later window's objects over all of an earlier one's */
+  int32_t flags;
+  int32_t depth_adjust;  /* the board's sort setting */
+  int32_t faces_before;  /* the faces of the objects before it in its window: among polygons of one sort depth the later one is in front */
+  int32_t viewport[4];   /* the picture's pixels its window lets through: first x, last x, first y, last y */
+  float centre[2];       /* where a point straight ahead falls, in the picture's pixels */
+  float view_focus[2];   /* the lens for what is measured in the camera's space */
+  int32_t band[2];       /* VC2 wide screen: no pixel of it from this x to this one (band[1] < band[0]: none) */
+  int32_t face_cast;     /* VC2 SUN shadows: 1 + where in the frame's numbers each of its faces' share of its shadow is (0: every face casts it whole) */
+  int32_t pad1;
+  /* the four planes through the eye the board cuts a polygon by, its window's left, right, top
+   * and bottom: each one's normal, x (the first two) or y, and z (the corners through the lens) */
+  float side[4];
+  float side_z[4];
+  /* its motion between two frames (VC2: MOTION SMOOTH, STEADY COCKPIT). Each a matrix by rows, x
+   * and y through the lens and z, of 4: the model's point's x, y, z and 1. BETWEEN: a corner is
+   * drawn a part of the way from `was` of its point to where it is now. STEADY: from `was` of it
+   * to `to` of it, whatever the part (at the frame's own moment, all the way) */
+  float was[3][4];
+  float to[3][4];
+  float view_focus_was[2];   /* view_focus of the frame before (0: not known) */
+  float motion;              /* NOW, BETWEEN, STEADY or SHADOW_BETWEEN */
+  float cast;                /* VC2 SUN shadows: how much of a shadow it casts, 0 (none) to 1 */
+  static constexpr int32_t NOW = 0, BETWEEN = 1, STEADY = 2;
+  /* VC2 SUN shadows: drawn where it is now (too far from where it was to follow, or out of the
+   * picture), its shadow cast from between `was` and now as those of the rest */
+  static constexpr int32_t SHADOW_BETWEEN = 3;
+  static constexpr int32_t SCENE_WINDOW = 1, HUD_WINDOW = 2, SUN_WINDOW = 4;   /* (VC2: its window's part in the picture) */
+  static constexpr int32_t CUTOUTS = 8;   /* some of its faces have a see-through texture whose edges are drawn again, blended */
+  static constexpr int32_t GONE = 16;     /* VC2 SUN shadows: not in the picture, only its shadow (gone from the list, its shadow going out) */
+};
+
+/* A mesh's faces (no more than `links`) painted from an object's two addresses, added to out */
+void gpu_faces(const Mesh &mesh, uint32_t links, uint32_t texture_points, uint32_t texture_headers, const TextureWords &words, std::vector<GpuFace> &out);
+
+/* The same words gpu_faces reads, as one number: two objects of a model whose addresses are in
+ * the RAM are painted alike when it is the same */
+uint64_t texture_words_hash(const Mesh &mesh, uint32_t links, uint32_t texture_points, uint32_t texture_headers, const TextureWords &words);
+
+}  // namespace scene

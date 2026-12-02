@@ -26,6 +26,9 @@ void GpuCheck::compare(VkRenderer &vk, VideoHost &v, const Model2Board &b)
     }
   }
   checked++; pixels += differ; cover += edge;
+  static const int keep = getenv("VC2_CHECK_KEEP") ? atoi(getenv("VC2_CHECK_KEEP")) : 0;   /* tests: every so many frames the GPU's too, to set two runs side by side */
+  if (keep > 0 && !dir.empty() && b.frames % uint64_t(keep) == 0)
+    files::write_ppm(dir + "/gpu_" + std::to_string(b.frames) + ".ppm", W, H, [&](int x, int y) { return (gpu[y * W + x] >> 24) == 0 ? 0x400040u : gpu[y * W + x]; });
   if (differ > worst)
   {
     worst = differ;

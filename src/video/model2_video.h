@@ -12,13 +12,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <memory>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include "../common/screen.h"
 #include "../scene/board.h"
 #include "../scene/draw_list.h"
+#include "../scene/gpu.h"
 #include "../scene/mesh.h"
 #include "hud_pack.h"
 
@@ -60,7 +63,7 @@ struct Model2Video
    * it was kept as one that showed beside it (else it waits for the judgement) and whether the
    * game's own list had it the frame before; where its own polygons end (`last`, the copies
    * after) and its viewports before the cut (m_extra_saved from `saved`) */
-  struct Judged { uint32_t id; u32 first, end; float left43, right43; bool kept, own; u32 last = 0, saved = 0; };
+  struct Judged { uint32_t id; u32 first, end; float left43, right43; bool kept, own; u32 last = 0, saved = 0; size_t instance = 0; };
   std::vector<Judged> m_extra_judged;
   /* the viewports' left and right of the judged objects' polygons before they were cut to the
    * sides (Judged::saved on), for one that fills the game's own gap (judge_aside) */
@@ -313,9 +316,50 @@ struct Model2Video
    * 1: placed that much of the way from where they were in the previous list, as MOTION SMOOTH
    * places the polygons they shade */
   void export_casters(std::vector<GpuVertex> &out, float t = 1.f) const;
+  /* SCENE DRAWN, SUN shadows: the corners of the list's polygons that take them (lit by the sun,
+   * in its window), with only GpuVertex::view and sun (0x100), added to out: what the shadow map
+   * has to cover (the picture itself is drawn from the objects, export_scene) */
+  void export_receivers(std::vector<GpuVertex> &out) const;
   /* t below 1 (MOTION SMOOTH): each polygon also drawn in the previous list is placed that much
    * of the way from where it was there to where it is now (its corners, clipped again) */
   void export_polygons(std::vector<GpuVertex> &out, float t = 1.f) const;
+  /* SCENE DRAWN (src/scene/gpu.h; the tests' VC2_SCENE=draw): the list for a GPU that places and
+   * lights the models itself. m_scene_draw: each object's faces are found or made (m_gpu_faces,
+   * which only grows: the renderer takes what is new) while the list is parsed; export_scene
+   * gives the picture's objects in the list's order, and what the vertex shader needs beside
+   * them. The board's path still makes its polygons: the windows' roles, the HUD's boxes and
+   * the wide screen's side scenery are judged from them (while both paths are there) */
+  bool m_scene_draw = false;
+  bool m_scene_listed = false;   /* the list just parsed has its objects' faces (m_scene_draw was on) */
+  struct ScenePicture
+  {
+    std::vector<scene::GpuInstance> instances;
+    /* 4 floats each: FRAME_HEAD of the picture's own (export_scene), then each light setup's 32
+     * shades (diffuse, ambient, specular scale, specular control) and 32 detail factors */
+    std::vector<float> frame;
+    /* the 1024 colours of the polygons, the rasterizer's detail table (0x8000 bytes), then the
+     * HD HUD's textures of this picture, 2 words each: texture header words 0 | 2 << 16, entry */
+    std::vector<uint32_t> tables;
+    uint64_t faces = 0;        /* of all its objects */
+    uint32_t left_out = 0;     /* objects it cannot draw (a model in the board's RAM) */
+    uint32_t most_in_window = 0;   /* the faces of the window that has most */
+    bool between = false;      /* made with the objects' motion since the previous list */
+    uint32_t moving = 0;       /* objects drawn between two lists */
+    uint32_t cutouts = 0;      /* objects with see-through textures in the scene's window (SMOOTH CUTOUTS) */
+    /* SUN shadows: from here on the instances are objects gone from the list whose shadows are
+     * going out (GpuInstance::GONE): not in the picture. boxes: each instance's faces' box in
+     * its model's space (least x, y, z, most x, y, z), for the shadow map's reach */
+    size_t gone_from = 0;
+    std::vector<std::array<float, 6>> boxes;
+    /* how many depths a float holds between the smallest ordinary one and 1, each the next
+     * number up: scene.vert makes each face's place in the board's order one of them */
+    static constexpr uint32_t ORDER_KEYS = 0x3f800000u - 0x00800000u;
+    static constexpr size_t FRAME_HEAD = 8, SETUP = 40, COLORS = 1024, DETAIL = 0x2000;
+  };
+  const std::vector<scene::GpuFace> &scene_faces() const { return m_gpu_faces; }
+  /* `between`: with each object's motion since the previous list (MOTION SMOOTH's pictures
+   * between two lists); STEADY COCKPIT's always */
+  void export_scene(ScenePicture &out, bool between) const;
   /* SEAMS: the corners of two pieces of scenery that nearly meet, joined (model2_video.cpp);
    * m_close_cracks off: as the game places them. m_cracks_closed: pairs joined, for tests */
   void close_cracks(std::vector<GpuVertex> &out) const;
@@ -428,6 +472,42 @@ private:
     uint64_t other_looks = 0;             /* objects of a model seen with other ones since */
   } m_scene_check;
   std::vector<u32> *m_push_log = nullptr;   /* the words handed to the rasterizer, kept while an object is parsed */
+  /* SCENE DRAWN: what export_scene needs of each object beside its instance (m_scene.instances'
+   * order): its faces in m_gpu_faces, STEADY LIGHT's second light, and what the wide screen's
+   * side scenery came to (keep_if_aside, judge_aside) */
+  struct SceneMore
+  {
+    u32 first_face = 0, faces = 0;
+    u32 object = 0;            /* FrameMotion's number for it */
+    float flash[4] = {0.f, 0.f, 0.f, 0.f};
+    enum : u8 { WHOLE, LEFT_OUT, ITS_SIDES } aside = WHOLE;
+    bool cutouts = false;      /* some of its faces have a see-through texture (SMOOTH CUTOUTS) */
+    bool casts = false;        /* lit by the sun: its faces cast shadows (not the side scenery keep_casters_aside refuses) */
+    float box[6] = {};         /* its faces' corners in the model's space: least x, y, z, most x, y, z */
+  };
+  std::vector<SceneMore> m_scene_more;
+  /* SCENE DRAWN: the sun as this list's polygons are lit by it, taken before the list is parsed
+   * (once it is, m_sun_light and m_sun_share are the next list's, and m_cam this one's) */
+  struct SceneSun { bool ready = false; float light[3] = {0.f, 0.f, 0.f}, share = 1.f, up[3] = {0.f, 1.f, 0.f}; } m_scene_sun;
+  std::vector<scene::GpuFace> m_gpu_faces;
+  /* a model painted from two addresses (and, when one is in the RAM, with what words) */
+  struct Look { u32 first_face = 0, faces = 0; bool cutouts = false; float box[6] = {}; };
+  std::map<std::tuple<u32, u32, u32, uint64_t>, Look> m_gpu_looks;
+  /* SCENE DRAWN, SUN shadows: the casters as objects (the usual path: polygon by polygon,
+   * m_casters). m_object_cast: each object of this list that casts, by its key (FrameMotion's),
+   * with how much (coming in over CASTER_FADE lists, as m_caster_in) and where it is, to go on
+   * casting when it leaves the list: m_objects_gone, where it was in the world, going out.
+   * lamp: how much each of its faces is not the ceiling, for the ceiling's lamps (SUN indoors; as
+   * m_lamp_in for a polygon) */
+  struct ObjectCast { float in = 1.f; u32 first_face = 0, faces = 0; float matrix[12] = {}, box[6] = {}; std::vector<float> lamp; u8 window = 0; };
+  std::unordered_map<uint64_t, ObjectCast> m_object_cast;
+  struct GoneObject { u32 first_face, faces; float world[12], box[6], in; std::vector<float> lamp; u8 window; };
+  std::vector<GoneObject> m_objects_gone;
+  void fade_objects();
+  void scene_faces_for(const scene::Instance &in, SceneMore &more);
+  /* the scene's window (most polygons), and the HUD's with the boxes around its revolvers
+   * (m_hud_texture; x0 y0 x1 y1, board pixels; -1: none) */
+  void picture_windows(int &scene_window, int &hud_window, float box[2][4]) const;
   void scene_check(const scene::Instance &in, bool relit);
 public:
   void scene_report() const;

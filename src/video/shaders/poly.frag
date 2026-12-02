@@ -1,9 +1,21 @@
 #version 450
 // The 3D layer: draw_scanline_tex and draw_scanline_solid of model2_video.cpp (MAME's
 // model2rd.ipp: get_texel, fetch_bilinear_texel, fast_log2) with the same integer arithmetic
-layout(location = 0) flat in ivec4 f_hdr; layout(location = 1) flat in ivec4 f_vp; layout(location = 2) noperspective in vec3 f_par;
+layout(location = 0) flat in ivec4 f_hdr; layout(location = 1) flat in ivec4 f_vp;
 layout(location = 3) flat in int f_hud;     // HD HUD: the pack's entry for this texture (hud_pack.h), 0 none
-layout(location = 4) noperspective in vec3 f_view; layout(location = 5) flat in int f_sun;   // SUN shadows (poly.vert)
+layout(location = 5) flat in int f_sun;     // SUN shadows (poly.vert)
+#ifdef SCENE_DRAWN
+// SCENE DRAWN (scene.vert; this file compiled with SCENE_DRAWN 1, or 2 for REAL DEPTH's nearest depth):
+// the corners come with their depth and the card cuts the polygon to the picture, so what
+// poly.vert gives over z (f_par, f_view) is the card's own 1/w times what it carried along
+layout(location = 2) in vec2 s_uv; layout(location = 4) in vec3 s_view;
+// the board's order as a depth (SCENE_DRAWN 1), and the 4:3 screen's columns a side piece of the wide screen keeps out of
+layout(location = 6) flat in float f_key; layout(location = 7) flat in ivec2 f_band;
+vec3 f_par, f_view;
+#else
+layout(location = 2) noperspective in vec3 f_par;
+layout(location = 4) noperspective in vec3 f_view;   // SUN shadows: the corner / its z
+#endif
 layout(set = 0, binding = 0) uniform usampler2D u_sheet0;
 layout(set = 0, binding = 1) uniform usampler2D u_sheet1;
 layout(set = 0, binding = 2) uniform usampler2D u_luma;
@@ -247,6 +259,12 @@ float hud_wrap(float x, float size, bool wrap, bool mirror)
 void main()
 {
   gl_SampleMask[0] = -1;                           // every sample the polygon covers (a shader that writes it must always write it)
+#ifdef SCENE_DRAWN
+  f_par = vec3(gl_FragCoord.w, s_uv * gl_FragCoord.w); f_view = s_view * gl_FragCoord.w;
+#if SCENE_DRAWN == 1
+  gl_FragDepth = f_key;
+#endif
+#endif
   // HD HUD: how many texels a pixel spans, before anything is discarded
   vec2 tuv = f_par.yz / f_par.x;
   float span = max(length(vec2(dFdx(tuv.x), dFdy(tuv.x))), length(vec2(dFdx(tuv.y), dFdy(tuv.y))));
@@ -258,6 +276,9 @@ void main()
   // the board's pixel this fragment belongs to
   ivec2 ip = ivec2(floor(gl_FragCoord.xy / u.scale));
   if (ip.x < f_vp.x || ip.x > f_vp.y || ip.y < f_vp.z || ip.y > f_vp.w) discard;
+#ifdef SCENE_DRAWN
+  if (ip.x >= f_band.x && ip.x <= f_band.y) discard;
+#endif
   // REAL DEPTH (rd.x 1): left out where something of the scene is clearly nearer on this pixel
   // (on it and its four neighbours, so that the edges of what is in front stay the board's)
   if (u.rd.x > 0.5 && u.rd.x < 1.5 && (f_sun & REAL) != 0)

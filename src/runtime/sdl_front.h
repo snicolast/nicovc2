@@ -16,6 +16,7 @@
  *   + / -        volume
  *   F3           3D resolution: that of the window, or 1 to 4 times the board's 496x384
  *   F9           snapshot: the 30 frames up to now and the 30 after, to play back (snapshot.h)
+ *   F7           with DEBUG shown: the new way of drawing the 3D on trial (scene_test)
  *
  * Playing a snapshot back (--replay FILE) the frames go round in a loop, with the settings of
  * settings.ini and no menu:
@@ -75,6 +76,14 @@ struct SdlFront
   int aspect = -1;                        /* --aspect (FrontendSettings::Look::aspect) */
   int hd_hud = -1;                 /* --hd-hud on|off: HD HUD, whatever the settings say */
   bool sun = false;                /* SUN: the scene lit by a sun fixed in the world (apply_settings) */
+  /* SCENE DRAWN on trial (vk_renderer.h): 0 the picture as always; 2 the 3D drawn from the models
+   * and each list's objects (SCENE_NEW); 1 the picture as always but without what the new way
+   * does not do yet (the scenery's joined corners), to compare the two
+   * like for like (SCENE_PLAIN). Tests: VC2_SCENE=draw (2), =plain
+   * (1). With DEBUG shown (debug_menu), F7 goes round the three; a mark in the picture's top
+   * left corner says which: none, one square, two */
+  enum { SCENE_USUAL, SCENE_PLAIN, SCENE_NEW };
+  int scene_test = SCENE_USUAL;
   int sun_light = -1, sun_shadows = -1;
   int hdr = -1, bloom = -1;               /* --hdr on|off, --bloom off|low|medium|high: HDR LIGHTING and BLOOM, whatever the settings say */   /* --sun / --sun-shadows on|off: SUN and SUN SHADOWS, whatever the settings say */
   int alpha_blending = -1;         /* --alpha-blending on|off: ALPHA BLENDING, whatever the settings say */
