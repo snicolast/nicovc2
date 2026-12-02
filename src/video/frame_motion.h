@@ -79,6 +79,10 @@ struct FrameMotion
    * average. poly's corners in `out` and their count; 0 out of the window; -1 not one of them */
   bool steady_cockpit = false;
   static constexpr float COCKPIT = 4.f;
+  /* WORLD MAP: this list's object `object` (counted from 0 as begin_object came) is a fixed piece
+   * of the game's world (src/world/), known by its model and place: never the car */
+  void mark_world(u32 object) { if (object < m_objects.size()) m_objects[object].world = true; }
+  bool world(u32 object) const { return object < m_objects.size() && m_objects[object].world; }
   int place_steady(const polygon &poly, float t, poly_vertex *out) const;
 
   /* SCENE DRAWN: the same motion for an object as a whole. place() and place_steady() move every
@@ -119,7 +123,8 @@ private:
    * the corners have it (focus applied); a wheel turns a lot from one list to the next */
   /* (steady: the place it is drawn at with STEADY COCKPIT, the average of this list's and the
    * previous one's; the same as axes and origin for all but the car the players ride in) */
-  struct ObjectPlace { uint64_t what, shape, key; float axes[9]; poly_vertex origin; float fx, fy; bool placed; bool steady = false; float steady_axes[9] = {}; poly_vertex steady_origin{}; float moved[3] = {}; bool moved_known = false, shook = false; };
+  /* (world: a fixed piece of the game's world, mark_world) */
+  struct ObjectPlace { uint64_t what, shape, key; float axes[9]; poly_vertex origin; float fx, fy; bool placed; bool steady = false; float steady_axes[9] = {}; poly_vertex steady_origin{}; float moved[3] = {}; bool moved_known = false, shook = false; bool world = false; };
   std::vector<ObjectPlace> m_objects;
   std::unordered_map<uint64_t, ObjectPlace> m_prev_objects;
   /* each object's carrier (finish): the object it moves with when it has nothing of its own to follow, or -1 */

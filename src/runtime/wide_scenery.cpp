@@ -51,13 +51,22 @@
  * until its stretch begins. */
 #include "i960_rt.h"
 #include "../common/screen.h"
+#include "../world/world.h"
+#include "../world/view.h"
+#include "../world/m2_model.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 #include <unordered_set>
 #include <vector>
 
 float rt_wide_side = 0.f;
+bool rt_world_map = false;
+bool rt_world_known = false;
+int rt_world_reach = 6;
+const uint32_t *rt_polygon_rom = nullptr;
+size_t rt_polygon_words = 0;
 
 namespace {
 
@@ -212,6 +221,114 @@ void find_prop_entries(uint32_t stage, uint32_t route, uint32_t stretch, const s
   }
 }
 
+/* ---- WORLD MAP (src/world/world.h) ---------------------------------------------------------
+ * The stretches' lists of the stage and route put together into one world: the extra scenery
+ * is then what of it the camera can see that the game's own list has not, one of each set of
+ * alternatives (another dressing of a place, a copy nudged a little), within rt_world_reach
+ * stretches, instead of the lists of the stretches next to this one only. */
+
+constexpr uint32_t MODELS_ROM = 0x024c8000;             /* the models' table in the data ROM (MODELS is its copy) */
+constexpr uint32_t EYE = 0x506054, TURN = 0x506090;   /* the camera: its place, its yaw (high half, a whole turn = 0x10000) */
+constexpr double PI = 3.14159265358979323846;            /* (MSVC has no M_PI) */
+constexpr double WORLD_VIEW = 35.0;                   /* half the 4:3 screen's angle across, more than it is (zooms: less) */
+constexpr double WORLD_MARGIN = 1.3;
+
+struct Ride
+{
+  uint32_t stage = ~0u, route = ~0u;
+  world::World map;
+  std::vector<Entry> entry;   /* each instance's */
+};
+Ride ride;
+
+/* An entry as a placement: turned about the up axis by the high half of word 1; one turned
+ * otherwise (few) as the sphere around its model */
+world::Placement placement(const Entry &e, world::Box &box)
+{
+  world::Placement p;
+  p.model = e.w[0];
+  p.tag = 1469598103934665603ull;
+  for (uint32_t w : e.w) p.tag = (p.tag ^ w) * 1099511628211ull;
+  box = world::Box();
+  if (e.w[0] > LAST_MODEL || !rt_polygon_rom) return p;
+  const uint32_t oba = rd32(MODELS_ROM + 16 * e.w[0] + 12);   /* (the ROM's: the RAM's copy is not there yet at a stage's start) */
+  if (!(oba & 0x00800000)) return p;                                   /* (polygon RAM: none in the lists) */
+  box = world::model2_box(rt_polygon_rom, rt_polygon_words, oba & 0x7fffff);
+  const world::Vec3 t{float(as_f(e.w[3])), float(as_f(e.w[4])), float(as_f(e.w[5]))};
+  if ((e.w[1] & 0xffff) || e.w[2])
+  {
+    float r = 0.f;
+    for (int i = 0; i < 8 && !box.empty(); i++)
+    {
+      const world::Vec3 c = box.corner(i);
+      r = std::max(r, std::sqrt(c.x * c.x + c.y * c.y + c.z * c.z));
+    }
+    if (!box.empty()) box = world::Box(), box.add({-r, -r, -r}), box.add({r, r, r});
+    p.pose = world::Pose::at(t);
+  }
+  else p.pose = world::Pose::at(t, float((e.w[1] >> 16) * (2.0 * PI / 65536.0)));
+  return p;
+}
+
+void build_ride(uint32_t stage, uint32_t route)
+{
+  ride = Ride{};
+  ride.stage = stage, ride.route = route;
+  world::Builder b;
+  std::vector<std::pair<uint64_t, Entry>> tagged;
+  for (uint32_t k = 0; k < 256; k++)
+  {
+    if (const uint32_t l = list_of(stage, route, k))
+      for (const Entry &e : entries(l))
+      {
+        world::Box box;
+        const world::Placement p = placement(e, box);
+        b.add(int(k), p, box);
+        tagged.push_back({p.tag, e});
+      }
+    if (!has_next(stage, route, k)) break;
+  }
+  ride.map = b.build();
+  for (const world::Instance &in : ride.map.instances)
+    for (const auto &t : tagged)
+      if (t.first == in.place.tag) { ride.entry.push_back(t.second); break; }
+}
+
+/* The entries the world adds at this stretch, seen by the camera of the RAM */
+std::vector<Entry> world_extras(uint32_t stage, uint32_t route, uint32_t stretch)
+{
+  if (stage != ride.stage || route != ride.route) build_ride(stage, route);
+  world::Camera cam;
+  const world::Vec3 eye{float(as_f(rd32(EYE))), float(as_f(rd32(EYE + 4))), float(as_f(rd32(EYE + 8)))};
+  const double yaw = (rd32(TURN) >> 16) * (2.0 * PI / 65536.0);
+  const float c = float(std::cos(yaw)), s = float(std::sin(yaw));
+  /* looking along (sin, 0, cos) */
+  cam.to_camera.r[0][0] = c, cam.to_camera.r[0][1] = 0.f, cam.to_camera.r[0][2] = -s;
+  cam.to_camera.r[1][0] = 0.f, cam.to_camera.r[1][1] = 1.f, cam.to_camera.r[1][2] = 0.f;
+  cam.to_camera.r[2][0] = s, cam.to_camera.r[2][1] = 0.f, cam.to_camera.r[2][2] = c;
+  cam.to_camera.t = {-(c * eye.x - s * eye.z), -eye.y, -(s * eye.x + c * eye.z)};
+  cam.tan_x = float(std::tan(WORLD_VIEW * PI / 180.0) * (1.0 + 2.0 * rt_wide_side) * WORLD_MARGIN);
+  cam.tan_y = 1e3f;                                                    /* (no pitch: up and down all kept) */
+  cam.near_z = -4.f;                                                   /* what stands right beside the camera */
+  std::vector<Entry> out;
+  static const bool nocull = getenv("VC2_WORLD_NOCULL") != nullptr;   /* (tests) */
+  for (int i : world::select(ride.map, int(stretch), nocull ? nullptr : &cam, {rt_world_reach, false, false})) out.push_back(ride.entry[size_t(i)]);
+  return out;
+}
+
+}  // namespace
+
+/* WORLD MAP: see i960_rt.h */
+const world::World *rt_world_now()
+{
+  const uint32_t stage = rd32(STAGE), route = rd32(ROUTE);
+  if (stage > 5 || route > 7) return nullptr;
+  if (stage != ride.stage || route != ride.route) build_ride(stage, route);
+  return &ride.map;
+}
+
+namespace {
+
 /* ---- the intros' scenery (0x30eb0) ------------------------------------------------------ */
 
 constexpr int G6 = 22;
@@ -270,9 +387,11 @@ void rt_wide_scenery(Ctx &c)
   static std::vector<Entry> last_own;                                  /* the game's list the frame before */
   const std::vector<Entry> mine = entries(own);
   std::vector<Entry> extra;
-  for (uint32_t l : lists)
-    for (const Entry &e : entries(l))
-      if (std::find(extra.begin(), extra.end(), e) == extra.end()) extra.push_back(e);
+  if (rt_world_map) extra = world_extras(stage, route, stretch);       /* WORLD MAP */
+  else
+    for (uint32_t l : lists)
+      for (const Entry &e : entries(l))
+        if (std::find(extra.begin(), extra.end(), e) == extra.end()) extra.push_back(e);
   find_prop_entries(stage, route, stretch, extra);
   extra.erase(std::remove_if(extra.begin(), extra.end(), [](const Entry &e) { return prop_entries.count(entry_id(e)) != 0; }), extra.end());
   const std::vector<Entry> before = std::move(last_own);

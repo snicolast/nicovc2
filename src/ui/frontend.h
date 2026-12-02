@@ -90,6 +90,8 @@ struct FrontendSettings {
     bool debug_invincible = false;
     // DEBUG in the main menu: off for players; "debug_menu = 1" in settings.ini (or --debug) shows it
     bool debug_menu = false;
+    // WORLD MAP (tests, before it is the only way): "world_map = 1" in settings.ini (only written when on)
+    bool world_map = false;
 
     // settings.ini; missing keys keep their current value
     void load(const char* path);

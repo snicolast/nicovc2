@@ -11,6 +11,7 @@
 #include "sys24_tiles.h"
 #include "wide_hud.h"
 #include "../runtime/memory.h"
+#include "../runtime/i960_rt.h"
 #include "../common/files.h"
 
 bool VideoHost::start(const std::string &datadir, Model2Board &b)
@@ -21,6 +22,7 @@ bool VideoHost::start(const std::string &datadir, Model2Board &b)
   memcpy(texrom.data(), t.data(), std::min(t.size(), texrom.size() * 2));
   polyrom.assign(0x2000000 / 4, 0);                     /* ROM_REGION32_LE 0x2000000 "polygons" */
   memcpy(polyrom.data(), p.data(), std::min(p.size(), polyrom.size() * 4));
+  rt_polygon_rom = polyrom.data(), rt_polygon_words = polyrom.size();   /* WORLD MAP: the models' boxes (wide_scenery.cpp) */
   reset(b);
   return true;
 }
@@ -126,6 +128,7 @@ void VideoHost::vblank(Model2Board &b)
   v.m_peek32 = bus_peek32;
   v.m_data_rom = bus_data().data(), v.m_data_rom_size = bus_data().size();
   v.m_geo_read_start_address = b.geo_read_start;
+  v.m_world = rt_world_map || rt_world_known ? rt_world_now() : nullptr;   /* WORLD MAP (wide_scenery.cpp), when asked for */
   v.model2_3d_zclip_w(b.zclip);
   v.horizontal_sync_w(b.xhout);
   v.vertical_sync_w(b.xvout);
@@ -460,6 +463,9 @@ void VideoHost::report() const
          (unsigned long long)parsed, (unsigned long long)max_polys, (unsigned long long)video->errors,
          (unsigned long long)written);
   video->scene_report();   /* (VC2_SCENE=check) */
+  if (video->m_world_lists)                                          /* WORLD MAP (tests) */
+    printf("world: %llu lists, %llu scene objects known as pieces of the world, %llu not\n", (unsigned long long)video->m_world_lists,
+           (unsigned long long)video->m_world_tagged, (unsigned long long)video->m_world_untagged);
   if (video->m_extra_kept || video->m_extra_left)                    /* a wide picture's scenery (tests) */
     printf("wide scenery: %llu objects beside the 4:3 screen, %llu at its sides only, %llu left out, %llu left behind and whole\n",
            (unsigned long long)video->m_extra_kept, (unsigned long long)video->m_extra_sides, (unsigned long long)video->m_extra_left,

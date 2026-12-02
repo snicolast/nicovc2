@@ -133,7 +133,8 @@ void FrameMotion::finish(polygon *list, u32 count)
    * shaking: back the other way since the list before, or hardly moved (or so the list before).
    * Not a piece of scenery that the camera only passes close by, which moves the same way list
    * after list (FILE 2's right-hand route, the corridor: a wall drawn half a list behind its
-   * neighbour, and a crack between them that showed what was behind) */
+   * neighbour, and a crack between them that showed what was behind); and never a piece of the
+   * world (mark_world: known by its model and place, whatever it does) */
   constexpr float STILL = 0.02f;
   for (size_t i = 0; i < m_objects.size(); i++)
   {
@@ -145,7 +146,7 @@ void FrameMotion::finish(polygon *list, u32 count)
     const float x = o.origin.x / o.fx, y = o.origin.y / o.fy, z = o.origin.pz;
     const float dx = x - b.origin.x / b.fx, dy = y - b.origin.y / b.fy, dz = z - b.origin.pz;
     o.moved[0] = dx, o.moved[1] = dy, o.moved[2] = dz, o.moved_known = true;
-    if (!steady_cockpit) continue;
+    if (!steady_cockpit || o.world) continue;
     const float d2 = dx * dx + dy * dy + dz * dz;
     if (x * x + y * y + z * z >= COCKPIT * COCKPIT || d2 >= 0.25f * 0.25f) continue;
     o.shook = d2 < STILL * STILL || (b.moved_known && dx * b.moved[0] + dy * b.moved[1] + dz * b.moved[2] < 0.f);

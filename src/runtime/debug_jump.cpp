@@ -2,7 +2,10 @@
 #include "debug_jump.h"
 #include "game_state.h"
 #include "model2_board.h"
+#include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <vector>
 
 void mem_write(uint32_t a, uint32_t v, int bytes);   /* the host's (memory.h) */
 
@@ -21,17 +24,21 @@ constexpr uint32_t STAGE_PLAYING = 8;                 /* vc2::state() */
 /* the stage index (0x502010) of FILE 1, 2 and 3 (BEGINNER, MEDIUM, EXPERT) */
 constexpr uint32_t STAGE_INDEX[STAGES] = {0, 2, 1};
 constexpr float SELECT_X[STAGES] = {0.17f, 0.5f, 0.83f}, SELECT_Y = 0.3f;
-constexpr uint64_t GIVE_UP = 60000;                    /* frames: some 17 minutes of a game */
+constexpr uint64_t GIVE_UP = 200000;                   /* frames: some 55 minutes of a game */
 
 enum class Phase { OFF, ON_WAY };
 Phase phase = Phase::OFF;
 Point target;
 bool put_credits = false;
 bool invincible = false;                               /* INVINCIBLE asked for this game */
-uint64_t frames = 0, playing_at = 0;                   /* frames since start(); the one the game began at */
+uint64_t frames = 0, playing_at = 0;
+/* frames since start(); the one the game began at */
+int wave_area = -1, wave_on = -1;                      /* (wave_time) the wave on and the frame it began */
+uint64_t wave_began = 0;
 int lives[2] = {-1, -1};                               /* kept for each player in a stage (-1: not yet seen) */
 
 uint32_t rd(uint32_t a) { return mem_read(a, 4); }
+float as_float(uint32_t u) { float f; std::memcpy(&f, &u, 4); return f; }
 bool in_program(uint32_t a) { return a >= 0x10000 && a < 0x200000 && !(a & 3); }
 
 uint32_t wave_list(int stage, int area)
@@ -81,7 +88,35 @@ void take_wave_away()
   }
 }
 
+/* Where on the 4:3 screen (0..1) an enemy out is, from a part of its body (11 of them in the world
+ * from +0x260, 0x30 apart) and the camera (eye 0x506054; turn 0x506090: yaw in the high half, a whole turn = 0x10000;
+ * focus 0x506044): x * f / z + 248, 192 - y * f / z. False with none out in front */
+bool enemy_on_screen(int pick, float &sx, float &sy)
+{
+  const uint32_t enemies = rd(ENEMIES);
+  std::vector<uint32_t> out;
+  for (int i = 0; i < SLOT_COUNT; i++)
+  {
+    const uint32_t slot = SLOTS + uint32_t(SLOT_SIZE * i), object = rd(slot + 8);
+    if (rd(slot + 4) == 1 && object != NONE && object < uint32_t(ENEMY_COUNT)) out.push_back(enemies + uint32_t(ENEMY_SIZE) * object);
+  }
+  if (out.empty()) return false;
+  const uint32_t o = out[size_t(pick) % out.size()], part = 0x260 + 0x30 * uint32_t(pick / int(out.size()) % 11);   /* its parts in turn */
+  const double yaw = (rd(0x506090) >> 16) * (2.0 * 3.14159265358979 / 65536.0), pitch = int16_t(rd(0x506090) & 0xffff) * (2.0 * 3.14159265358979 / 65536.0);
+  const double d[3] = {as_float(rd(o + part)) - as_float(rd(0x506054)), as_float(rd(o + part + 4)) - as_float(rd(0x506058)), as_float(rd(o + part + 8)) - as_float(rd(0x50605c))};
+  const double c = std::cos(yaw), s = std::sin(yaw);
+  const double x = c * d[0] - s * d[2], y0 = d[1], z0 = s * d[0] + c * d[2];
+  const double cp = std::cos(pitch), sp = -std::sin(pitch);
+  const double y = cp * y0 + sp * z0, z = -sp * y0 + cp * z0;
+  if (z < 0.5) return false;
+  const double f = as_float(rd(0x506044));
+  sx = float((x * f / z + 248.0) / 496.0), sy = float((192.0 - y * f / z) / 384.0);
+  return true;
+}
+
 }  // namespace
+
+int wave_time = 0;
 
 int waves(int stage, int area)
 {
@@ -142,6 +177,23 @@ void frame(Model2Board &b)
   keep_lives();
   const int area = int(rd(AREA)), wave = int(rd(WAVE));
   if (area > target.area || (area == target.area && wave >= target.wave)) { stop("arrived"); return; }
+  if (area != wave_area || wave != wave_on) wave_area = area, wave_on = wave, wave_began = frames;
+  if (wave_time > 0)
+  {
+    /* as a player: once the wave has been on for wave_time frames, a shot every SHOT frames at
+     * the enemies out, in turn (the trigger held for half of them), a reload (off the screen)
+     * every RELOAD */
+    constexpr uint64_t SHOT = 6, RELOAD = 5;
+    const uint64_t on = frames - wave_began;
+    if (on < uint64_t(wave_time)) return;
+    const uint64_t n = (on - uint64_t(wave_time)) / SHOT;
+    float x = 0.f, y = 0.f;
+    if (n % RELOAD == RELOAD - 1) b.aim(0, NAN, NAN);
+    else if (enemy_on_screen(int(n), x, y)) b.aim(0, x, y);
+    else return;
+    if (on % SHOT < SHOT / 2) b.in1 &= uint8_t(~Model2Board::TRIGGER1);
+    return;
+  }
   take_wave_away();
 }
 

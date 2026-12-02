@@ -13,6 +13,8 @@
 #include "game_outputs.h"
 #include "game_state.h"
 #include "../common/files.h"
+#include "../common/screen.h"
+#include <cmath>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -181,6 +183,19 @@ int Machine::option(int argc, char **argv, int &i)
   else if (!strcmp(argv[i], "--nvram") && i + 1 < argc) nvram.path = argv[++i];
   else if (!strcmp(argv[i], "--replay") && i + 1 < argc) replay = argv[++i];
   else if (!strcmp(argv[i], "--poly-dump") && i + 1 < argc) poly_dump = argv[++i];
+  else if (!strcmp(argv[i], "--world-path") && i + 1 < argc) world_path = fopen(argv[++i], "w");
+  else if (!strcmp(argv[i], "--world-map"))   /* WORLD MAP (wide_scenery.cpp) [its reach in stretches] */
+  {
+    rt_world_map = true;
+    if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') rt_world_reach = atoi(argv[++i]);
+  }
+  else if (!strcmp(argv[i], "--wide-scan") && i + 1 < argc)
+  {
+    FILE *f = fopen(argv[++i], "w");
+    if (!f) { printf("cannot write %s\n", argv[i]); return -1; }
+    wide_scan = std::make_unique<WideScan>(f);
+    rt_world_known = true;
+  }
   else if (!strcmp(argv[i], "--dump-hud")) hud_dir = i + 1 < argc && argv[i + 1][0] != '-' ? argv[++i] : "out/hud";
   else if (!strcmp(argv[i], "--press") && i + 3 < argc)
   {
@@ -214,6 +229,7 @@ int Machine::option(int argc, char **argv, int &i)
   else if (!strcmp(argv[i], "--language") && i + 1 < argc)   /* english|japanese: LANGUAGE, as in the window (game_state.h) */
     vc2::text_language = !strcmp(argv[++i], "japanese") ? 1 : 0, vc2::text_language_forced = true;
   else if (!strcmp(argv[i], "--steady-turns")) rt_steady_turns = true;   /* STEADY TURNS (steady_turns.cpp), as in the window */
+  else if (!strcmp(argv[i], "--wave-time") && i + 1 < argc) debug_jump::wave_time = atoi(argv[++i]);   /* with --debug-jump: each wave lasts that many frames (debug_jump.h) */
   else if (!strcmp(argv[i], "--invincible")) invincible = true;   /* with --debug-jump: the lives kept all the game */
   else if (!strcmp(argv[i], "--aim-side") && i + 1 < argc)  /* a wide picture's sides, in screen widths (Model2Board::aim_side) */
     aim_side = strtof(argv[++i], nullptr);
@@ -266,6 +282,18 @@ static void on_frame(VideoHost &v, Model2Board &b)
   if (snap_at && b.frames == snap_at && !m.replay) v.snap(b);
   if (m.hud_dir && !m.host) v.compose(false);     /* --dump-hud without a window: the planes of every frame */
   if (!m.replay) gun_outputs_frame(b);            /* GUN OUTPUTS: the recoil and the rest for the guns' programs */
+  if (m.world_path && vc2::in_stage())             /* --world-path: stage, route, stretch, the camera's eye, the frame */
+    fprintf(m.world_path, "%u %u %u %.3f %.3f %.3f %llu %08x\n", mem_read(0x502010, 4), mem_read(0x5060ec, 4), mem_read(0x50a06c, 4),
+            as_f(mem_read(0x506054, 4)), as_f(mem_read(0x506058, 4)), as_f(mem_read(0x50605c, 4)), (unsigned long long)b.frames,
+            mem_read(0x506090, 4));   /* (+ the camera's turn: yaw in the high half, pitch in the low, a whole turn = 0x10000) */
+  if (m.wide_scan && !m.replay)                     /* --wide-scan: the sides of a wide picture (wide_scan.h) */
+  {
+    v.video->m_palram = reinterpret_cast<const uint16_t *>(bus_ram(Ram::Palette).data());   /* (export_polygons reads it; compose sets it in the window) */
+    v.video->m_colorxlat = reinterpret_cast<const uint16_t *>(bus_ram(Ram::ColorXlat).data());
+    v.video->m_sun.on = true;                       /* (its camera, exact from the scenery: m_cam) */
+    if (vc2::in_stage()) m.wide_scan->frame(*v.video, b.frames, mem_read(0x502010, 4), mem_read(0x5060ec, 4), mem_read(0x50a06c, 4));
+    v.video->m_wide = int(std::lround(m.aim_side * screen::WIDTH));   /* for the lists from now on, as the window does */
+  }
   if (m.host) { m.host->frame(m, v, b); return; }
   if (m.replay)
   {

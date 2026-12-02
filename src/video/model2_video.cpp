@@ -12,6 +12,7 @@
  *    needs of each object and polygon through calls marked MOTION SMOOTH.
  * Everything between the "MAME code" markers is otherwise unchanged. */
 #include "model2_video.h"
+#include "../world/world.h"
 #include "frame_motion.h"
 #include <algorithm>
 #include <bit>
@@ -3235,6 +3236,7 @@ void Model2Video::geo_parse()
 		c.lists++, c.most = std::max<uint64_t>(c.most, m_scene.instances.size()), c.loose += m_scene.loose_polygons, c.setups += m_scene.setups.size();
 	}
 	if (!m_extra_judged.empty()) judge_aside();   /* VC2 wide screen */
+	tag_scene();   /* WORLD MAP */
 	m_motion->steady_cockpit = m_steady_cockpit;   /* STEADY COCKPIT */
 	m_motion->finish(m_raster->poly_list, m_raster->poly_list_index);   /* MOTION SMOOTH */
 	if (m_sun.on)
@@ -3332,8 +3334,9 @@ void Model2Video::to_camera(const Camera &cam, const float *w, float *c)
   for (int i = 0; i < 3; i++) c[i] = d[0] * cam.axis[i] + d[1] * cam.axis[3 + i] + d[2] * cam.axis[6 + i];
 }
 
-bool Model2Video::scenery_camera(Camera &out) const
+bool Model2Video::scenery_camera(Camera &out, int window) const
 {
+  if (window < 0) window = m_sun_window;
   if (!m_peek32 || !m_workram || !m_data_rom) return false;
   const auto in_rom = [](uint32_t a) { return a >= 0x10000 && a < 0x200000 && !(a & 3); };
   uint32_t stage, route, stretch;
@@ -3360,7 +3363,7 @@ bool Model2Video::scenery_camera(Camera &out) const
     for (int k = 0; k < 3; k++) { const uint32_t b = m_peek32(a + 12 + 4 * k); std::memcpy(&p[k], &b, 4); }
     for (const scene::Instance &in : m_scene.instances)   /* the game's own list's (not the wide screen's side scenery) */
     {
-      if (in.tag != 0 || in.window != m_sun_window || in.texture_points != words[1] || in.texture_headers != words[2] || in.model != words[3]) continue;
+      if (in.tag != 0 || int(in.window) != window || in.texture_points != words[1] || in.texture_headers != words[2] || in.model != words[3]) continue;
       float o[12];
       for (int i = 0; i < 12; i++) o[i] = in.scale != 1.f ? in.matrix[i] * in.scale : in.matrix[i];
       Cand &c = cand.emplace_back();
@@ -3389,6 +3392,49 @@ bool Model2Video::scenery_camera(Camera &out) const
   for (int j = 0; j < 3; j++) out.eye[j] = -(m[3 * j] * m[9] + m[3 * j + 1] * m[10] + m[3 * j + 2] * m[11]);
   out.ok = std::isfinite(out.eye[0]) && std::isfinite(out.eye[1]) && std::isfinite(out.eye[2]);
   return out.ok;
+}
+
+/* WORLD MAP: each scene object of this list as a piece of the world (m_world): its model (the
+ * models' table, by the object's addresses) standing where it stands in the world, with the
+ * camera exactly as the scenery gives it (scenery_camera: the object's matrix is the camera's
+ * times its place, so its move taken back to the world is its place) */
+void Model2Video::tag_scene()
+{
+  m_scene_tags.assign(m_scene.instances.size(), -1);
+  const world::World *w = m_world;
+  if (!w || w->instances.empty() || !m_data_rom || m_scene.instances.empty()) return;
+  const auto key = [](u32 tpa, u32 tha, u32 oba) { return (uint64_t(oba) << 40) ^ (uint64_t(tha) << 20) ^ tpa; };
+  if (m_shape_models.empty())
+    for (uint32_t model = 0; model <= LAST_MODEL && MODELS + 16 * size_t(model) + 16 <= m_data_rom_size; model++)
+    {
+      u32 words[4];
+      std::memcpy(words, m_data_rom + MODELS + 16 * size_t(model), 16);
+      m_shape_models.emplace(key(words[1], words[2], words[3]), model);
+    }
+  /* the scene's window: the one with the most of the game's own objects */
+  u32 count[256] = {};
+  for (const scene::Instance &in : m_scene.instances) count[in.window] += in.tag == 0;
+  const int window = int(std::max_element(count, count + 256) - count);
+  Camera cam;
+  if (!scenery_camera(cam, window)) return;
+  m_world_lists++;
+  for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
+  {
+    const scene::Instance &in = m_scene.instances[i];
+    if (int(in.window) != window) continue;
+    if (in.tag != 0)   /* (VC2 wide screen: our extras are the world's) */
+    {
+      if (in.tag != screen::EXTRA_ID) m_motion->mark_world(m_scene_more[i].object);
+      continue;
+    }
+    float t[3], p[3];
+    for (int k = 0; k < 3; k++) t[k] = in.scale != 1.f ? in.matrix[9 + k] * in.scale : in.matrix[9 + k];
+    to_world(cam, t, p);
+    const auto range = m_shape_models.equal_range(key(in.texture_points, in.texture_headers, in.model));
+    for (auto it = range.first; it != range.second && m_scene_tags[i] < 0; ++it) m_scene_tags[i] = w->find(it->second, {p[0], p[1], p[2]});
+    (m_scene_tags[i] >= 0 ? m_world_tagged : m_world_untagged)++;
+    if (m_scene_tags[i] >= 0) m_motion->mark_world(m_scene_more[i].object);   /* STEADY COCKPIT: never the car */
+  }
 }
 
 /* SUN indoors: where the camera rides inside. The game cuts each stage and route (0x502010,
@@ -4410,7 +4456,8 @@ void Model2Video::export_polygons(std::vector<GpuVertex> &out, float t) const
     for (int i = 0; i < count; i++) farthest = std::max(farthest, src[i].pz);
     if (poly->window == scene_window && farthest > COCKPIT)
       for (int i = 0; i < count; i++)
-        v[i].sun |= GpuVertex::SCENE | (poly->light == LIGHT_UNLIT ? GpuVertex::UNLIT : 0) | (poly->light > 255 ? int32_t(poly->light) << 12 : 0);
+        v[i].sun |= GpuVertex::SCENE | (poly->light == LIGHT_UNLIT ? GpuVertex::UNLIT : 0) | (poly->light > 255 ? int32_t(poly->light) << 12 : 0) |
+                    (m_motion->world(poly->object) ? GpuVertex::WORLD : 0);
     if (wide > 0)
     {
       /* a flat piece that goes exactly from one side of the board's screen to the other is a
