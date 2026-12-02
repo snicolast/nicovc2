@@ -9,6 +9,10 @@ void mem_write(uint32_t a, uint32_t v, int bytes);   /* the host's (i960_rt.h) *
 namespace vc2 {
 
 constexpr uint32_t STATE = 0x500038;                         /* low byte: the game's state, below */
+/* the stage: 0 FILE 1, 1 FILE 3, 2 FILE 2, 3 the final stage; 4 the title and 5 the attract's
+ * demonstration, 6 the ending (the staff roll and the players' rank, after the final stage) */
+constexpr uint32_t STAGE = 0x502010;
+constexpr uint32_t ENDING = 6;
 constexpr uint32_t PLAYING[2] = {0x502088, 0x50208c};        /* player 1, player 2: 0 not playing, 1 playing, 2 CONTINUE? */
 constexpr uint32_t P1_LIVES = 0x502090;                      /* a byte (tests: --hold 0x502090 4) */
 constexpr uint32_t LIVES[2] = {0x502090, 0x502094};          /* bytes: lives left, player 1 and 2 */
@@ -32,6 +36,9 @@ enum : uint32_t { USA = 0, JPN = 1, EXP = 2 };
  * 4-8 a stage. A game also goes through 0 and 1 for a few frames on its way to a stage */
 inline uint32_t state() { return mem_read(STATE, 4) & 0xff; }
 inline bool in_attract() { return state() <= 1; }
+/* The ending after the final stage: the game clears the players (nobody plays) and goes through
+ * states 0 and 1 and on, as the attract does, to show the staff roll and each player's rank */
+inline bool in_ending() { return mem_read(STAGE, 4) == ENDING; }
 inline bool in_stage() { const uint32_t s = state(); return s >= 4 && s <= 8; }
 inline bool playing(int player) { return mem_read(PLAYING[player], 4) != 0; }
 /* 0 not playing, 1 playing, 2 on its CONTINUE? count (where a credit and start is what it waits for) */
