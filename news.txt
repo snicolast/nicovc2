@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[13] 2026-12-02
+- The ending (staff roll and rank) no longer goes back to the menu
+
 [12] 2026-12-01
 - Fixed an enemy on the ship's bridge that could not be shot
 - Choose each player's keys in Options > Controls
