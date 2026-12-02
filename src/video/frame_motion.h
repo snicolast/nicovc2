@@ -82,6 +82,14 @@ struct FrameMotion
   /* WORLD MAP: this list's object `object` (counted from 0 as begin_object came) is a fixed piece
    * of the game's world (src/world/), known by its model and place: never the car */
   void mark_world(u32 object) { if (object < m_objects.size()) m_objects[object].world = true; }
+  /* SCENE DRAWN: an object as a whole, for a list followed with no polygon of it: how many faces
+   * its model has and their box in the model's space (least x, y, z, most x, y, z). With
+   * by_objects (set before a list is parsed), the objects weigh by their faces (or by what
+   * weigh() gives them before finish(): those of them that are seen) and are near where they
+   * were by their boxes' corners: turns(), scenery_axes() and finish() read no polygon */
+  void whole(u32 object, u32 faces, const float *box);
+  void weigh(u32 object, u32 weight) { if (object < m_objects.size()) m_objects[object].weight = weight; }
+  bool by_objects = false;
   bool world(u32 object) const { return object < m_objects.size() && m_objects[object].world; }
   int place_steady(const polygon &poly, float t, poly_vertex *out) const;
 
@@ -124,7 +132,8 @@ private:
   /* (steady: the place it is drawn at with STEADY COCKPIT, the average of this list's and the
    * previous one's; the same as axes and origin for all but the car the players ride in) */
   /* (world: a fixed piece of the game's world, mark_world) */
-  struct ObjectPlace { uint64_t what, shape, key; float axes[9]; poly_vertex origin; float fx, fy; bool placed; bool steady = false; float steady_axes[9] = {}; poly_vertex steady_origin{}; float moved[3] = {}; bool moved_known = false, shook = false; bool world = false; };
+  /* (faces, box: the object as a whole, whole(); weight: its faces, or weigh()'s) */
+  struct ObjectPlace { uint64_t what, shape, key; float axes[9]; poly_vertex origin; float fx, fy; bool placed; bool steady = false; float steady_axes[9] = {}; poly_vertex steady_origin{}; float moved[3] = {}; bool moved_known = false, shook = false; bool world = false; u32 faces = 0, weight = 0; float box[6] = {}; };
   std::vector<ObjectPlace> m_objects;
   std::unordered_map<uint64_t, ObjectPlace> m_prev_objects;
   /* each object's carrier (finish): the object it moves with when it has nothing of its own to follow, or -1 */

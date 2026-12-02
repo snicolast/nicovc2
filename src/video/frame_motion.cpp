@@ -7,6 +7,16 @@
 /* poly_vertex's parameters, named as model2_video.cpp names them */
 #define pz p[0]
 
+static void place_map(const float *axes, const Model2Video::poly_vertex &origin, float fx, float fy, float *map);
+static void after(const float *b, const float *a, float *out);
+
+void FrameMotion::whole(u32 object, u32 faces, const float *box)
+{
+  if (object >= m_objects.size()) return;
+  m_objects[object].faces = m_objects[object].weight = faces;
+  std::copy(box, box + 6, m_objects[object].box);
+}
+
 /* an object drawn again in this list (several enemies of one model) is told apart by how many
  * times it was drawn before; which copy of the previous list it follows is decided once the
  * list is complete (finish) */
@@ -166,8 +176,13 @@ void FrameMotion::finish(polygon *list, u32 count)
   m_carrier.assign(m_objects.size(), -1);
   /* (a bigger object than the one carried: two pictures of smoke over one car share a place) */
   std::vector<u32> polys(m_objects.size(), 0);
-  for (u32 i = 0; i < count; i++) if (list[i].object < polys.size()) polys[list[i].object]++;
-  for (const polygon &p : m_outside) if (p.object < polys.size()) polys[p.object]++;
+  if (by_objects)
+    for (size_t i = 0; i < m_objects.size(); i++) polys[i] = m_objects[i].weight;
+  else
+  {
+    for (u32 i = 0; i < count; i++) if (list[i].object < polys.size()) polys[list[i].object]++;
+    for (const polygon &p : m_outside) if (p.object < polys.size()) polys[p.object]++;
+  }
   for (size_t i = 0; i < m_objects.size(); i++)
   {
     const ObjectPlace &o = m_objects[i];
@@ -232,8 +247,11 @@ void FrameMotion::keep_previous(const polygon *list, u32 count)
 std::vector<double> FrameMotion::weights(const polygon *list, u32 count) const
 {
   std::vector<double> polys(m_objects.size(), 0.0);
-  for (u32 i = 0; i < count; i++)
-    if (list[i].object < polys.size()) polys[list[i].object] += 1.0;
+  if (by_objects)
+    for (size_t o = 0; o < polys.size(); o++) polys[o] = double(m_objects[o].weight);   /* (whole, weigh) */
+  else
+    for (u32 i = 0; i < count; i++)
+      if (list[i].object < polys.size()) polys[list[i].object] += 1.0;
   return polys;
 }
 
@@ -279,8 +297,15 @@ FrameMotion::Turns FrameMotion::turns(const polygon *list, u32 count) const
         turn[o][3 * i + j] = q[i] * p[j] + q[3 + i] * p[3 + j] + q[6 + i] * p[6 + j];
     known[o] = 1;
   }
+  /* (by_objects: with pieces of the world in the list (mark_world), the scenery itself, only they
+   * vote: by their faces, seen or not, the players' car all around the camera can weigh more than
+   * the street it shakes over. One of them alone will not do: a copy of a model taken for another
+   * copy of it in the previous list, as one leaves and another comes, seems to have turned) */
+  bool of_world = false;
+  for (size_t o = 0; by_objects && o < objects && !of_world; o++) of_world = known[o] && m_objects[o].world;
+  const auto votes = [&](size_t o) { return known[o] && (!of_world || m_objects[o].world); };
   std::vector<size_t> big;
-  for (size_t o = 0; o < objects; o++) if (known[o]) big.push_back(o);
+  for (size_t o = 0; o < objects; o++) if (votes(o)) big.push_back(o);
   std::sort(big.begin(), big.end(), [&](size_t a, size_t b) { return polys[a] > polys[b]; });
   if (big.size() > 24) big.resize(24);
   const auto agree = [&](const std::array<float, 9> &a, const float *b) {
@@ -296,7 +321,7 @@ FrameMotion::Turns FrameMotion::turns(const polygon *list, u32 count) const
   {
     double weight = 0.0;
     for (size_t o = 0; o < objects; o++)
-      if (known[o] && agree(turn[o], turn[c].data()) > loose) weight += polys[o];
+      if (votes(o) && agree(turn[o], turn[c].data()) > loose) weight += polys[o];
     if (weight > best) best = weight, chosen = c;
   }
   /* and of those, the one nearest to all the others: the scenery's objects all turn exactly as the
@@ -309,7 +334,7 @@ FrameMotion::Turns FrameMotion::turns(const polygon *list, u32 count) const
       if (agree(turn[c], turn[chosen].data()) <= loose) continue;
       double cost = 0.0;
       for (size_t o = 0; o < objects; o++)
-        if (known[o] && agree(turn[o], turn[chosen].data()) > loose) cost += polys[o] * double(3.f - agree(turn[o], turn[c].data()));
+        if (votes(o) && agree(turn[o], turn[chosen].data()) > loose) cost += polys[o] * double(3.f - agree(turn[o], turn[c].data()));
       if (cost < least) least = cost, std::copy(turn[c].begin(), turn[c].end(), camera);
     }
   }
@@ -321,7 +346,56 @@ FrameMotion::Turns FrameMotion::turns(const polygon *list, u32 count) const
    * part of their distance (one just in front of the camera throws its point far off). Decided
    * for the whole object: a door frame partly blended, partly where it is now, was seen split */
   std::vector<u32> seen(objects, 0), seen_near(objects, 0), off(objects, 0), off_near(objects, 0);
-  for (u32 i = 0; i < count; i++)
+  /* (by_objects: the same of the 8 corners of each object's box, where the object puts them now
+   * and where it, or else its carrier, put them in the previous list: between()'s `was`. Most of
+   * them are out of the window, where a turn of the camera moves a point many more pixels than in
+   * its middle, or behind the camera: each is told by the angle it moved as the camera sees it,
+   * what 80 pixels are in the middle of the window, and its distance by half at most. Or the
+   * box's middle alone is near: the corners of something long turning on itself, a helicopter's
+   * blades, go further than most of its polygons' do) */
+  for (size_t o = 0; by_objects && o < objects; o++)
+  {
+    const ObjectPlace &now = m_objects[o];
+    if (!now.placed || !now.faces || now.fx == 0.f || now.fy == 0.f) continue;
+    float here[12], was[12], back[12];
+    place_map(now.axes, now.origin, now.fx, now.fy, here);
+    /* (wfx, wfy: the lens `was` is through, the previous list's: another during a zoom) */
+    float wfx = 0.f, wfy = 0.f;
+    const auto b = m_prev_objects.find(now.key);
+    if (b != m_prev_objects.end() && b->second.placed)
+    {
+      wfx = b->second.fx, wfy = b->second.fy;
+      place_map(b->second.axes, b->second.origin, wfx, wfy, was);
+    }
+    else if (const int by = carrier(u32(o)); carried(by, back))
+    {
+      const ObjectPlace &with = m_prev_objects.find(m_objects[size_t(by)].key)->second;
+      wfx = with.fx, wfy = with.fy;
+      after(back, here, was);
+    }
+    else continue;
+    if (wfx == 0.f || wfy == 0.f) continue;
+    const float most = 80.f / std::max(std::fabs(now.fx), std::fabs(now.fy));
+    for (int corner = 0; corner < 9; corner++)
+    {
+      float m[3] = {now.box[corner & 1 ? 3 : 0], now.box[corner & 2 ? 4 : 1], now.box[corner & 4 ? 5 : 2]};
+      if (corner == 8) for (int k = 0; k < 3; k++) m[k] = 0.5f * (now.box[k] + now.box[3 + k]);   /* (its middle) */
+      float a[3], c[3];
+      for (int k = 0; k < 3; k++)
+      {
+        a[k] = was[4 * k] * m[0] + was[4 * k + 1] * m[1] + was[4 * k + 2] * m[2] + was[4 * k + 3];
+        c[k] = here[4 * k] * m[0] + here[4 * k + 1] * m[1] + here[4 * k + 2] * m[2] + here[4 * k + 3];
+      }
+      a[0] /= wfx, a[1] /= wfy, c[0] /= now.fx, c[1] /= now.fy;
+      const float la = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]), lc = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+      const float x[3] = {a[1] * c[2] - a[2] * c[1], a[2] * c[0] - a[0] * c[2], a[0] * c[1] - a[1] * c[0]};
+      const float turned = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]), along = a[0] * c[0] + a[1] * c[1] + a[2] * c[2];
+      const bool near = along > 0.f && turned < most * la * lc && std::fabs(la - lc) < 0.5f * std::max(la, lc);
+      if (corner < 8) seen[o]++, seen_near[o] += near;
+      else if (near) seen_near[o] = seen[o];
+    }
+  }
+  for (u32 i = 0; !by_objects && i < count; i++)
   {
     const polygon &poly = list[i];
     poly_vertex before[8];
@@ -362,8 +436,11 @@ bool FrameMotion::scenery_axes(const polygon *list, u32 count, float up[3], floa
 {
   const size_t objects = m_objects.size();
   std::vector<u32> polys(objects, 0);
-  for (u32 i = 0; i < count; i++)
-    if (list[i].object < objects) polys[list[i].object]++;
+  if (by_objects)
+    for (size_t o = 0; o < objects; o++) polys[o] = m_objects[o].weight;   /* (whole, weigh) */
+  else
+    for (u32 i = 0; i < count; i++)
+      if (list[i].object < objects) polys[list[i].object]++;
   struct Axes { float y[3], x[3]; u32 polys; };
   std::vector<Axes> all;
   for (size_t o = 0; o < objects; o++)

@@ -275,7 +275,7 @@ struct Model2Video
   /* draws the 3D layer over `bitmap` (WIDTH x HEIGHT, 0x00RRGGBB; 3D pixels replace it) */
   void rasterize();                      /* draws the parsed list once, into its own buffer */
   void render_polygons(u32 *bitmap);
-  u32 polygon_count() const { return m_raster->poly_list_index; }
+  u32 polygon_count() const { return m_raster->poly_list_index + m_scene_left; }
 
   /* The parsed list for a GPU renderer: triangles in the rasterizer's order (first drawn wins),
    * projected to screen coordinates, with everything draw_scanline_* needs per polygon. */
@@ -337,6 +337,13 @@ struct Model2Video
    * the wide screen's side scenery are judged from them (while both paths are there) */
   bool m_scene_draw = false;
   bool m_scene_listed = false;   /* the list just parsed has its objects' faces (m_scene_draw was on) */
+  /* SCENE DRAWN on its own: with the sides' scenery from the world map nothing of the new path
+   * reads the list's polygons (windows, HUD, the sides' judge, motion and sun go by the objects
+   * and their faces), so an object whose faces are known is not put through the board's path
+   * (geo_object_data). m_scene_left: the faces of those objects in this list (polygon_count) */
+  bool m_scene_only = false;
+  u32 m_scene_left = 0;
+  float depth_after(u32 first_face, u32 faces, const float *matrix, float depth) const;
   struct ScenePicture
   {
     std::vector<scene::GpuInstance> instances;
@@ -525,6 +532,11 @@ private:
   /* the scene's window (most polygons), and the HUD's with the boxes around its revolvers
    * (m_hud_texture; x0 y0 x1 y1, board pixels; -1: none) */
   void picture_windows(int &scene_window, int &hud_window, float box[2][4]) const;
+  /* SCENE DRAWN, the same from the list's objects and their faces: no polygon of the board's path */
+  int faces_window() const;
+  void hud_from_faces(int &hud_window, float box[2][4]) const;
+  bool face_placed(const scene::Instance &in, const float *m, const scene::GpuFace &face, float P[4][3]) const;
+  u32 faces_seen(const scene::Instance &in, const SceneMore &more) const;
   void scene_check(const scene::Instance &in, bool relit);
 public:
   void scene_report() const;

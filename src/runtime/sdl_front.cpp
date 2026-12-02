@@ -647,6 +647,8 @@ void SdlFront::game_options(VideoHost &v)
   v.video->m_close_cracks = scene_test == SCENE_USUAL;
   static const bool weld_off = getenv("VC2_WORLD_WELD_OFF") != nullptr;   /* (tests) */
   v.video->m_weld_world = rt_world_host && !weld_off;   /* SEAMS with the world's pieces joined once */
+  static const bool with_polygons = getenv("VC2_SCENE_POLYGONS") != nullptr;   /* (tests: the board's path's polygons made all the same) */
+  v.video->m_scene_only = rt_world_host && !with_polygons && !v.hud_dump;   /* (the HUD's dump reads the polygons' colours) */
   v.no_flash = !fe.settings.cur().shot_flash;     /* SHOT FLASH */
   v.video->m_sun.on = sun;                       /* SUN, for the lists from now on */
   v.video->m_steady_light = !fe.settings.running && !check.on;   /* STEADY LIGHT: PC EDITION's */
