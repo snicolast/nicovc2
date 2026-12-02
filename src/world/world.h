@@ -97,6 +97,7 @@ struct World
 {
   std::vector<Instance> instances;
   int keys = 0;                     /* keys 0 .. keys - 1 */
+  std::vector<std::vector<int>> lists;   /* each key's list as it was given: its instances in that order, each once */
   std::vector<std::pair<uint32_t, int>> by_model;   /* (model, instance), sorted: find() */
 
   /* The instance of `model` standing at `place` (its pose's t, within `near` on each axis), or -1:

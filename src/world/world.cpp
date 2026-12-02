@@ -124,6 +124,12 @@ World Builder::build(const BuildOptions &options) const
     }
     w.instances[size_t(it->second)].keys.push_back(e.key);
     w.keys = std::max(w.keys, e.key + 1);
+    if (e.key >= 0)
+    {
+      if (w.lists.size() <= size_t(e.key)) w.lists.resize(size_t(e.key) + 1);
+      std::vector<int> &list = w.lists[size_t(e.key)];
+      if (std::find(list.begin(), list.end(), it->second) == list.end()) list.push_back(it->second);
+    }
   }
   for (Instance &in : w.instances)
   {

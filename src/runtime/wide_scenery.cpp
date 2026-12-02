@@ -64,7 +64,9 @@
 float rt_wide_side = 0.f;
 bool rt_world_map = false;
 bool rt_world_known = false;
+bool rt_world_host = false;
 int rt_world_reach = 6;
+int rt_world_far = 0;
 const uint32_t *rt_polygon_rom = nullptr;
 size_t rt_polygon_words = 0;
 
@@ -131,9 +133,8 @@ bool has_next(uint32_t stage, uint32_t route, uint32_t stretch)
   return in_rom(r) && rd32(r + 4 * stretch) < LAST_STRETCH;
 }
 
-/* What 0x160a4 sends for a model, once the TGP has the object's matrix on its stack: the TGP
- * writes the camera's product of it into the geometrizer's list, then the model's words follow */
-void send_model(Ctx &c, uint32_t model)
+/* The TGP's matrix now written into the geometrizer's list (its "matrix write"): 0x160a4's way */
+void send_matrix(Ctx &c)
 {
   const uint32_t geo = c.r[G10], fifo = c.r[G11] + c.r[G12];
   wr32(geo + 0xb0, 0);
@@ -142,6 +143,14 @@ void send_model(Ctx &c, uint32_t model)
   wr32(geo + 0x1008, at + 0x30);
   wr32(fifo, at);
   rd32(fifo);
+}
+
+/* What 0x160a4 sends for a model, once the TGP has the object's matrix on its stack: the TGP
+ * writes the camera's product of it into the geometrizer's list, then the model's words follow */
+void send_model(Ctx &c, uint32_t model)
+{
+  const uint32_t geo = c.r[G10];
+  send_matrix(c);
   wr32(geo + 0x10, 0);
   uint32_t a = geo + c.r[G12];
   for (int k = 0; k < 4; k++)
@@ -238,11 +247,16 @@ struct Ride
   uint32_t stage = ~0u, route = ~0u;
   world::World map;
   std::vector<Entry> entry;   /* each instance's */
+  std::vector<uint8_t> prop;  /* each instance's: the game made a prop of it (rt_world_props) */
 };
 Ride ride;
 
-/* An entry as a placement: turned about the up axis by the high half of word 1; one turned
- * otherwise (few) as the sphere around its model */
+/* An entry as a placement. 0x1d6b8 moves the TGP's matrix to its place and turns it about z by
+ * word 2, about the up axis (y) by the high half of word 1 and about x by its low half, a whole
+ * turn 0x10000 (checked against the matrices of a ride's own scenery, all the routes):
+ *   about x: y' = y cos + z sin, z' = -y sin + z cos
+ *   about y: x' = x cos - z sin, z' = x sin + z cos
+ *   about z: x' = x cos + y sin, y' = -x sin + y cos */
 world::Placement placement(const Entry &e, world::Box &box)
 {
   world::Placement p;
@@ -254,19 +268,22 @@ world::Placement placement(const Entry &e, world::Box &box)
   const uint32_t oba = rd32(MODELS_ROM + 16 * e.w[0] + 12);   /* (the ROM's: the RAM's copy is not there yet at a stage's start) */
   if (!(oba & 0x00800000)) return p;                                   /* (polygon RAM: none in the lists) */
   box = world::model2_box(rt_polygon_rom, rt_polygon_words, oba & 0x7fffff);
-  const world::Vec3 t{float(as_f(e.w[3])), float(as_f(e.w[4])), float(as_f(e.w[5]))};
-  if ((e.w[1] & 0xffff) || e.w[2])
-  {
-    float r = 0.f;
-    for (int i = 0; i < 8 && !box.empty(); i++)
+  const auto turn = [](uint32_t angle, double &c, double &s) { const double a = (angle & 0xffff) * (2.0 * PI / 65536.0); c = std::cos(a), s = std::sin(a); };
+  double cx, sx, cy, sy, cz, sz;
+  turn(e.w[1], cx, sx), turn(e.w[1] >> 16, cy, sy), turn(e.w[2], cz, sz);
+  const double rx[3][3] = {{1, 0, 0}, {0, cx, sx}, {0, -sx, cx}}, ry[3][3] = {{cy, 0, -sy}, {0, 1, 0}, {sy, 0, cy}}, rz[3][3] = {{cz, sz, 0}, {-sz, cz, 0}, {0, 0, 1}};
+  double zy[3][3] = {};
+  for (int i = 0; i < 3; i++)
+    for (int j = 0; j < 3; j++)
+      for (int k = 0; k < 3; k++) zy[i][j] += rz[i][k] * ry[k][j];
+  for (int i = 0; i < 3; i++)
+    for (int j = 0; j < 3; j++)
     {
-      const world::Vec3 c = box.corner(i);
-      r = std::max(r, std::sqrt(c.x * c.x + c.y * c.y + c.z * c.z));
+      double v = 0;
+      for (int k = 0; k < 3; k++) v += zy[i][k] * rx[k][j];
+      p.pose.r[i][j] = float(v);
     }
-    if (!box.empty()) box = world::Box(), box.add({-r, -r, -r}), box.add({r, r, r});
-    p.pose = world::Pose::at(t);
-  }
-  else p.pose = world::Pose::at(t, float((e.w[1] >> 16) * (2.0 * PI / 65536.0)));
+  p.pose.t = {float(as_f(e.w[3])), float(as_f(e.w[4])), float(as_f(e.w[5]))};
   return p;
 }
 
@@ -292,6 +309,7 @@ void build_ride(uint32_t stage, uint32_t route)
   for (const world::Instance &in : ride.map.instances)
     for (const auto &t : tagged)
       if (t.first == in.place.tag) { ride.entry.push_back(t.second); break; }
+  ride.prop.assign(ride.map.instances.size(), 0);
 }
 
 /* The entries the world adds at this stretch, seen by the camera of the RAM */
@@ -319,6 +337,10 @@ std::vector<Entry> world_extras(uint32_t stage, uint32_t route, uint32_t stretch
 }  // namespace
 
 /* WORLD MAP: see i960_rt.h */
+const std::vector<uint8_t> *rt_world_props() { return &ride.prop; }
+int rt_world_near() { return neighbours(); }
+int rt_world_side_reach() { return rt_world_far > 0 ? rt_world_far : neighbours(); }
+
 const world::World *rt_world_now()
 {
   const uint32_t stage = rd32(STAGE), route = rd32(ROUTE);
@@ -387,6 +409,18 @@ void rt_wide_scenery(Ctx &c)
   static std::vector<Entry> last_own;                                  /* the game's list the frame before */
   const std::vector<Entry> mine = entries(own);
   std::vector<Entry> extra;
+  if (rt_world_host && rt_world_map)   /* WORLD MAP drawn by the renderer: none sent, only where they would begin */
+  {
+    if (stage != ride.stage || route != ride.route) build_ride(stage, route);
+    for (size_t i = 0; i < ride.entry.size(); i++)
+      if (ride.map.instances[i].distance(int(stretch)) <= rt_world_side_reach()) extra.push_back(ride.entry[i]);
+    find_prop_entries(stage, route, stretch, extra);
+    for (size_t i = 0; i < ride.entry.size() && i < ride.prop.size(); i++) ride.prop[i] = prop_entries.count(entry_id(ride.entry[i])) != 0;
+    last_own = mine;
+    send_matrix(c);   /* the TGP's matrix now: the camera's, the world into its space */
+    wr32(c.r[G10], screen::WORLD_SIDE | (stretch & screen::WORLD_SIDE_KEY));
+    return;
+  }
   if (rt_world_map) extra = world_extras(stage, route, stretch);       /* WORLD MAP */
   else
     for (uint32_t l : lists)

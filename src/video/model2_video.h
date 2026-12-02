@@ -453,7 +453,10 @@ private:
    * wide_scenery.cpp), each piece at a place of the program ROM's table (0x63374): one with no
    * turn of its own has the camera's matrix times its move, so its matrix and its place give the
    * camera, its shake too. False with no two pieces agreeing on one (the RAM's camera then) */
-  bool scenery_camera(Camera &out, int window = -1) const;   /* (window: the scene's; -1 m_sun_window) */
+  /* (window: the scene's, -1 m_sun_window; of_stretch: the list's stretch of the ride, -1 the work
+   * RAM's now; matrix: the camera's as the board has an object's, 12 floats; turned: from the
+   * pieces with a turn of their own too, turned back) */
+  bool scenery_camera(Camera &out, int window = -1) const;
   static constexpr uint32_t SCENERY_LISTS = 0x63374;   /* [stage][route][stretch] (program ROM) */
   static constexpr size_t MODELS = 0x4c8000;           /* the models' table in the data ROM (the game copies it to 0x200000) */
   static constexpr uint32_t LAST_MODEL = 0xbb2;
@@ -512,6 +515,7 @@ private:
   std::vector<GoneObject> m_objects_gone;
   void fade_objects();
   void scene_faces_for(const scene::Instance &in, SceneMore &more);
+  scene::Instance &scene_instance(geo_state &geo, u32 command, u32 tpa, u32 tha, u32 oba, u32 links, const float *matrix, float scale, float lod, u32 tag);
   /* the scene's window (most polygons), and the HUD's with the boxes around its revolvers
    * (m_hud_texture; x0 y0 x1 y1, board pixels; -1: none) */
   void picture_windows(int &scene_window, int &hud_window, float box[2][4]) const;
@@ -523,6 +527,32 @@ private:
   std::vector<int> m_scene_tags;
   std::unordered_multimap<uint64_t, uint32_t> m_shape_models;   /* an object's (tpa, tha, oba): the models with it (the models' table) */
   void tag_scene();
+  void add_world_side(geo_state &geo, int stretch);
+  Camera m_side_cam;                 /* the camera add_world_side found, for the list m_side_cam_list (m_extra_list's count) and window */
+  uint32_t m_side_cam_list = ~0u;
+  int m_side_cam_window = -1;
+  /* the pieces add_world_side put in this list where the camera sees them, judged once the list is
+   * whole (judge_world_side): its scene instance, which of the world's it is, and whether the
+   * game's own list had it in the list before (its stretch ended) */
+  struct WorldSide { size_t instance; int piece; bool was_own, beside; };
+  std::vector<WorldSide> m_world_sides;
+  void judge_world_side();
+  /* the stretch of the last list add_world_side was called in (m_side_stretch_list: m_extra_list's
+   * count), of which stage and route (m_dressing's), and the one of the time before when that was
+   * another of the same ride: what the game's own list had then */
+  uint32_t m_side_ride = ~0u;
+  int m_side_stretch = -1, m_side_before = -1;
+  uint32_t m_side_stretch_list = ~0u;
+  /* a piece's number in the maps the side scenery is followed by (m_extra_shown and the others):
+   * apart from the ones the game sends itself (screen::EXTRA_ID) */
+  static constexpr uint32_t WORLD_PIECE = 0x40000000;
+public:
+  /* WORLD MAP drawn by the renderer: for each of m_world's instances, not 0 when the game made a
+   * prop of it (rt_world_props), and how many stretches away a piece may be (rt_world_reach) */
+  const std::vector<uint8_t> *m_world_props = nullptr;
+  int m_world_reach = 1, m_world_near = 1;
+  uint64_t m_world_side = 0, m_world_side_cast = 0, m_world_side_out = 0, m_world_side_whole = 0;   /* pieces added, for their shadow only; pieces judged out, drawn whole (tests) */
+private:
   static void to_world(const Camera &cam, const float *c, float *w);
   static void to_camera(const Camera &cam, const float *w, float *c);
   /* SUN shadows: every polygon of the list lit by the sun that casts a shadow (neither

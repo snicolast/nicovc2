@@ -6,6 +6,7 @@
  * single-precision values computed in double and stored back as float.
  * Memory goes through mem_read / mem_write, which the host provides. */
 #pragma once
+#include <vector>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -90,6 +91,18 @@ namespace world { struct World; }
 /* the world of the stage and route the work RAM has now (built again when they change), or null
  * (not in a stage); the video's too, in a replay (the ROM's lists, the RAM's stage) */
 const world::World *rt_world_now();
+/* WORLD MAP drawn by the renderer (SCENE DRAWN): rt_wide_scenery sends no extra scenery, only
+ * screen::WORLD_SIDE where it would begin; the renderer adds the world's pieces there itself */
+extern bool rt_world_host;
+/* for each instance of rt_world_now()'s world, not 0: the game made a prop of it in this ride (it
+ * shows it itself, or not, shot down), so it is not the scenery's to draw */
+const std::vector<uint8_t> *rt_world_props();
+/* how many stretches away a piece the renderer adds may be: as the usual wide picture's extra
+ * scenery, the stretches next to this one (rt_world_near: 1, or 2 for a very wide picture);
+ * rt_world_far, when not 0, instead (tests: VC2_WORLD_FAR) */
+extern int rt_world_far;
+int rt_world_near();
+int rt_world_side_reach();
 extern const uint32_t *rt_polygon_rom;
 extern size_t rt_polygon_words;
 void rt_wide_scenery(Ctx &c);

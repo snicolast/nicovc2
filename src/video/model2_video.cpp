@@ -13,6 +13,7 @@
  * Everything between the "MAME code" markers is otherwise unchanged. */
 #include "model2_video.h"
 #include "../world/world.h"
+#include "../world/view.h"
 #include "frame_motion.h"
 #include <algorithm>
 #include <bit>
@@ -1968,6 +1969,8 @@ const u32 *Model2Video::geo_nop(geo_state &geo, u32 opcode, const u32 *input)
 		raster->reverse = k.reverse; raster->cur_window = k.window; std::copy(k.matrix, k.matrix + 12, geo.matrix);
 		geo.focus = k.focus; geo.light = k.light; geo.lod = k.lod; geo.mode = k.mode;
 	}
+	else if ((opcode & 0xfffff & ~screen::WORLD_SIDE_KEY) == screen::WORLD_SIDE && !m_side_scenery)
+		add_world_side(geo, int(opcode & screen::WORLD_SIDE_KEY));   /* WORLD MAP: the sides' scenery is ours to add */
 
 	/* push the opcode to the 3d rasterizer */
 	model2_3d_push(raster, opcode >> 23);
@@ -2014,6 +2017,38 @@ static bool helicopter_part(u32 oba)
 	}
 }
 
+/* SCENE: an object as an instance of the list being parsed, with the geometrizer as it is now
+ * (light, lens, texture parameters, window): the game's own (geo_object_data), or one of the
+ * world's that we add (add_world_side) */
+scene::Instance &Model2Video::scene_instance(geo_state &geo, u32 command, u32 tpa, u32 tha, u32 oba, u32 links, const float *matrix, float scale, float lod, u32 tag)
+{
+	raster_state *raster = geo.raster;
+	scene::Setup now;
+	for (int i = 0; i < 32; i++)
+	{
+		const texture_parameter &tp = geo.texture_parameters[i];
+		now.shade[i].diffuse = tp.diffuse, now.shade[i].ambient = tp.ambient, now.shade[i].specular_control = tp.specular_control, now.shade[i].specular_scale = tp.specular_scale;
+		now.lod[i] = geo.coef_table[i];
+	}
+	if (m_scene.setups.empty() || std::memcmp(&m_scene.setups.back(), &now, sizeof now) != 0) m_scene.setups.push_back(now);
+	scene::Instance &in = m_scene.instances.emplace_back();
+	in.model = oba, in.links = links, in.texture_points = tpa, in.texture_headers = tha, in.command = command;
+	std::copy(matrix, matrix + 12, in.matrix);
+	in.scale = scale;
+	in.light[0] = geo.light.x, in.light[1] = geo.light.y, in.light[2] = geo.light.pz;
+	in.focus[0] = geo.focus.x, in.focus[1] = geo.focus.y;
+	in.lod = lod;
+	in.setup = u32(m_scene.setups.size() - 1);
+	in.mode = u8(geo.mode & 3), in.window = u8(raster->cur_window), in.center = u8(raster->center_sel), in.reverse = raster->reverse != 0;
+	in.depth_adjust = raster->z_adjust;
+	in.depth_before = raster->polygon_z;
+	in.tag = tag;
+	in.first_polygon = raster->poly_list_index;
+	SceneMore &more = m_scene_more.emplace_back();
+	if (m_scene_draw) scene_faces_for(in, more);
+	return in;
+}
+
 /* Command 01: Object Data */
 const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *input)
 {
@@ -2041,31 +2076,8 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 
 	/* SCENE: the object as the game gave it, before the board's path makes its polygons */
 	const size_t scene_at = m_scene.instances.size();
-	{
-		scene::Setup now;
-		for (int i = 0; i < 32; i++)
-		{
-			const texture_parameter &tp = geo.texture_parameters[i];
-			now.shade[i].diffuse = tp.diffuse, now.shade[i].ambient = tp.ambient, now.shade[i].specular_control = tp.specular_control, now.shade[i].specular_scale = tp.specular_scale;
-			now.lod[i] = geo.coef_table[i];
-		}
-		if (m_scene.setups.empty() || std::memcmp(&m_scene.setups.back(), &now, sizeof now) != 0) m_scene.setups.push_back(now);
-		scene::Instance &in = m_scene.instances.emplace_back();
-		in.model = oba, in.links = obc ? obc : 0xfffff, in.texture_points = tpa, in.texture_headers = tha, in.command = opcode >> 23;
-		std::copy(pulled ? game_matrix : geo.matrix, (pulled ? game_matrix : geo.matrix) + 12, in.matrix);
-		in.scale = pulled ? m_heli_pull : 1.f;
-		in.light[0] = geo.light.x, in.light[1] = geo.light.y, in.light[2] = geo.light.pz;
-		in.focus[0] = geo.focus.x, in.focus[1] = geo.focus.y;
-		in.lod = game_lod;
-		in.setup = u32(m_scene.setups.size() - 1);
-		in.mode = u8(geo.mode & 3), in.window = u8(raster->cur_window), in.center = u8(raster->center_sel), in.reverse = raster->reverse != 0;
-		in.depth_adjust = raster->z_adjust;
-		in.depth_before = raster->polygon_z;
-		in.tag = m_side_scenery ? (m_extra_id ? m_extra_id : screen::EXTRA_ID) : 0;
-		in.first_polygon = raster->poly_list_index;
-		SceneMore &more = m_scene_more.emplace_back();
-		if (m_scene_draw) scene_faces_for(in, more);
-	}
+	scene_instance(geo, opcode >> 23, tpa, tha, oba, obc ? obc : 0xfffff, pulled ? game_matrix : geo.matrix, pulled ? m_heli_pull : 1.f, game_lod,
+	               m_side_scenery ? (m_extra_id ? m_extra_id : screen::EXTRA_ID) : 0);
 	if (m_scene_check.on) m_scene_check.words.clear(), m_push_log = &m_scene_check.words;
 
 	/* push the initial set of data to the 3d rasterizer */
@@ -3178,6 +3190,7 @@ void Model2Video::geo_parse()
 	m_extra_list++;
 	m_extra_judged.clear();
 	m_extra_saved.clear();
+	m_world_sides.clear();
 	for (auto i = m_extra_refused.begin(); i != m_extra_refused.end();)
 		i = m_extra_list - i->second > EXTRA_FORGOTTEN ? m_extra_refused.erase(i) : std::next(i);
 	m_dressing = 0;
@@ -3236,6 +3249,7 @@ void Model2Video::geo_parse()
 		c.lists++, c.most = std::max<uint64_t>(c.most, m_scene.instances.size()), c.loose += m_scene.loose_polygons, c.setups += m_scene.setups.size();
 	}
 	if (!m_extra_judged.empty()) judge_aside();   /* VC2 wide screen */
+	if (!m_world_sides.empty()) judge_world_side();   /* (the pieces of the WORLD MAP we added) */
 	tag_scene();   /* WORLD MAP */
 	m_motion->steady_cockpit = m_steady_cockpit;   /* STEADY COCKPIT */
 	m_motion->finish(m_raster->poly_list, m_raster->poly_list_index);   /* MOTION SMOOTH */
@@ -3394,6 +3408,425 @@ bool Model2Video::scenery_camera(Camera &out, int window) const
   return out.ok;
 }
 
+/* WORLD MAP drawn by the renderer (SCENE DRAWN; screen::WORLD_SIDE, `stretch`: the one the game's
+ * own list is of). The game has just sent its own scenery; here the wide screen's sides get the
+ * rest of the world: each piece within m_world_reach stretches that the camera sees, but those
+ * the game made props of. None of them
+ * goes through the board's path: each is an instance of this list, the camera's matrix times its
+ * place in the world, with the geometrizer as the game's own scenery left it. What of each the
+ * picture shows is settled once the list is whole (judge_world_side): on the 4:3 screen the
+ * picture is the game's */
+void Model2Video::add_world_side(geo_state &geo, int stretch)
+{
+  raster_state *raster = geo.raster;
+  const world::World *w = m_world;
+  if (!w || w->instances.empty() || !m_scene_draw || m_wide <= 0 || !m_data_rom) return;
+  const int window = raster->cur_window;
+  if (size_t(window) >= m_scene.windows.size() || geo.focus.x == 0.f || geo.focus.y == 0.f) return;
+  /* the camera: the matrix the game's TGP had as it sent its scenery, written into the list just
+   * before the mark (rt_wide_scenery): the world into the camera's space, exactly as the game's
+   * own objects were placed with it */
+  float m[12];
+  std::copy(geo.matrix, geo.matrix + 12, m);
+  Camera cam;
+  std::copy(m, m + 9, cam.axis);
+  for (int j = 0; j < 3; j++) cam.eye[j] = -(m[3 * j] * m[9] + m[3 * j + 1] * m[10] + m[3 * j + 2] * m[11]);
+  cam.ok = std::isfinite(cam.eye[0]) && std::isfinite(cam.eye[1]) && std::isfinite(cam.eye[2]);
+  if (!cam.ok) return;
+  m_side_cam = cam, m_side_cam_list = m_extra_list, m_side_cam_window = window;   /* (tag_scene) */
+  world::Camera view;
+  for (int i = 0; i < 3; i++)
+  {
+    for (int j = 0; j < 3; j++) view.to_camera.r[i][j] = m[3 * j + i];
+    (i == 0 ? view.to_camera.t.x : i == 1 ? view.to_camera.t.y : view.to_camera.t.z) = m[9 + i];
+  }
+  {   /* how wide its window sees (widened for the sides already), and a little more: a piece
+       * coming into sight has its place of the list before to move from (MOTION SMOOTH) */
+    constexpr float MARGIN = 1.15f;
+    const scene::Window &win = m_scene.windows[window];
+    const int16_t *c = win.center[raster->center_sel & 3];
+    view.tan_x = MARGIN * float(std::max(c[0] - win.viewport[0], win.viewport[2] - c[0])) / std::fabs(geo.focus.x);
+    view.tan_y = MARGIN * float(std::max(c[1] - win.viewport[1], win.viewport[3] - c[1])) / std::fabs(geo.focus.y);
+  }
+  const bool world_light = std::fabs(geo.light.x - 0.5774f) < 0.01f && std::fabs(geo.light.y + 0.5774f) < 0.01f && std::fabs(geo.light.pz - 0.5774f) < 0.01f;
+  const bool flash = m_steady_light && !world_light && (geo.light.x != 0.f || geo.light.y != 0.f || geo.light.pz != 0.f);
+  const bool sun = m_sun_ready && (world_light || flash);
+  if (m_side_stretch_list != m_extra_list)   /* what the game's own list had the last time, when that was another stretch's */
+  {
+    const uint32_t ride = m_dressing ? (m_dressing - 1) >> 16 : ~0u;   /* (the stage and the route) */
+    m_side_before = m_side_ride == ride && m_side_stretch != stretch ? m_side_stretch : -1;
+    m_side_ride = ride, m_side_stretch = stretch, m_side_stretch_list = m_extra_list;
+  }
+  /* all of them, another dressing of what the game's list has too (such a one may have the wider
+   * piece for the sides, and what of it would show on the 4:3 screen is judged), in the order the
+   * usual wide picture's extra scenery comes in: the lists of the stretches before and after, the
+   * nearest first, each in its own order. The board sorts by depth and, in one depth, by that
+   * order; a piece that two of those lists have comes twice there, so its place is the last one
+   * (two dressings of one wall, FILE 3's corridor: the one both lists have is the one in front) */
+  std::vector<int> order;
+  std::vector<size_t> last(w->instances.size(), 0);
+  {
+    const auto take = [&](int key) {
+      if (key < 0 || size_t(key) >= w->lists.size()) return;
+      for (int i : w->lists[size_t(key)])
+        if (size_t(i) < last.size()) last[size_t(i)] = order.size(), order.push_back(i);
+    };
+    for (int d = 1; d <= m_world_reach; d++) take(stretch - d), take(stretch + d);
+  }
+  /* the sort depth the board would be left with after each piece's last polygon: the next one's
+   * polygons "as the polygon before" take it (scene::Instance::depth_before) */
+  float depth = raster->polygon_z;
+  for (size_t at_order = 0; at_order < order.size(); at_order++)
+  {
+    const int i = order[at_order];
+    const world::Instance &piece = w->instances[size_t(i)];
+    if (piece.at(stretch)) continue;   /* the game's own list has it */
+    if (m_world_props && size_t(i) < m_world_props->size() && (*m_world_props)[size_t(i)]) continue;
+    const world::Placement &place = piece.place;
+    const size_t at = MODELS + 16 * size_t(place.model);
+    if (place.model > LAST_MODEL || at + 16 > m_data_rom_size) continue;
+    u32 words[4];
+    std::memcpy(words, m_data_rom + at, 16);
+    float to[12];
+    {
+      const float t[3] = {place.pose.t.x, place.pose.t.y, place.pose.t.z};
+      for (int k = 0; k < 3; k++)
+      {
+        for (int c = 0; c < 3; c++) to[3 * c + k] = m[k] * place.pose.r[0][c] + m[3 + k] * place.pose.r[1][c] + m[6 + k] * place.pose.r[2][c];
+        to[9 + k] = m[9 + k] + m[k] * t[0] + m[3 + k] * t[1] + m[6 + k] * t[2];
+      }
+    }
+    const float depth_before = depth;
+    {
+      scene::Instance probe;
+      probe.model = words[3], probe.texture_points = words[1], probe.texture_headers = words[2], probe.links = 0xfffff;
+      SceneMore look;
+      scene_faces_for(probe, look);
+      for (u32 f = look.faces; f-- > 0;)
+      {
+        const scene::GpuFace &face = m_gpu_faces[look.first_face + f];
+        const int from = (face.attr >> 10) & 3;
+        if (from == 0) continue;   /* (as the polygon before) */
+        depth = 1e10f;
+        if (from == 3) break;
+        float lo = 1e30f, hi = -1e30f;
+        for (int j = 0; j < (face.attr & 1 ? 4 : 3); j++)
+        {
+          float z = (face.corner[j][0] * to[2]) + (face.corner[j][1] * to[5]) + (face.corner[j][2] * to[8]) + to[11];
+          uint32_t bits;
+          std::memcpy(&bits, &z, 4);
+          bits &= ~0xffu;   /* (the rasterizer gets 24 bits of it) */
+          std::memcpy(&z, &bits, 4);
+          lo = std::min(lo, z), hi = std::max(hi, z);
+        }
+        depth = from == 1 ? lo : hi;
+        break;
+      }
+    }
+    if (last[size_t(i)] != at_order) continue;   /* (it comes again) */
+    /* as keep_if_aside begins: one refused or dressed out stays out, but one the game's own list
+     * has just had */
+    const u32 key = WORLD_PIECE | u32(i + 1);
+    /* (near: of a stretch next to this one, as the usual wide picture's extra scenery; only such
+     * a one is left behind by the game's list) */
+    const bool near = piece.distance(stretch) <= m_world_near;
+    const bool was_own = near && m_side_before >= 0 && piece.at(m_side_before);
+    if (was_own) m_extra_refused.erase(key);
+    else if (const auto r = m_extra_refused.find(key); r != m_extra_refused.end())
+    {
+      r->second = m_extra_list;
+      m_world_side_out++;
+      continue;
+    }
+    if (!was_own && m_dressing && m_extra_dressed_out.count(key)) { m_world_side_out++; continue; }
+    /* SUN shadows: one the game's own list had and left behind goes on casting, out of the
+     * camera's sight too (keep_casters_aside: the ground went from shade to sun at once as a
+     * stretch ended); not one of a stretch to come or of another room at the same place, which
+     * would shade what it never does in the game. Those in sight: judge_world_side. */
+    const bool seen = view.sees(piece.box);
+    if (!seen)
+    {
+      const auto behind = m_left_behind.find(key);
+      const bool left = near && (was_own || (behind != m_left_behind.end() && m_extra_list - behind->second <= LEFT_BEHIND_GONE));
+      if (left) m_left_behind[key] = m_extra_list;
+      if (!(left && sun && m_keep_casters)) continue;
+    }
+    scene_instance(geo, 1, words[1], words[2], words[3], 0xfffff, to, 1.f, geo.lod, screen::EXTRA_ID | (u32(i + 1) & screen::EXTRA_ID_MASK)).depth_before = depth_before;
+    SceneMore &more = m_scene_more.back();
+    more.aside = seen ? SceneMore::WHOLE : SceneMore::LEFT_OUT;
+    more.casts = sun;
+    if (flash) more.flash[0] = geo.light.x, more.flash[1] = geo.light.y, more.flash[2] = geo.light.pz, more.flash[3] = 1.f;
+    m_motion->begin_object(uint64_t(words[3]) << 24 ^ uint64_t(words[2]) << 4 ^ words[1], words[3], true, to, geo.focus);   /* MOTION SMOOTH */
+    more.object = m_motion->object();
+    m_motion->mark_world(more.object);
+    if (seen) m_world_sides.push_back({m_scene_more.size() - 1, i, was_own, near});
+    else m_world_side_cast++;
+  }
+}
+
+/* WORLD MAP drawn by the renderer: the pieces add_world_side put in this list, judged with the
+ * list whole as the usual path judges the scenery the game sends for the sides (keep_if_aside,
+ * judge_aside, keep_casters_aside: the same rules and the same memory of them, m_extra_shown and
+ * the others), but from the pieces' faces, placed here for it: none of them went through the
+ * board's path. What hides them on the 4:3 screen is still the game's own polygons */
+void Model2Video::judge_world_side()
+{
+  constexpr float WAS_OWN_REACH = 48.f, TWIN_DEPTH = 0.005f;
+  constexpr int CELL = 16, GRID = 48, SKY_SEEN = 6;
+  raster_state *raster = m_raster.get();
+  struct Flat { float x[8], y[8], iz[8]; int k; float x0, x1, y0, y1; };
+  const auto bounds = [](Flat &f) {
+    f.x0 = f.y0 = 1e30f, f.x1 = f.y1 = -1e30f;
+    for (int k = 0; k < f.k; k++) f.x0 = std::min(f.x0, f.x[k]), f.x1 = std::max(f.x1, f.x[k]), f.y0 = std::min(f.y0, f.y[k]), f.y1 = std::max(f.y1, f.y[k]);
+  };
+  const auto depth_at = [](const Flat &f, float x, float y) {
+    if (x < f.x0 || x > f.x1 || y < f.y0 || y > f.y1) return -1.f;
+    for (int k = 1; k + 1 < f.k; k++)
+    {
+      const float ax = f.x[0], ay = f.y[0], bx = f.x[k], by = f.y[k], cx = f.x[k + 1], cy = f.y[k + 1];
+      const float d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (std::fabs(d) < 1e-9f) continue;
+      const float a = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d, b = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d, c = 1.f - a - b;
+      if (a >= 0.f && b >= 0.f && c >= 0.f) return a * f.iz[0] + b * f.iz[k] + c * f.iz[k + 1];
+    }
+    return -1.f;
+  };
+  /* a piece's faces on the screen as the board would have them: the ones it draws (not a link
+   * only, not seen from behind, not too far), cut by its window's four sides */
+  std::vector<Flat> flats;
+  const auto place = [&](const scene::Instance &in, const SceneMore &more) {
+    flats.clear();
+    const scene::Window &w = m_scene.windows[in.window];
+    const int16_t *c = w.center[in.center & 3];
+    const float planes[4][3] = {{1.f, 0.f, float(c[0] - w.viewport[0])}, {-1.f, 0.f, float(w.viewport[2] - c[0])}, {0.f, -1.f, float(w.viewport[3] - c[1])}, {0.f, 1.f, float(c[1] - w.viewport[1])}};
+    const float cx = float(c[0]), cy = float(HEIGHT - c[1] + m_crtc_yoffset);
+    const float *m = in.matrix;
+    for (u32 fi = 0; fi < more.faces; fi++)
+    {
+      const scene::GpuFace &face = m_gpu_faces[more.first_face + fi];
+      if (((face.attr >> 8) & 3) == 0) continue;   /* (those of a texture kind never drawn count too, as the board's path has them) */
+      int n = face.attr & 1 ? 4 : 3;
+      float P[4][3], S[8][3], T[8][3];
+      float min_z = 1e30f, max_z = -1e30f;
+      for (int j = 0; j < n; j++)
+      {
+        for (int k = 0; k < 3; k++) P[j][k] = face.corner[j][0] * m[k] + face.corner[j][1] * m[3 + k] + face.corner[j][2] * m[6 + k] + m[9 + k];
+        S[j][0] = P[j][0] * in.focus[0], S[j][1] = P[j][1] * in.focus[1], S[j][2] = P[j][2];
+        min_z = std::min(min_z, P[j][2]), max_z = std::max(max_z, P[j][2]);
+      }
+      if (max_z < 0.f) continue;
+      if (raster->master_z_clip != 0xff && min_z > 0.f)
+        if (const float inv = 1.f / min_z; inv >= float(raster->master_z_clip) + 1.f && inv < 2147483648.f) continue;
+      if (((face.attr >> 17) & 1) == 0)   /* one-sided */
+      {
+        float nx, ny, nz;
+        if (in.mode & 2)
+        {
+          const float a[3] = {P[0][0] - P[1][0], P[0][1] - P[1][1], P[0][2] - P[1][2]}, b[3] = {P[2][0] - P[1][0], P[2][1] - P[1][1], P[2][2] - P[1][2]};
+          nx = a[1] * b[2] - a[2] * b[1], ny = a[2] * b[0] - a[0] * b[2], nz = a[0] * b[1] - a[1] * b[0];
+        }
+        else
+        {
+          nx = face.normal[0] * m[0] + face.normal[1] * m[3] + face.normal[2] * m[6];
+          ny = face.normal[0] * m[1] + face.normal[1] * m[4] + face.normal[2] * m[7];
+          nz = face.normal[0] * m[2] + face.normal[1] * m[5] + face.normal[2] * m[8];
+        }
+        if (!(nx * P[2][0] + ny * P[2][1] + nz * P[2][2] >= 0.f)) continue;
+      }
+      for (int side = 0; side < 4 && n > 2; side++)
+      {
+        const float *pl = planes[side];
+        int out = 0;
+        for (int j = 0; j < n && out < 8; j++)
+        {
+          const float *a = S[j], *b = S[(j + 1) % n];
+          const float da = a[0] * pl[0] + a[1] * pl[1] + a[2] * pl[2], db = b[0] * pl[0] + b[1] * pl[1] + b[2] * pl[2];
+          if (da >= 0.f) std::copy(a, a + 3, T[out++]);
+          if ((da >= 0.f) != (db >= 0.f) && out < 8)
+          {
+            const float s = da / (da - db);
+            for (int k = 0; k < 3; k++) T[out][k] = a[k] + (b[k] - a[k]) * s;
+            out++;
+          }
+        }
+        n = out;
+        std::memcpy(S, T, sizeof(float) * 3 * size_t(n));
+      }
+      if (n < 3) continue;
+      Flat &f = flats.emplace_back();
+      f.k = n;
+      for (int j = 0; j < n; j++)
+      {
+        const float depth = std::max(S[j][2], 1e-6f);
+        f.x[j] = cx + S[j][0] / depth, f.y[j] = cy - S[j][1] / depth, f.iz[j] = 1.f / depth;
+      }
+      bounds(f);
+    }
+  };
+  /* the game's polygons on the 4:3 screen that hide what is behind them (not checkered ones such
+   * as glass), by the CELL x CELL squares of it they cover */
+  float left = 1e30f, right = -1e30f;
+  for (const WorldSide &j : m_world_sides)
+  {
+    const scene::Window &w = m_scene.windows[m_scene.instances[j.instance].window];
+    left = std::min(left, float(w.viewport[0] + m_wide)), right = std::max(right, float(w.viewport[2] - m_wide));
+  }
+  const int cols = std::max(1, int(std::ceil((right - left) / CELL))), rows = (HEIGHT + CELL - 1) / CELL;
+  std::vector<Flat> near;
+  std::vector<u8> near_window;
+  std::vector<std::vector<u32>> cells(size_t(cols) * rows);
+  for (u32 i = 0; i < raster->poly_list_index; i++)
+  {
+    const polygon &p = raster->poly_list[i];
+    if ((p.texheader[0] & 0x8000) || p.viewport[2] < p.viewport[0]) continue;
+    Flat f;
+    f.k = std::min<int>(p.num_vertices, 8);
+    for (int k = 0; k < f.k; k++)
+    {
+      const float depth = std::max(p.v[k].pz, 1e-6f);
+      f.x[k] = p.center[0] + p.v[k].x / depth, f.y[k] = float(HEIGHT - p.center[1] + m_crtc_yoffset) - p.v[k].y / depth, f.iz[k] = 1.f / depth;
+    }
+    bounds(f);
+    const int c0 = std::max(0, int(std::floor((f.x0 - left) / CELL))), c1 = std::min(cols - 1, int(std::floor((f.x1 - left) / CELL)));
+    const int r0 = std::max(0, int(std::floor(f.y0 / CELL))), r1 = std::min(rows - 1, int(std::floor(f.y1 / CELL)));
+    if (c0 > c1 || r0 > r1) continue;
+    for (int r = r0; r <= r1; r++)
+      for (int c = c0; c <= c1; c++) cells[size_t(r) * cols + c].push_back(u32(near.size()));
+    near.push_back(f);
+    near_window.push_back(p.window);
+  }
+  for (const WorldSide &j : m_world_sides)
+  {
+    const scene::Instance &in = m_scene.instances[j.instance];
+    SceneMore &more = m_scene_more[j.instance];
+    const scene::Window &w = m_scene.windows[in.window];
+    const float left43 = float(w.viewport[0] + m_wide), right43 = float(w.viewport[2] - m_wide);
+    const u32 key = WORLD_PIECE | u32(j.piece + 1);
+    place(in, more);
+    /* SUN shadows (keep_casters_aside): only one the game's own list had, kept */
+    const auto casters = [&](bool kept) {
+      bool cast = false;
+      if (kept)
+      {
+        const auto it = m_left_behind.find(key);
+        if (j.was_own || (j.beside && it != m_left_behind.end() && m_extra_list - it->second <= LEFT_BEHIND_GONE)) m_left_behind[key] = m_extra_list, cast = true;
+      }
+      if (!cast) more.casts = false;
+    };
+    bool inside = false, across = false;   /* on the 4:3 screen; a face of it at both sides */
+    float in0 = 1e30f, in1 = -1e30f;
+    for (const Flat &f : flats)
+      if (f.x1 > left43 && f.x0 < right43)
+      {
+        inside = true;
+        in0 = std::min(in0, std::max(f.x0, left43)), in1 = std::max(in1, std::min(f.x1, right43));
+        across = across || (f.x0 < left43 && f.x1 > right43);
+      }
+    if (!inside)
+    {
+      if (!flats.empty()) m_extra_shown[key] = m_extra_list;
+      casters(true);
+      m_world_side++;
+      continue;
+    }
+    const bool aside = j.was_own ? in1 - in0 <= WAS_OWN_REACH : m_extra_shown.count(key) != 0;
+    if (!aside && j.was_own)   /* the game took it away where it was seen */
+    {
+      more.aside = SceneMore::LEFT_OUT, more.casts = false;
+      m_world_side_out++;
+      continue;
+    }
+    if (aside) m_extra_shown[key] = m_extra_list;
+    more.aside = SceneMore::ITS_SIDES;
+    casters(aside);
+    const auto behind_it = m_left_behind.find(key);
+    const bool left_behind = behind_it != m_left_behind.end() && behind_it->second == m_extra_list;
+    if (j.was_own && !left_behind) { m_world_side++; continue; }
+    /* each point of a grid over its faces' part on the 4:3 screen (judge_aside's look; a face at
+     * both sides twice, as its copy there) */
+    int looked = 0;
+    const auto look = [&](int fixed, float step, int &seen, int &sky) {
+      seen = sky = looked = 0;
+      for (int pass = 0; pass < 2; pass++)
+        for (const Flat &f : flats)
+        {
+          if (sky >= SKY_SEEN) return;
+          if (pass && !(f.x0 < left43 && f.x1 > right43)) continue;
+          const float x0 = std::max(f.x0, left43), x1 = std::min(f.x1, right43);
+          const float y0 = std::max(f.y0, 0.f), y1 = std::min(f.y1, float(HEIGHT));
+          if (x0 >= x1 || y0 >= y1) continue;
+          const int nx = fixed ? fixed : std::clamp(int(std::ceil((x1 - x0) / step)), 1, GRID);
+          const int ny = fixed ? fixed : std::clamp(int(std::ceil((y1 - y0) / step)), 1, GRID);
+          for (int g = 0; g < nx * ny && sky < SKY_SEEN; g++)
+          {
+            const float x = x0 + (x1 - x0) * (g % nx + 0.5f) / nx, y = y0 + (y1 - y0) * (g / nx + 0.5f) / ny;
+            const float iz = depth_at(f, x, y);
+            if (iz < 0.f) continue;
+            looked++;
+            bool hidden = false, behind = false;
+            const int c = std::clamp(int((x - left) / CELL), 0, cols - 1), r = std::clamp(int(y / CELL), 0, rows - 1);
+            for (const u32 o : cells[size_t(r) * cols + c])
+              if (!hidden && near_window[o] == in.window)
+              {
+                const float d = depth_at(near[o], x, y);
+                hidden = d > iz * 1.001f, behind = behind || d >= 0.f;
+              }
+            seen += !hidden, sky += !hidden && !behind;
+          }
+        }
+    };
+    if (left_behind)   /* it fills the gap the game left, unless the game has another dressing there */
+    {
+      int points = 0, twins = 0;
+      for (const Flat &f : flats)
+      {
+        const float x0 = std::max(f.x0, left43), x1 = std::min(f.x1, right43);
+        const float y0 = std::max(f.y0, 0.f), y1 = std::min(f.y1, float(HEIGHT));
+        if (x0 >= x1 || y0 >= y1) continue;
+        for (int g = 0; g < 36; g++)
+        {
+          const float x = x0 + (x1 - x0) * (g % 6 + 0.5f) / 6, y = y0 + (y1 - y0) * (g / 6 + 0.5f) / 6;
+          const float iz = depth_at(f, x, y);
+          if (iz < 0.f) continue;
+          points++;
+          const int c = std::clamp(int((x - left) / CELL), 0, cols - 1), r = std::clamp(int(y / CELL), 0, rows - 1);
+          for (const u32 o : cells[size_t(r) * cols + c])
+            if (near_window[o] == in.window)
+              if (const float d = depth_at(near[o], x, y); d >= 0.f && std::fabs(d - iz) <= TWIN_DEPTH * iz) { twins++; break; }
+        }
+      }
+      if (points && twins * 2 < points) more.aside = SceneMore::WHOLE, m_world_side_whole++;
+      m_world_side++;
+      continue;
+    }
+    int seen = 0, sky = 0, unused = 0;
+    look(0, 2.f, unused, sky);
+    if (!aside && sky < SKY_SEEN) look(6, 0.f, seen, unused);
+    const bool refuse = sky >= SKY_SEEN;
+    if (refuse)
+    {
+      m_extra_refused[key] = m_extra_list;
+      m_extra_shown.erase(key);
+    }
+    else if (aside)
+    {
+      int over = 0;
+      if (across) look(6, 0.f, over, unused);
+      if (!across || over * 2 <= looked) { m_world_side++; continue; }
+      m_extra_shown.erase(key);
+    }
+    else if (!seen)
+    {
+      m_extra_shown[key] = m_extra_list;
+      m_world_side++;
+      continue;
+    }
+    if (!refuse && m_dressing) m_extra_dressed_out[key] = m_dressing;
+    more.aside = SceneMore::LEFT_OUT;
+    m_world_side_out++;
+  }
+}
+
 /* WORLD MAP: each scene object of this list as a piece of the world (m_world): its model (the
  * models' table, by the object's addresses) standing where it stands in the world, with the
  * camera exactly as the scenery gives it (scenery_camera: the object's matrix is the camera's
@@ -3416,7 +3849,8 @@ void Model2Video::tag_scene()
   for (const scene::Instance &in : m_scene.instances) count[in.window] += in.tag == 0;
   const int window = int(std::max_element(count, count + 256) - count);
   Camera cam;
-  if (!scenery_camera(cam, window)) return;
+  if (m_side_cam_list == m_extra_list && m_side_cam_window == window) cam = m_side_cam;   /* (add_world_side found it for this list) */
+  else if (!scenery_camera(cam, window)) return;
   m_world_lists++;
   for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
   {
@@ -4087,6 +4521,10 @@ void Model2Video::picture_windows(int &scene_window, int &hud_window, float box[
     for (u32 i = 0; i < raster->poly_list_index; i++) count[raster->poly_list[i].window]++;
     scene_window = int(std::max_element(count, count + 256) - count);
   }
+  /* WORLD MAP drawn by the renderer: the sides' pieces have no polygons to count, and with little
+   * of the game's own in sight (the players' car before a wall, FILE 3) the HUD's window had the
+   * most: the scene's is the one the game sent its scenery in (add_world_side) */
+  if (m_side_cam_list == m_extra_list && m_side_cam_window >= 0) scene_window = m_side_cam_window;
   hud_window = -1;
   for (int s = 0; s < 2; s++) box[s][0] = box[s][1] = 1e9f, box[s][2] = box[s][3] = -1e9f;   /* x0 y0 x1 y1, board pixels */
   if (m_hud_shift > 0 && m_wide > 0)

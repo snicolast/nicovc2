@@ -79,10 +79,12 @@ struct SdlFront
   /* SCENE DRAWN on trial (vk_renderer.h): 0 the picture as always; 2 the 3D drawn from the models
    * and each list's objects (SCENE_NEW); 1 the picture as always but without what the new way
    * does not do yet (the scenery's joined corners), to compare the two
-   * like for like (SCENE_PLAIN). Tests: VC2_SCENE=draw (2), =plain
-   * (1). With DEBUG shown (debug_menu), F7 goes round the three; a mark in the picture's top
-   * left corner says which: none, one square, two */
-  enum { SCENE_USUAL, SCENE_PLAIN, SCENE_NEW };
+   * like for like (SCENE_PLAIN); 3 as 2, and the wide screen's sides added by the renderer itself
+   * from the WORLD MAP (SCENE_WORLD; rt_world_host). Tests: VC2_SCENE=draw (2), =plain (1),
+   * =world (3). With DEBUG shown (debug_menu), F7 goes round the four; a mark in the picture's top
+   * left corner says which: none, one square, two, three */
+  enum { SCENE_USUAL, SCENE_PLAIN, SCENE_NEW, SCENE_WORLD };
+  bool world_map = false;          /* WORLD MAP asked for by the settings (whatever scene_test) */
   int scene_test = SCENE_USUAL;
   int sun_light = -1, sun_shadows = -1;
   int hdr = -1, bloom = -1;               /* --hdr on|off, --bloom off|low|medium|high: HDR LIGHTING and BLOOM, whatever the settings say */   /* --sun / --sun-shadows on|off: SUN and SUN SHADOWS, whatever the settings say */
