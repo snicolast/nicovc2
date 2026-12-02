@@ -76,7 +76,8 @@ struct GpuInstance   /* 320 bytes */
   float motion;              /* NOW, BETWEEN or STEADY */
   float pad2;
   static constexpr int32_t NOW = 0, BETWEEN = 1, STEADY = 2;
-  static constexpr int32_t SCENE_WINDOW = 1, HUD_WINDOW = 2;
+  static constexpr int32_t SCENE_WINDOW = 1, HUD_WINDOW = 2, SUN_WINDOW = 4;   /* (VC2: its window's part in the picture) */
+  static constexpr int32_t CUTOUTS = 8;   /* some of its faces have a see-through texture whose edges are drawn again, blended */
 };
 
 /* A mesh's faces (no more than `links`) painted from an object's two addresses, added to out */

@@ -153,6 +153,7 @@ struct VkRenderer
   VkSampler shadow_sampler = VK_NULL_HANDLE;
   bool shadow_now = false;                         /* the next picture has a map */
   size_t shadow_from = 0;                          /* the casters' vertices (Model2Video::export_casters), from `drawn` to here */
+  size_t shadow_first = 0;                         /* the first vertex the shadow map's pass draws (SCENE DRAWN: the first caster) */
   float shadow_matrix[12] = {};                    /* view -> the map: x, y in -1..1 and depth 0..1 */
   float shadow_size = 0.f;                         /* the map's side in the world (fit_shadow: it only grows) */
   /* ANTI-ALIASING: samples per pixel of the 3D picture (1: none). want_samples is taken by the
@@ -256,7 +257,8 @@ struct VkRenderer
   VkDescriptorSetLayout scene_set_layout = VK_NULL_HANDLE;
   VkDescriptorSet scene_set = VK_NULL_HANDLE;
   VkPipelineLayout scene_layout = VK_NULL_HANDLE;
-  enum { SCENE_PICTURE, SCENE_CHECKER_DEPTH, SCENE_CHECKER_BLEND, SCENE_NEAR, SCENE_PIPELINES };
+  std::vector<uint32_t> scene_far_first;           /* SMOOTH CUTOUTS: the list's objects with see-through textures, farthest first */
+  enum { SCENE_PICTURE, SCENE_CHECKER_DEPTH, SCENE_CHECKER_BLEND, SCENE_EDGES, SCENE_NEAR, SCENE_PIPELINES };
   VkPipeline scene_pipeline[SCENE_PIPELINES] = {};
   bool make_scene_layout();
   bool make_scene_pipelines();
@@ -265,7 +267,7 @@ struct VkRenderer
   bool draw_scene(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, float t, bool again);
   void stage_sheets(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma);
   /* the scene's objects from `first` to before `end` with one of its pipelines */
-  void record_scene(int pipeline, const float *push, size_t first, size_t end);
+  void record_scene(int pipeline, const float *push, size_t first, size_t end, int32_t only = 0);   /* only: the objects with this flag */
 
   static bool ok(VkResult r, const char *what);
 
@@ -376,7 +378,7 @@ struct VkRenderer
   bool draw_3d(const Model2Video &v, const uint32_t *tex0, const uint32_t *tex1, const uint8_t *luma, float t = 1.f, bool again = false);
 
   /* SUN shadows: shadow_matrix for the list taken by draw_3d; false with no sun or nothing lit by it */
-  bool fit_shadow(const Model2Video &v, float t);
+  bool fit_shadow(const Model2Video &v, float t, size_t receivers, size_t casters);
 
   /* the commands that draw the list taken by draw_3d */
   void record_3d();

@@ -3190,6 +3190,9 @@ void Model2Video::geo_parse()
 		i = i->second != m_dressing ? m_extra_dressed_out.erase(i) : std::next(i);
 	m_scene.clear(), m_scene_more.clear();   /* SCENE */
 	m_scene_listed = m_scene_draw;
+	m_scene_sun.ready = m_sun_ready, m_scene_sun.share = m_sun_share;
+	m_scene_sun.light[0] = m_sun_light.x, m_scene_sun.light[1] = m_sun_light.y, m_scene_sun.light[2] = m_sun_light.pz;
+	std::copy(m_cam.axis + 3, m_cam.axis + 6, m_scene_sun.up);
 	scene_window();
 	std::memcpy(m_sun_focus_was, m_sun_focus, sizeof m_sun_focus);   /* SUN shadows: the previous list's focus, for the pictures between */
 	/* SUN shadows: the previous list's casters, for the pictures between */
@@ -3601,6 +3604,24 @@ void Model2Video::export_casters(std::vector<GpuVertex> &out, float t) const
   }
 }
 
+void Model2Video::export_receivers(std::vector<GpuVertex> &out) const
+{
+  const raster_state *raster = m_raster.get();
+  GpuVertex d{};
+  d.sun = 0x100;
+  for (u32 i = 0; i < raster->poly_list_index; i++)
+  {
+    const polygon &poly = raster->poly_list[i];
+    if (!poly.sunlit || poly.window != m_sun_window) continue;
+    const float *focus = sun_focus(poly.window);
+    for (int k = 0; k < std::min<int>(poly.num_vertices, 8); k++)
+    {
+      d.view[0] = poly.v[k].x / focus[0], d.view[1] = poly.v[k].y / focus[1], d.view[2] = poly.v[k].pz;
+      out.push_back(d);
+    }
+  }
+}
+
 bool Model2Video::sun_shadow_world(float up[3], float origin[3], float t) const
 {
   if (!m_cam.ok) return false;
@@ -3982,16 +4003,18 @@ void Model2Video::scene_faces_for(const scene::Instance &in, SceneMore &more)
   {
     const size_t first = m_gpu_faces.size();
     scene::gpu_faces(mesh, in.links, in.texture_points, in.texture_headers, words, m_gpu_faces);
-    found.first->second = {u32(first), u32(m_gpu_faces.size() - first)};
+    u32 cutouts = 0;   /* (as vk_renderer's draw_3d picks them: see-through, not checkered) */
+    for (size_t f = first; f < m_gpu_faces.size() && !cutouts; f++) cutouts = (m_gpu_faces[f].header[0] & 0xe000) == 0x6000;
+    found.first->second = {u32(first), u32(m_gpu_faces.size() - first), cutouts};
   }
-  more.first_face = found.first->second[0], more.faces = found.first->second[1];
+  more.first_face = found.first->second[0], more.faces = found.first->second[1], more.cutouts = found.first->second[2] != 0;
 }
 
 void Model2Video::export_scene(ScenePicture &out, bool between) const
 {
   using scene::GpuInstance;
   const raster_state *raster = m_raster.get();
-  out.instances.clear(), out.faces = 0, out.left_out = 0, out.between = between, out.moving = 0;
+  out.instances.clear(), out.faces = 0, out.left_out = 0, out.between = between, out.moving = 0, out.cutouts = 0;
   /* MOTION SMOOTH: how the camera and each object turned since the previous list (once a list: the
    * pictures between two lists are this one's objects again, another part of the way) */
   const FrameMotion::Turns turns = between ? m_motion->turns(raster->poly_list, raster->poly_list_index) : FrameMotion::Turns();
@@ -4013,6 +4036,16 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
   }
   std::copy(box[0], box[0] + 4, head + 8), std::copy(box[1], box[1] + 4, head + 12);
   head[17] = float(m_crtc_xoffset), head[18] = float(HEIGHT + m_crtc_yoffset);
+  /* SUN (geo_object_data, sun_fade): the light the world's was replaced by for this list, what
+   * it does to a texture's ambient, how much of the light is the sun's (SUN indoors) and the
+   * world's up for the lamps' floors; [31]: the game's own dotted shadows left out (shown()) */
+  if (m_scene_sun.ready)
+  {
+    std::copy(m_scene_sun.light, m_scene_sun.light + 3, head + 20), head[23] = 1.f;
+    head[24] = m_scene_sun.share, head[25] = m_sun.ambient, head[26] = m_sun.fill, head[27] = m_sun.shade;
+    std::copy(m_scene_sun.up, m_scene_sun.up + 3, head + 28);
+    head[31] = m_sun_shadows && m_sun_share >= LAMPS_BELOW ? 1.f : 0.f;
+  }
   for (size_t i = 0; i < m_scene.setups.size(); i++)
   {
     const scene::Setup &setup = m_scene.setups[i];
@@ -4049,7 +4082,10 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
     g.faces_before = int32_t(in_window);
     in_window += more.faces;
     out.most_in_window = std::max(out.most_in_window, in_window);
-    g.flags = (int(in.window) == scene_window ? GpuInstance::SCENE_WINDOW : 0) | (int(in.window) == hud_window ? GpuInstance::HUD_WINDOW : 0);
+    g.flags = (int(in.window) == scene_window ? GpuInstance::SCENE_WINDOW : 0) | (int(in.window) == hud_window ? GpuInstance::HUD_WINDOW : 0) |
+              (m_sun.on && int(in.window) == m_sun_window ? GpuInstance::SUN_WINDOW : 0) |
+              (more.cutouts && int(in.window) == scene_window ? GpuInstance::CUTOUTS : 0);
+    out.cutouts += (g.flags & GpuInstance::CUTOUTS) != 0;
     g.depth_adjust = in.depth_adjust;
     /* its window on the picture: the pixels whose centres the board's clipping keeps */
     g.viewport[0] = std::max(w.viewport[0] + m_xoffs + wide, 0), g.viewport[1] = std::min(w.viewport[2] + m_xoffs + wide - 1, across - 1);

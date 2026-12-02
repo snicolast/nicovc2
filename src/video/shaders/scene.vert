@@ -17,11 +17,16 @@ struct Instance { vec4 m[4]; vec4 light; vec4 flash; ivec4 a; ivec4 b; ivec4 vp;
 layout(std430, set = 1, binding = 0) readonly buffer Faces { Face faces[]; };
 layout(std430, set = 1, binding = 1) readonly buffer Instances { Instance instances[]; };
 // 0: fit, wide, the HUD's shift, the z clip; 1: the world's up, COCKPIT; 2, 3: the HUD's boxes;
-// 4: HD HUD textures, the screen's x and y offsets, faces a sort depth; from 8 on 40 a light setup (32 shades, 8 x 4 detail factors)
+// 4: HD HUD textures, the screen's x and y offsets, faces a sort depth; 5: SUN, its light and 1 when
+// there is one; 6: the sun's share of the light, and what it makes of a texture's ambient (times
+// this, plus its diffuse times this) and of an unlit one in shadow; 7: the world's up of the list
+// before, and 1 when the game's dotted shadows are left out;
+// from 8 on 40 a light setup (32 shades, 8 x 4 detail factors)
 layout(std430, set = 1, binding = 2) readonly buffer Frame { vec4 frame[]; };
 // 1024 colours, the detail table's 0x8000 bytes, the HD HUD's textures (header words, entry)
 layout(std430, set = 1, binding = 3) readonly buffer Tables { uint tables[]; };
-// (poly.frag's, and) sc.x: 1 only the checkered faces (ALPHA BLENDING's passes); sc.y: MOTION
+// (poly.frag's, and) sc.x: 1 only the checkered faces (ALPHA BLENDING's passes), 2 only the scene's
+// see-through textures' (SMOOTH CUTOUTS: their edges, blended over the picture); sc.y: MOTION
 // SMOOTH, the picture's part of the way from the previous list to this one (1: this list's own)
 layout(push_constant) uniform Push { float scale; float hud_k; float hud_w; float smooth_checker;
                                      float shadow; float shadow_k; float texel; float pad; vec4 m0, m1, m2; vec4 fx; vec4 rd; vec4 sc; } u;
@@ -33,11 +38,14 @@ layout(location = 6) flat out float f_key; layout(location = 7) flat out ivec2 f
 const int FACE_VERTICES = 18;                                     // (vk_renderer.h)
 const float TINY = 1.17549435e-38;                                // (the rasterizer adds it to a depth it divides by)
 const int FRAME_HEAD = 8, SETUP = 40, COLORS = 1024, DETAIL = 0x2000;
-const int SCENE_WINDOW = 1, HUD_WINDOW = 2;                       // Instance flags
+const int SCENE_WINDOW = 1, HUD_WINDOW = 2, SUN_WINDOW = 4;       // Instance flags
 const int MOVES_BETWEEN = 1, MOVES_STEADY = 2;                    // Instance more.z (scene::GpuInstance::motion)
 const int SCENE = 0x400, UNLIT = 0x800, REAL = 1 << 24, U_EVEN = 1 << 25, V_EVEN = 1 << 26;   // GpuVertex::sun
 const float REAL_SCALE = 1.0 / 1048576.0;                         // (poly.frag's)
 const vec3 WORLD_LIGHT = vec3(0.5774, -0.5774, 0.5774);           // the game's own light, the same in every stage
+// SUN indoors (model2_video.h): the game's light inside, the sun's share under which the lamps
+// light and over which its shadows are whole, a floor's normal along up, a lamp's shade
+const float INDOOR_LIGHT = 0.7, LAMPS_BELOW = 0.2, SUN_SHADOWS_WHOLE = 0.4, LAMP_FLOOR = 0.8, LAMP_SHADE = 0.6;
 
 // a number as the geometrizer hands it to the rasterizer: 24 of its 32 bits
 float cut(float v) { return intBitsToFloat(floatBitsToInt(v) & ~0xff); }
@@ -125,17 +133,22 @@ void main()
   }
   // STEADY LIGHT: an explosion's light only adds to the world's (Model2Video::geo_object_data)
   bool flash = o.flash.w != 0.0;
-  vec3 light = flash ? WORLD_LIGHT : o.light.xyz;
+  // SUN: the world's light replaced by the sun's, and the ambient of what it lights with it
+  bool world = abs(o.light.x - WORLD_LIGHT.x) < 0.01 && abs(o.light.y - WORLD_LIGHT.y) < 0.01 && abs(o.light.z - WORLD_LIGHT.z) < 0.01;
+  bool sunlit = frame[5].w != 0.0 && (world || flash);
+  vec3 light = sunlit ? frame[5].xyz : flash ? WORLD_LIGHT : o.light.xyz;
   precise float dotl = (n.x * light.x) + (n.y * light.y) + (n.z * light.z);
   precise float dotp = (n.x * P[2].x) + (n.y * P[2].y) + (n.z * P[2].z);
   bool behind = !(dotp >= 0.0);
   int setup = FRAME_HEAD + o.a.z * SETUP;
   vec4 shade = frame[setup + ((attr >> 18) & 31)];   // diffuse, ambient, specular scale, specular control
+  float game_ambient = shade.y;
+  if (sunlit && shade.x > 0.0) shade.y = shade.y * frame[6].y + shade.x * frame[6].z;
   precise float lit = (dotl * dotp) < 0.0 ? 0.0 : abs(dotl);
   precise float luminance;
+  int control = int(shade.w);
   if ((mode & 1) != 0)
   {
-    int control = int(shade.w);
     precise float specular = ((2.0 * dotl) * n.z) - light.z;
     if (specular < 0.0) specular = 0.0;
     if (control == 0) specular = 0.0;
@@ -148,13 +161,48 @@ void main()
   else luminance = (lit * shade.x) + shade.y;
   float unclamped = luminance;                     // HDR LIGHTING: the light past the board's white
   luminance = clamp(luminance, 0.0, 255.0);
+  float flashed = 0.0;
   if (flash)
   {
     float fl = dot(n, o.flash.xyz);
-    luminance = max(luminance, clamp((fl * dotp < 0.0 ? 0.0 : abs(fl)) * shade.x + shade.y, 0.0, 255.0));
+    flashed = clamp((fl * dotp < 0.0 ? 0.0 : abs(fl)) * shade.x + shade.y, 0.0, 255.0);
+    luminance = max(luminance, flashed);
   }
   int light_past = shade.x > 0.0 ? int(clamp(max(unclamped, luminance), 0.0, 4095.0)) : -2;   // (polygon::light; -2 unlit)
+  // SUN shadows: its light in the sun's shadow (polygon::shade)
+  int in_shade = sunlit ? int(shade.x > 0.0 ? clamp(shade.y, 0.0, 255.0) : luminance * frame[6].w) : -1;
+  if (sunlit && frame[6].x < 1.0)                  // SUN indoors (Model2Video::sun_fade): towards the game's own light
+  {
+    float wl = dot(n, WORLD_LIGHT);
+    float game = (wl * dotp < 0.0 ? 0.0 : abs(wl)) * shade.x + game_ambient;
+    if ((mode & 1) != 0 && control != 0)
+    {
+      float specular = max(0.0, (2.0 * wl) * n.z - WORLD_LIGHT.z);
+      if ((control >> 1) != 0) specular *= specular;
+      if ((control >> 2) != 0) specular *= specular;
+      if (((control + 1) >> 3) != 0) specular *= specular;
+      game += specular * shade.z;
+    }
+    game *= INDOOR_LIGHT;
+    float game_light = max(game, 0.0);
+    game = clamp(game, 0.0, 255.0);
+    if (flash) game = max(game, flashed);
+    float share = frame[6].x, sun_lum = luminance;
+    float k = clamp((share - LAMPS_BELOW) / (SUN_SHADOWS_WHOLE - LAMPS_BELOW), 0.0, 1.0), e = share * k * k * (3.0 - 2.0 * k);
+    luminance = game + e * (luminance - game);
+    float nl = length(n);
+    float flat_ = nl > 0.0 ? abs(dot(n, frame[7].xyz)) / nl : 0.0;
+    float floor_ = clamp((flat_ - (LAMP_FLOOR - 0.15)) / 0.15, 0.0, 1.0);
+    float depth = share >= LAMPS_BELOW ? e * (sun_lum - float(in_shade)) : (1.0 - share / LAMPS_BELOW) * floor_ * (1.0 - LAMP_SHADE) * game;
+    in_shade = int(clamp(luminance - depth, 0.0, 255.0));
+    if (light_past >= 0)
+    {
+      float l = max(game_light, game);
+      light_past = int(clamp(l + e * (float(light_past) - l), 0.0, 4095.0));
+    }
+  }
   int luma = int(luminance);
+  if (sunlit) in_shade = min(in_shade, luma & 0xff);
   int coef_at = (attr >> 27) & 31;
   precise float detail_at = (frame[setup + 32 + (coef_at >> 2)][coef_at & 3] * abs(dotp)) * o.m[2].w;
 
@@ -171,6 +219,8 @@ void main()
   }
   if (max_z < 0.0) cull = true;
   if (((th0 >> 13) & 3) == 1) cull = true;         // (export_polygons: this kind is not drawn)
+  // SUN shadows: the game's own dotted shadows under the cars and the people, left out
+  if (frame[7].w != 0.0 && sunlit && th0 == 0xc000 && (o.b.y & SCENE_WINDOW) != 0) cull = true;
   uint detail = uint(floatBitsToInt(detail_at)) >> 8;
   uint at = detail & 0x7fffu;
   int texlod = int((detail >> 8) & 0x7f80u) - 0x3f80 + int((tables[COLORS + int(at >> 2)] >> ((at & 3u) * 8u)) & 0xffu);
@@ -283,6 +333,7 @@ void main()
     real = !sprite && !flat_;
   }
   if (u.rd.x > 1.5) { if (!real || checker) { none(); return; } }          // REAL DEPTH's nearest depth: only those
+  else if (u.sc.x > 1.5) { if ((th0 & 0xe000) != 0x6000) { none(); return; } }   // SMOOTH CUTOUTS: the see-through textures' edges
   else if (u.sc.x > 0.5) { if (!checker) { none(); return; } }             // ALPHA BLENDING: the checkered ones, after the rest
   else if (u.smooth_checker != 0.0 && checker) { none(); return; }
   int tri = vi / 3;                                // its triangle of the fan: corners 0, tri + 1, tri + 2
@@ -292,6 +343,7 @@ void main()
   float farthest = 0.0;
   for (int i = 0; i < count; i++) farthest = max(farthest, C[i].z);
   int sun = real ? REAL : 0;
+  if (sunlit && (o.b.y & SUN_WINDOW) != 0) sun |= in_shade | 0x100;   // SUN shadows: it takes them
   if ((f.k.w & 1) != 0) sun |= U_EVEN;
   if ((f.k.w & 2) != 0) sun |= V_EVEN;
   if (in_scene && farthest > frame[1].w) sun |= SCENE | (light_past == -2 ? UNLIT : 0) | (light_past > 255 ? light_past << 12 : 0);
@@ -304,6 +356,7 @@ void main()
     for (int i = 0; i < in_pack; i++)
       if (tables[COLORS + DETAIL + i * 2] == key) f_hud = int(tables[COLORS + DETAIL + i * 2 + 1]);
   }
+  if (u.sc.x > 1.5 && ((sun & SCENE) == 0 || f_hud != 0)) { none(); return; }   // (SMOOTH CUTOUTS: the scene's, not the HD HUD's)
   s_uv = T[ci] * 0.125;
   s_view = V[ci];
 

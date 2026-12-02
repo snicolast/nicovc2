@@ -316,6 +316,10 @@ struct Model2Video
    * 1: placed that much of the way from where they were in the previous list, as MOTION SMOOTH
    * places the polygons they shade */
   void export_casters(std::vector<GpuVertex> &out, float t = 1.f) const;
+  /* SCENE DRAWN, SUN shadows: the corners of the list's polygons that take them (lit by the sun,
+   * in its window), with only GpuVertex::view and sun (0x100), added to out: what the shadow map
+   * has to cover (the picture itself is drawn from the objects, export_scene) */
+  void export_receivers(std::vector<GpuVertex> &out) const;
   /* t below 1 (MOTION SMOOTH): each polygon also drawn in the previous list is placed that much
    * of the way from where it was there to where it is now (its corners, clipped again) */
   void export_polygons(std::vector<GpuVertex> &out, float t = 1.f) const;
@@ -341,6 +345,7 @@ struct Model2Video
     uint32_t most_in_window = 0;   /* the faces of the window that has most */
     bool between = false;      /* made with the objects' motion since the previous list */
     uint32_t moving = 0;       /* objects drawn between two lists */
+    uint32_t cutouts = 0;      /* objects with see-through textures in the scene's window (SMOOTH CUTOUTS) */
     /* how many depths a float holds between the smallest ordinary one and 1, each the next
      * number up: scene.vert makes each face's place in the board's order one of them */
     static constexpr uint32_t ORDER_KEYS = 0x3f800000u - 0x00800000u;
@@ -471,11 +476,15 @@ private:
     u32 object = 0;            /* FrameMotion's number for it */
     float flash[4] = {0.f, 0.f, 0.f, 0.f};
     enum : u8 { WHOLE, LEFT_OUT, ITS_SIDES } aside = WHOLE;
+    bool cutouts = false;      /* some of its faces have a see-through texture (SMOOTH CUTOUTS) */
   };
   std::vector<SceneMore> m_scene_more;
+  /* SCENE DRAWN: the sun as this list's polygons are lit by it, taken before the list is parsed
+   * (once it is, m_sun_light and m_sun_share are the next list's, and m_cam this one's) */
+  struct SceneSun { bool ready = false; float light[3] = {0.f, 0.f, 0.f}, share = 1.f, up[3] = {0.f, 1.f, 0.f}; } m_scene_sun;
   std::vector<scene::GpuFace> m_gpu_faces;
   /* a model painted from two addresses (and, when one is in the RAM, with what words) */
-  std::map<std::tuple<u32, u32, u32, uint64_t>, std::array<u32, 2>> m_gpu_looks;
+  std::map<std::tuple<u32, u32, u32, uint64_t>, std::array<u32, 3>> m_gpu_looks;   /* first face, faces, 1 with see-through textures */
   void scene_faces_for(const scene::Instance &in, SceneMore &more);
   /* the scene's window (most polygons), and the HUD's with the boxes around its revolvers
    * (m_hud_texture; x0 y0 x1 y1, board pixels; -1: none) */

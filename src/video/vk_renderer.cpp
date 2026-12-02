@@ -533,6 +533,17 @@ bool VkRenderer::make_scene_pipelines()
   for (float &k : blending.blendConstants) k = 0.5f;
   depth_state.depthWriteEnable = VK_FALSE; depth_state.depthCompareOp = VK_COMPARE_OP_EQUAL;
   made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_CHECKER_BLEND]), "vkCreateGraphicsPipelines");
+  /* SMOOTH CUTOUTS: the see-through textures' edges over the picture (make_pipeline's `edges`) */
+  {
+    VkPipelineColorBlendAttachmentState over = blend, glow_add = blend;
+    over.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA; over.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    over.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE; over.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    glow_add.srcColorBlendFactor = glow_add.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    glow_add.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO; glow_add.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    blends[0] = over; blends[1] = glow_add;
+    depth_state.depthWriteEnable = VK_TRUE; depth_state.depthCompareOp = VK_COMPARE_OP_LESS;
+    made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_EDGES]), "vkCreateGraphicsPipelines");
+  }
   /* REAL DEPTH: the scene's nearest depth alone (make_pipeline's `real`), its own depth and not the board's order */
   stages[1].module = near_fs;
   VkPipelineRenderingCreateInfo depth_only{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
@@ -935,8 +946,21 @@ bool VkRenderer::draw_scene(const Model2Video &v, const uint32_t *tex0, const ui
    * way from where they were (scene.vert, sc.y): nothing to make or to send for it */
   scene_t = t;
   measure_now = !again;
-  if (again && have_3d && scene_listed && (scene.between || !(t < 1.f))) return pending_3d = true;
-  v.export_scene(scene, t < 1.f);
+  const bool listed = again && have_3d && scene_listed && (scene.between || !(t < 1.f));
+  if (!listed)
+  {
+    v.export_scene(scene, t < 1.f);
+    /* SMOOTH CUTOUTS: the objects with see-through textures from the farthest to the nearest, as
+     * a renderer of today sorts what it blends (the usual path: polygon by polygon, in the
+     * board's order) */
+    scene_far_first.clear();
+    if (soft_edges && scene.cutouts)
+    {
+      for (uint32_t i = 0; i < scene.instances.size(); i++)
+        if (scene.instances[i].flags & scene::GpuInstance::CUTOUTS) scene_far_first.push_back(i);
+      std::stable_sort(scene_far_first.begin(), scene_far_first.end(), [this](uint32_t a, uint32_t b) { return scene.instances[a].matrix[3][2] > scene.instances[b].matrix[3][2]; });
+    }
+  }
   scene_listed = true;
   const std::vector<scene::GpuFace> &faces = v.scene_faces();
   drawn = scene.instances.size();
@@ -946,7 +970,29 @@ bool VkRenderer::draw_scene(const Model2Video &v, const uint32_t *tex0, const ui
   have_3d = drawn != 0;
   pending_3d = false;
   if (!have_3d) return true;
-  wait_gpu();
+  /* SUN shadows: the casters as the usual path gives them, seen from the sun (shadow.vert), and
+   * what the map has to cover; for every picture, each where it is at that moment */
+  if (sun_shadows)
+  {
+    vertices.clear();
+    v.export_receivers(vertices);
+    const size_t receivers = vertices.size();
+    v.export_casters(vertices, t);
+    shadow_first = receivers, shadow_from = vertices.size();
+    shadow_now = fit_shadow(v, t, receivers, receivers);
+  }
+  if (shadow_now || !listed) wait_gpu();
+  if (shadow_now)
+  {
+    const VkDeviceSize bytes = vertices.size() * sizeof(vertices[0]);
+    if (bytes > vertex_buffer.size)
+    {
+      free_buffer(vertex_buffer);
+      if (!make_buffer(vertex_buffer, bytes + bytes / 2, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)) return false;
+    }
+    memcpy(vertex_buffer.data, vertices.data(), size_t(bytes));
+  }
+  if (listed) return pending_3d = true;
   if (faces.size() < scene_faces_up) scene_faces_up = 0;   /* (another game's: all again) */
   if (faces.size() > scene_faces_up)
   {
@@ -966,6 +1012,7 @@ bool VkRenderer::draw_3d(const Model2Video &v, const uint32_t *tex0, const uint3
   scene_now = scene_draw && v.m_scene_listed;
   if (scene_now) return draw_scene(v, tex0, tex1, luma, t, again);
   scene_listed = false;
+  shadow_first = 0;
   v.export_polygons(vertices, t);
   drawn = vertices.size();
   checker_from = drawn;
@@ -1012,7 +1059,7 @@ bool VkRenderer::draw_3d(const Model2Video &v, const uint32_t *tex0, const uint3
     edge_to = vertices.size();
   }
   near_now = near_to > near_from;
-  shadow_now = sun_shadows && fit_shadow(v, t);
+  shadow_now = sun_shadows && fit_shadow(v, t, drawn, drawn);
   measure_now = !again;                            /* HDR LIGHTING: a new list's picture is measured */
   have_3d = drawn != 0;
   pending_3d = false;
@@ -1030,17 +1077,23 @@ bool VkRenderer::draw_3d(const Model2Video &v, const uint32_t *tex0, const uint3
   return pending_3d = true;
 }
 
-void VkRenderer::record_scene(int pipeline, const float *push, size_t first, size_t end)
+void VkRenderer::record_scene(int pipeline, const float *push, size_t first, size_t end, int32_t only)
 {
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scene_pipeline[pipeline]);
   const VkDescriptorSet sets[2] = {passes[POLYGONS].set, scene_set};
   vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scene_layout, 0, 2, sets, 0, nullptr);
   vkCmdPushConstants(cmd, scene_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32 * sizeof(float), push);
-  for (size_t i = first; i < end; i++)
+  const auto draw = [&](size_t i) {
     vkCmdDraw(cmd, uint32_t(scene.instances[i].faces) * FACE_VERTICES, 1, uint32_t(scene.instances[i].first_face) * FACE_VERTICES, uint32_t(i));
+  };
+  if (!only)
+    for (size_t i = first; i < end; i++) draw(i);
+  else   /* SMOOTH CUTOUTS: farthest first (scene_far_first), the next one's edges over them */
+    for (uint32_t i : scene_far_first)
+      if (i >= first && i < end && (scene.instances[i].flags & only) != 0) draw(i);
 }
 
-bool VkRenderer::fit_shadow(const Model2Video &v, float t)
+bool VkRenderer::fit_shadow(const Model2Video &v, float t, size_t receivers, size_t casters)
 {
   float f[3], up[3], origin[3];
   if (!v.sun_shadow_direction(f, t) || !v.sun_shadow_world(up, origin, t)) return false;
@@ -1055,7 +1108,7 @@ bool VkRenderer::fit_shadow(const Model2Video &v, float t)
   const auto map = [&](const float *p, float *q) {
     q[0] = r[0] * p[0] + r[1] * p[1] + r[2] * p[2], q[1] = u[0] * p[0] + u[1] * p[1] + u[2] * p[2], q[2] = f[0] * p[0] + f[1] * p[1] + f[2] * p[2];
   };
-  for (size_t i = 0; i < drawn; i++)               /* what receives the shadows, near enough */
+  for (size_t i = 0; i < receivers; i++)           /* what receives the shadows, near enough */
   {
     const Model2Video::GpuVertex &d = vertices[i];
     if (!(d.sun & 0x100) || d.view[2] > shadow_range) continue;
@@ -1065,7 +1118,7 @@ bool VkRenderer::fit_shadow(const Model2Video &v, float t)
   }
   /* the casters over it, nearer the sun (those out of the picture too) */
   float cast_lo = 1e30f;
-  for (size_t i = 0; i + 3 <= shadow_from; i += 3)
+  for (size_t i = casters; i + 3 <= shadow_from; i += 3)
   {
     float t0[2] = {1e30f, 1e30f}, t1[2] = {-1e30f, -1e30f}, near_sun = 1e30f;
     bool caster = true;
@@ -1128,7 +1181,9 @@ void VkRenderer::record_3d()
   push[24] = near_now ? 2.f : 0.f;                 /* REAL DEPTH: its nearest depth first */
   push[29] = scene_now ? scene_t : 1.f;            /* SCENE DRAWN: how far from the previous list */
   push[25] = texture_filter ? 1.f : 0.f;           /* TEXTURE FILTERING */
-  push[26] = edge_to > edge_from ? 1.f : 0.f;      /* SMOOTH CUTOUTS: the picture first, only what is wholly drawn of them */
+  /* SMOOTH CUTOUTS: the picture first, only what is wholly drawn of them (SCENE DRAWN: the shader picks them) */
+  const bool edges_now = scene_now ? !scene_far_first.empty() : edge_to > edge_from;
+  push[26] = edges_now ? 1.f : 0.f;
   push[27] = edge_width;
   const uint32_t push_bytes = 28 * sizeof(float);  /* (the last 4: SCENE DRAWN's, record_scene) */
   const VkDeviceSize zero = 0;
@@ -1146,7 +1201,7 @@ void VkRenderer::record_3d()
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.shadow);
     vkCmdPushConstants(cmd, p.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, push_bytes, push);
     vkCmdBindVertexBuffers(cmd, 0, 1, &vertex_buffer.buffer, &zero);
-    vkCmdDraw(cmd, uint32_t(shadow_from), 1, 0, 0);
+    vkCmdDraw(cmd, uint32_t(shadow_from - shadow_first), 1, uint32_t(shadow_first), 0);
     vkCmdEndRendering(cmd);
     to_layout(shadow_map, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
@@ -1228,7 +1283,13 @@ void VkRenderer::record_3d()
         vkCmdClearAttachments(cmd, 1, &clear, 1, &all);
       }
       push[28] = 0.f;
+      push[26] = edges_now ? 1.f : 0.f;
       record_scene(SCENE_PICTURE, push, first, end);
+      if (edges_now)                               /* SMOOTH CUTOUTS: then their edges, blended over it */
+      {
+        push[26] = 2.f, push[28] = 2.f;
+        record_scene(SCENE_EDGES, push, first, end, scene::GpuInstance::CUTOUTS);
+      }
       if (see_through)                             /* ALPHA BLENDING: its checkered faces over the rest */
       {
         push[28] = 1.f;

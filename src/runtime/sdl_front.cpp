@@ -150,7 +150,6 @@ void SdlFront::apply_settings()
     if (const char *w = getenv("VC2_EDGE_WIDTH")) vk.edge_width = float(atof(w));       /* (tests: the outline's width in pixels) */
     vk.real_depth = !check.on;                                                           /* REAL DEPTH: each pixel's own depth (the board's order for the comparison) */
     vk.scene_draw = scene_test == SCENE_NEW;                                             /* SCENE DRAWN on trial */
-    if (scene_test != SCENE_USUAL) vk.soft_edges = false;
     vk.sun_shadows = sun && g.shadows;                                                   /* SUN SHADOWS */
     vk.hdr = !check.on && g.hdr;                                                         /* HDR LIGHTING */
     static constexpr float BLOOM_LEVELS[4] = {0.f, 0.5f, 1.f, 1.6f};                     /* BLOOM: OFF, LOW, MEDIUM, HIGH */
@@ -160,7 +159,6 @@ void SdlFront::apply_settings()
       vk.sun_shadows = sun = true;
       sscanf(sh, "%f,%f", &vk.shadow_range, &vk.shadow_strength);
     }
-    if (scene_test != SCENE_USUAL) vk.sun_shadows = false;
   }
   else
   {
@@ -644,7 +642,6 @@ void SdlFront::game_options(VideoHost &v)
   static const bool between_test = getenv("VC2_SHOT_T") != nullptr;   /* (tests: --gpu-check's pictures between two lists) */
   v.video->m_steady_cockpit = !check.on || between_test;   /* STEADY COCKPIT: both editions */
   v.video->m_heli_front = !check.on;             /* HELICOPTER IN FRONT: both editions, as REAL DEPTH */
-  if (scene_test != SCENE_USUAL) v.video->m_sun.on = false;
 }
 
 void SdlFront::prepare(VideoHost &v, Model2Board &b, bool fresh)
