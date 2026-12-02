@@ -154,7 +154,6 @@ void SdlFront::apply_settings()
     vk.soft_edges = !check.on && g.cutouts;                                              /* SMOOTH CUTOUTS */
     if (const char *w = getenv("VC2_EDGE_WIDTH")) vk.edge_width = float(atof(w));       /* (tests: the outline's width in pixels) */
     vk.real_depth = !check.on;                                                           /* REAL DEPTH: each pixel's own depth (the board's order for the comparison) */
-    { static const bool flat_off = getenv("VC2_REAL_FLAT_OFF") != nullptr; vk.real_flat = !flat_off; }   /* (tests: without what lies flat) */
     vk.scene_draw = scene_test >= SCENE_NEW;                                             /* SCENE DRAWN on trial */
     vk.sun_shadows = sun && g.shadows;                                                   /* SUN SHADOWS */
     vk.hdr = !check.on && g.hdr;                                                         /* HDR LIGHTING */

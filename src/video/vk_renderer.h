@@ -139,16 +139,6 @@ struct VkRenderer
    * alone (--gpu-check). Taken by the next draw_3d */
   bool real_depth = true;
   static constexpr float REAL_SLOPE = 8.f, REAL_CONSTANT = 8000.f;
-  /* SCENE DRAWN: what lies flat (a floor, a ceiling) hides what stands behind it too, by its own
-   * depth: it goes into near_depth as well, pushed back less (seen at a slant its depth changes
-   * a lot from one pixel to the next, and REAL_SLOPE pixels of that would put it behind
-   * everything). It still keeps the board's order itself, against the rest that lies flat (the
-   * lines on a road) and against what stands (never left out). FILE 2's long corridor: its last
-   * ceiling piece and the wall at its end, which goes on above the ceiling, have one sort depth
-   * to the board, and from one frame to the next the wall was over the ceiling or not, a dark
-   * band blinking at the corridor's end */
-  bool real_flat = true;
-  static constexpr float FLAT_SLOPE = 1.f;
   Image near_depth;
   size_t near_from = 0, near_to = 0;               /* the vertices it is drawn from (copies of the scene's) */
   bool near_now = false;

@@ -1297,12 +1297,6 @@ void VkRenderer::record_3d()
     {
       vkCmdSetDepthBias(cmd, -REAL_CONSTANT, 0.f, -REAL_SLOPE * float(scale));
       record_scene(SCENE_NEAR, push, 0, scene.gone_from);
-      if (real_flat)                               /* and what lies flat, for what stands behind it */
-      {
-        push[24] = 3.f;
-        vkCmdSetDepthBias(cmd, -REAL_CONSTANT, 0.f, -FLAT_SLOPE * float(scale));
-        record_scene(SCENE_NEAR, push, 0, scene.gone_from);
-      }
     }
     else
     {
