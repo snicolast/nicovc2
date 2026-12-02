@@ -61,7 +61,8 @@ struct GpuInstance   /* 320 bytes */
   float centre[2];       /* where a point straight ahead falls, in the picture's pixels */
   float view_focus[2];   /* the lens for what is measured in the camera's space */
   int32_t band[2];       /* VC2 wide screen: no pixel of it from this x to this one (band[1] < band[0]: none) */
-  int32_t pad1[2];
+  int32_t face_cast;     /* VC2 SUN shadows: 1 + where in the frame's numbers each of its faces' share of its shadow is (0: every face casts it whole) */
+  int32_t pad1;
   /* the four planes through the eye the board cuts a polygon by, its window's left, right, top
    * and bottom: each one's normal, x (the first two) or y, and z (the corners through the lens) */
   float side[4];
@@ -73,11 +74,15 @@ struct GpuInstance   /* 320 bytes */
   float was[3][4];
   float to[3][4];
   float view_focus_was[2];   /* view_focus of the frame before (0: not known) */
-  float motion;              /* NOW, BETWEEN or STEADY */
-  float pad2;
+  float motion;              /* NOW, BETWEEN, STEADY or SHADOW_BETWEEN */
+  float cast;                /* VC2 SUN shadows: how much of a shadow it casts, 0 (none) to 1 */
   static constexpr int32_t NOW = 0, BETWEEN = 1, STEADY = 2;
+  /* VC2 SUN shadows: drawn where it is now (too far from where it was to follow, or out of the
+   * picture), its shadow cast from between `was` and now as those of the rest */
+  static constexpr int32_t SHADOW_BETWEEN = 3;
   static constexpr int32_t SCENE_WINDOW = 1, HUD_WINDOW = 2, SUN_WINDOW = 4;   /* (VC2: its window's part in the picture) */
   static constexpr int32_t CUTOUTS = 8;   /* some of its faces have a see-through texture whose edges are drawn again, blended */
+  static constexpr int32_t GONE = 16;     /* VC2 SUN shadows: not in the picture, only its shadow (gone from the list, its shadow going out) */
 };
 
 /* A mesh's faces (no more than `links`) painted from an object's two addresses, added to out */

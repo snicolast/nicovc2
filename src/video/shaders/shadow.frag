@@ -2,7 +2,11 @@
 // SUN shadows: a caster coming in or going out (shadow.vert) casts on that share of the map's
 // texels, spread evenly (a 4 x 4 ordered pattern, fixed on the map as its texels are); the
 // receivers' soft lookups (poly.frag, 4 x 4 texels) turn that into a lighter shadow
+#ifdef SCENE_DRAWN
+layout(location = 6) flat in float f_in;           // (scene.vert, its casters' pass)
+#else
 layout(location = 0) flat in float f_in;
+#endif
 void main()
 {
   if (f_in >= 1.0) return;

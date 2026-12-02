@@ -346,6 +346,11 @@ struct Model2Video
     bool between = false;      /* made with the objects' motion since the previous list */
     uint32_t moving = 0;       /* objects drawn between two lists */
     uint32_t cutouts = 0;      /* objects with see-through textures in the scene's window (SMOOTH CUTOUTS) */
+    /* SUN shadows: from here on the instances are objects gone from the list whose shadows are
+     * going out (GpuInstance::GONE): not in the picture. boxes: each instance's faces' box in
+     * its model's space (least x, y, z, most x, y, z), for the shadow map's reach */
+    size_t gone_from = 0;
+    std::vector<std::array<float, 6>> boxes;
     /* how many depths a float holds between the smallest ordinary one and 1, each the next
      * number up: scene.vert makes each face's place in the board's order one of them */
     static constexpr uint32_t ORDER_KEYS = 0x3f800000u - 0x00800000u;
@@ -477,6 +482,8 @@ private:
     float flash[4] = {0.f, 0.f, 0.f, 0.f};
     enum : u8 { WHOLE, LEFT_OUT, ITS_SIDES } aside = WHOLE;
     bool cutouts = false;      /* some of its faces have a see-through texture (SMOOTH CUTOUTS) */
+    bool casts = false;        /* lit by the sun: its faces cast shadows (not the side scenery keep_casters_aside refuses) */
+    float box[6] = {};         /* its faces' corners in the model's space: least x, y, z, most x, y, z */
   };
   std::vector<SceneMore> m_scene_more;
   /* SCENE DRAWN: the sun as this list's polygons are lit by it, taken before the list is parsed
@@ -484,7 +491,19 @@ private:
   struct SceneSun { bool ready = false; float light[3] = {0.f, 0.f, 0.f}, share = 1.f, up[3] = {0.f, 1.f, 0.f}; } m_scene_sun;
   std::vector<scene::GpuFace> m_gpu_faces;
   /* a model painted from two addresses (and, when one is in the RAM, with what words) */
-  std::map<std::tuple<u32, u32, u32, uint64_t>, std::array<u32, 3>> m_gpu_looks;   /* first face, faces, 1 with see-through textures */
+  struct Look { u32 first_face = 0, faces = 0; bool cutouts = false; float box[6] = {}; };
+  std::map<std::tuple<u32, u32, u32, uint64_t>, Look> m_gpu_looks;
+  /* SCENE DRAWN, SUN shadows: the casters as objects (the usual path: polygon by polygon,
+   * m_casters). m_object_cast: each object of this list that casts, by its key (FrameMotion's),
+   * with how much (coming in over CASTER_FADE lists, as m_caster_in) and where it is, to go on
+   * casting when it leaves the list: m_objects_gone, where it was in the world, going out.
+   * lamp: how much each of its faces is not the ceiling, for the ceiling's lamps (SUN indoors; as
+   * m_lamp_in for a polygon) */
+  struct ObjectCast { float in = 1.f; u32 first_face = 0, faces = 0; float matrix[12] = {}, box[6] = {}; std::vector<float> lamp; u8 window = 0; };
+  std::unordered_map<uint64_t, ObjectCast> m_object_cast;
+  struct GoneObject { u32 first_face, faces; float world[12], box[6], in; std::vector<float> lamp; u8 window; };
+  std::vector<GoneObject> m_objects_gone;
+  void fade_objects();
   void scene_faces_for(const scene::Instance &in, SceneMore &more);
   /* the scene's window (most polygons), and the HUD's with the boxes around its revolvers
    * (m_hud_texture; x0 y0 x1 y1, board pixels; -1: none) */

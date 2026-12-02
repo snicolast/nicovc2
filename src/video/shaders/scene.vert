@@ -9,9 +9,11 @@
 struct Face { vec4 p[4]; vec4 n; ivec4 th; ivec4 uv[2]; ivec4 k; };   // k: attribute, depth_from, tag, flags
 // m: the matrix's columns, w: lens x, lens y, texture detail, normals' scale; light.w: the depth before it
 // a: first face, faces, setup, mode; b: window, flags, sort setting, faces before it in its window; c: centre, lens for the camera's space
+// band: no pixel of it from x to y (wide screen); z: its faces' shares of its shadow (see Frame)
 // side, side_z: its window's left, right, top and bottom as planes through the eye (the normal's x or y, and z)
 // was, to: its motion between two lists, matrices by rows from the model's point to a corner through
-// the lens; more: the lens for the camera's space of the list before, and which motion (MOVES_*)
+// the lens; more: the lens for the camera's space of the list before, which motion (MOVES_*), and
+// how much of a shadow it casts
 struct Instance { vec4 m[4]; vec4 light; vec4 flash; ivec4 a; ivec4 b; ivec4 vp; vec4 c; ivec4 band; vec4 side; vec4 side_z;
                   vec4 was[3]; vec4 to[3]; vec4 more; };
 layout(std430, set = 1, binding = 0) readonly buffer Faces { Face faces[]; };
@@ -21,12 +23,14 @@ layout(std430, set = 1, binding = 1) readonly buffer Instances { Instance instan
 // there is one; 6: the sun's share of the light, and what it makes of a texture's ambient (times
 // this, plus its diffuse times this) and of an unlit one in shadow; 7: the world's up of the list
 // before, and 1 when the game's dotted shadows are left out;
-// from 8 on 40 a light setup (32 shades, 8 x 4 detail factors)
+// from 8 on 40 a light setup (32 shades, 8 x 4 detail factors); after them, under the ceiling's
+// lamps (SUN indoors), each face's share of its object's shadow (Instance band.z - 1: its first)
 layout(std430, set = 1, binding = 2) readonly buffer Frame { vec4 frame[]; };
 // 1024 colours, the detail table's 0x8000 bytes, the HD HUD's textures (header words, entry)
 layout(std430, set = 1, binding = 3) readonly buffer Tables { uint tables[]; };
 // (poly.frag's, and) sc.x: 1 only the checkered faces (ALPHA BLENDING's passes), 2 only the scene's
-// see-through textures' (SMOOTH CUTOUTS: their edges, blended over the picture); sc.y: MOTION
+// see-through textures' (SMOOTH CUTOUTS: their edges, blended over the picture), 3 what casts a
+// shadow, seen from the sun (m0, m1, m2: the shadow map's matrix; shadow.frag); sc.y: MOTION
 // SMOOTH, the picture's part of the way from the previous list to this one (1: this list's own)
 layout(push_constant) uniform Push { float scale; float hud_k; float hud_w; float smooth_checker;
                                      float shadow; float shadow_k; float texel; float pad; vec4 m0, m1, m2; vec4 fx; vec4 rd; vec4 sc; } u;
@@ -38,8 +42,8 @@ layout(location = 6) flat out float f_key; layout(location = 7) flat out ivec2 f
 const int FACE_VERTICES = 18;                                     // (vk_renderer.h)
 const float TINY = 1.17549435e-38;                                // (the rasterizer adds it to a depth it divides by)
 const int FRAME_HEAD = 8, SETUP = 40, COLORS = 1024, DETAIL = 0x2000;
-const int SCENE_WINDOW = 1, HUD_WINDOW = 2, SUN_WINDOW = 4;       // Instance flags
-const int MOVES_BETWEEN = 1, MOVES_STEADY = 2;                    // Instance more.z (scene::GpuInstance::motion)
+const int SCENE_WINDOW = 1, HUD_WINDOW = 2, SUN_WINDOW = 4, GONE = 16;   // Instance flags
+const int MOVES_BETWEEN = 1, MOVES_STEADY = 2, SHADOW_BETWEEN = 3;   // Instance more.z (scene::GpuInstance::motion)
 const int SCENE = 0x400, UNLIT = 0x800, REAL = 1 << 24, U_EVEN = 1 << 25, V_EVEN = 1 << 26;   // GpuVertex::sun
 const float REAL_SCALE = 1.0 / 1048576.0;                         // (poly.frag's)
 const vec3 WORLD_LIGHT = vec3(0.5774, -0.5774, 0.5774);           // the game's own light, the same in every stage
@@ -136,6 +140,50 @@ void main()
   // SUN: the world's light replaced by the sun's, and the ambient of what it lights with it
   bool world = abs(o.light.x - WORLD_LIGHT.x) < 0.01 && abs(o.light.y - WORLD_LIGHT.y) < 0.01 && abs(o.light.z - WORLD_LIGHT.z) < 0.01;
   bool sunlit = frame[5].w != 0.0 && (world || flash);
+
+  // ---- SUN shadows, the map's pass: every face the sun lights casts one (Model2Video's casters:
+  // neither checkered, the game's own dotted shadows, nor see-through), those the rasterizer leaves
+  // out too: out of the picture, behind the camera, facing away. In the camera's space, between two
+  // lists that far from where it was, seen from the sun ----
+  if (u.sc.x > 2.5)
+  {
+    float casts = o.more.w;
+    if (!(casts > 0.0) || !(sunlit || (o.b.y & GONE) != 0) || ((attr >> 8) & 3) == 0 || (th0 & 0xa000) != 0) { none(); return; }
+    int of_fan = vi / 3;
+    if (of_fan + 2 >= corners) { none(); return; }
+    if (focus.x == 0.0 || focus.y == 0.0) { none(); return; }
+    vec3 at[4];                                    // (as the rasterizer has them, and the faces they shade: s_view)
+    for (int i = 0; i < 4; i++) at[i] = vec3(S[i].x / focus.x, S[i].y / focus.y, S[i].z);
+    if (o.band.z > 0)                              // SUN indoors: the ceiling, where the lamps are, casts none (Model2Video::fade_objects)
+    {
+      int share_at = o.band.z - 1 + (fi - o.a.x);
+      casts *= frame[share_at >> 2][share_at & 3];
+      if (!(casts > 0.0)) { none(); return; }
+    }
+    if (int(o.more.z) == MOVES_STEADY)             // (STEADY COCKPIT: where the picture has it)
+    {
+      float s = clamp(u.sc.y, 0.0, 1.0);
+      for (int i = 0; i < 4; i++)
+      {
+        vec4 p = vec4(f.p[i].xyz, 1.0);
+        vec3 a = vec3(dot(o.was[0], p), dot(o.was[1], p), dot(o.was[2], p)), c = vec3(dot(o.to[0], p), dot(o.to[1], p), dot(o.to[2], p));
+        a += (c - a) * s;
+        at[i] = vec3(a.x / focus.x, a.y / focus.y, a.z);
+      }
+    }
+    else if ((int(o.more.z) == MOVES_BETWEEN || int(o.more.z) == SHADOW_BETWEEN) && u.sc.y < 1.0 && o.more.x != 0.0 && o.more.y != 0.0)
+      for (int i = 0; i < 4; i++)
+      {
+        vec4 p = vec4(f.p[i].xyz, 1.0);
+        vec3 a = vec3(dot(o.was[0], p) / o.more.x, dot(o.was[1], p) / o.more.y, dot(o.was[2], p));
+        at[i] = a + (at[i] - a) * u.sc.y;
+      }
+    vec4 p = vec4(at[vi % 3 == 0 ? 0 : of_fan + vi % 3], 1.0);
+    f_key = casts;
+    gl_Position = vec4(dot(u.m0, p), dot(u.m1, p), dot(u.m2, p), 1.0);
+    return;
+  }
+
   vec3 light = sunlit ? frame[5].xyz : flash ? WORLD_LIGHT : o.light.xyz;
   precise float dotl = (n.x * light.x) + (n.y * light.y) + (n.z * light.z);
   precise float dotp = (n.x * P[2].x) + (n.y * P[2].y) + (n.z * P[2].z);
@@ -203,6 +251,7 @@ void main()
   }
   int luma = int(luminance);
   if (sunlit) in_shade = min(in_shade, luma & 0xff);
+
   int coef_at = (attr >> 27) & 31;
   precise float detail_at = (frame[setup + 32 + (coef_at >> 2)][coef_at & 3] * abs(dotp)) * o.m[2].w;
 

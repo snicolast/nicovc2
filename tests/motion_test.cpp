@@ -172,6 +172,11 @@ int main()
     bool as_now = true;
     for (int k : kinds) as_now = as_now && k == Kind::NOW;
     check(d < 0.02f && as_now, "a camera cut: where it is now");
+    /* (each one's own place in the list before is still told: SUN shadows cast from there to here) */
+    const FrameMotion::Turns turns = l.motion.turns(l.list.data(), uint32_t(l.list.size()));
+    bool own = true;
+    for (uint32_t o = 0; o < l.motion.objects(); o++) own = own && l.motion.between(o, turns).was_own;
+    check(own, "a camera cut: each object's place before it known all the same");
   }
 
   /* an object with nothing before it and nothing to carry it */
@@ -183,6 +188,8 @@ int main()
     l.finish();
     const float d = l.worst(0.5f, false, kinds);
     check(d < 0.02f && kinds.size() == 2 && kinds[0] == Kind::BETWEEN && kinds[1] == Kind::NOW, "a new object far from the rest: where it is now");
+    const FrameMotion::Turns turns = l.motion.turns(l.list.data(), uint32_t(l.list.size()));
+    check(l.motion.between(0, turns).was_own && !l.motion.between(1, turns).was_own, "a new object: no place of its own before");
   }
 
   printf(failures ? "%d FAILED\n" : "motion: all passed\n", failures);

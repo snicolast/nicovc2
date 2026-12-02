@@ -87,7 +87,9 @@ struct FrameMotion
    * BETWEEN: a corner is drawn t of the way from `was` of its point to where it is now. STEADY:
    * from `was` of it to `to` of it, at the list's own moment (t 1) too. NOW: where it is.
    * A matrix here: 3 rows (x and y through the lens, z) of 4 (the point's x, y, z and 1) */
-  struct Between { enum { NOW, BETWEEN, STEADY } kind = NOW; float was[12] = {}, to[12] = {}; };
+  /* (was_own: `was` is its own place in the previous list, whatever the kind: with NOW, one the
+   * picture does not move from there, too far or out of sight) */
+  struct Between { enum { NOW, BETWEEN, STEADY } kind = NOW; float was[12] = {}, to[12] = {}; bool was_own = false; };
   Between between(u32 object, const Turns &turns) const;
 
   /* SUN: the up axis and the x axis most of this list's polygons' objects share (the scenery's),

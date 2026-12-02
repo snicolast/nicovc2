@@ -711,7 +711,7 @@ FrameMotion::Between FrameMotion::between(u32 object, const Turns &turns) const
   float here[12], back[12];
   place_map(now.axes, now.origin, now.fx, now.fy, here);
   bool known = before && before->placed;
-  if (known) place_map(before->axes, before->origin, before->fx, before->fy, r.was);
+  if (known) place_map(before->axes, before->origin, before->fx, before->fy, r.was), r.was_own = true;
   else
   {
     known = carried(carrier(object), back);

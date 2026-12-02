@@ -2113,6 +2113,7 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 	{
 		geo.light = m_sun_light;
 		m_sun_shading = true;
+		m_scene_more[scene_at].casts = true;   /* SCENE DRAWN */
 		if (geo.focus.x != 0.f && geo.focus.y != 0.f) m_sun_focus[m_raster->cur_window & 0xff][0] = geo.focus.x, m_sun_focus[m_raster->cur_window & 0xff][1] = geo.focus.y;
 		for (int i = 0; i < 32; i++)   /* the ambient of the lit ones: the unlit (diffuse 0) shine as they are */
 			{
@@ -2504,6 +2505,7 @@ void Model2Video::keep_casters_aside(bool kept)
 		}
 	}
 	if (!cast && m_extra_casters < m_casters.size()) m_casters.resize(m_extra_casters);
+	if (!cast && !m_scene_more.empty()) m_scene_more.back().casts = false;   /* SCENE DRAWN */
 }
 
 /* Command 02: Direct Data */
@@ -3244,9 +3246,11 @@ void Model2Video::geo_parse()
 		for (Caster &c : m_casters) c.key = m_motion->object_key(c.object) * 0x100000001b3ull + c.part;   /* (as FrameMotion::finish keys the polygons) */
 		follow_indoors();
 		fade_casters();
+		fade_objects();
 	}
 	else
 	{
+		m_object_cast.clear(), m_objects_gone.clear();
 		m_sun_ready = m_sun_known = m_sun_now_ok = m_sun_was_ok = false;   /* SUN off: the game's light, and found again when on */
 		m_sun_share = m_sun_walk = 1.f, m_under_roof = false, m_inside_lists = 0;
 	}
@@ -3528,6 +3532,73 @@ void Model2Video::fade_casters()
     }
     if (m_casters_gone.size() > MAX_CASTERS) m_casters_gone.clear();
   }
+}
+
+/* SCENE DRAWN: fade_casters for whole objects. One that joins the list casts more with each list,
+ * one that leaves it goes on casting where it was in the world, less with each list */
+void Model2Video::fade_objects()
+{
+  const float step = 1.f / CASTER_FADE;
+  std::unordered_map<uint64_t, ObjectCast> was;
+  was.swap(m_object_cast);
+  if (!m_scene_listed) { m_objects_gone.clear(); return; }
+  const bool at_once = m_cam_cut || !m_cam.ok || !m_cam_was.ok || was.empty();
+  for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
+  {
+    const scene::Instance &in = m_scene.instances[i];
+    const SceneMore &more = m_scene_more[i];
+    /* (in whatever window, as fade_casters: the sun's window is another one for a few lists
+     * when a flash covers the screen, and the shadows go on from where they were after it; one
+     * judge_aside took out of the picture still casts, as its polygons in m_casters) */
+    if (!more.casts || !more.faces) continue;
+    const uint64_t key = m_motion->object_key(more.object);
+    const auto it = was.find(key);
+    ObjectCast &o = m_object_cast[key];
+    o.in = at_once ? 1.f : it == was.end() ? step : std::min(1.f, it->second.in + step);
+    o.first_face = more.first_face, o.faces = more.faces, o.window = u8(in.window);
+    for (int k = 0; k < 12; k++) o.matrix[k] = in.scale != 1.f ? in.matrix[k] * in.scale : in.matrix[k];
+    std::copy(more.box, more.box + 6, o.box);
+    /* SUN indoors: how much each of its faces is not the ceiling (lamp_cast), going from none to
+     * all over LAMP_FADE lists at the most (m_lamp_in); followed out of doors too, ready when the
+     * lamps come */
+    const bool follows = !at_once && it != was.end() && it->second.first_face == o.first_face && it->second.lamp.size() == o.faces;
+    if (follows) o.lamp = std::move(it->second.lamp);
+    else o.lamp.assign(o.faces, 1.f);
+    for (u32 f = 0; f < o.faces; f++)
+    {
+      const scene::GpuFace &face = m_gpu_faces[o.first_face + f];
+      if (((face.attr >> 8) & 3) == 0 || (face.header[0] & 0xa000) != 0) continue;   /* (casts none) */
+      const int corners = face.attr & 1 ? 4 : 3;
+      float c[4][3];
+      for (int i = 0; i < corners; i++)
+        for (int k = 0; k < 3; k++)
+          c[i][k] = face.corner[i][0] * o.matrix[k] + face.corner[i][1] * o.matrix[3 + k] + face.corner[i][2] * o.matrix[6 + k] + o.matrix[9 + k];
+      const float lamp = lamp_cast(c, corners);
+      o.lamp[f] = follows ? o.lamp[f] + std::clamp(lamp - o.lamp[f], -1.f / LAMP_FADE, 1.f / LAMP_FADE) : lamp;
+    }
+  }
+  for (GoneObject &g : m_objects_gone) g.in -= step;
+  if (at_once) { m_objects_gone.clear(); return; }
+  m_objects_gone.erase(std::remove_if(m_objects_gone.begin(), m_objects_gone.end(), [](const GoneObject &g) { return g.in <= 0.f; }), m_objects_gone.end());
+  for (const auto &[key, o] : was)
+  {
+    if (m_object_cast.count(key) || o.in - step <= 0.f) continue;
+    GoneObject g;
+    g.first_face = o.first_face, g.faces = o.faces, g.in = o.in - step, g.window = o.window;
+    g.lamp = o.lamp;
+    std::copy(o.box, o.box + 6, g.box);
+    /* its axes turned and its origin moved to the world, from the camera it was last seen by */
+    const float none[3] = {0.f, 0.f, 0.f};
+    float origin[3];
+    to_world(m_cam_was, none, origin);
+    for (int a = 0; a < 4; a++)
+    {
+      to_world(m_cam_was, o.matrix + 3 * a, g.world + 3 * a);
+      if (a < 3) for (int k = 0; k < 3; k++) g.world[3 * a + k] -= origin[k];
+    }
+    m_objects_gone.push_back(g);
+  }
+  if (m_objects_gone.size() > 4096) m_objects_gone.clear();
 }
 
 void Model2Video::export_casters(std::vector<GpuVertex> &out, float t) const
@@ -4003,11 +4074,20 @@ void Model2Video::scene_faces_for(const scene::Instance &in, SceneMore &more)
   {
     const size_t first = m_gpu_faces.size();
     scene::gpu_faces(mesh, in.links, in.texture_points, in.texture_headers, words, m_gpu_faces);
-    u32 cutouts = 0;   /* (as vk_renderer's draw_3d picks them: see-through, not checkered) */
-    for (size_t f = first; f < m_gpu_faces.size() && !cutouts; f++) cutouts = (m_gpu_faces[f].header[0] & 0xe000) == 0x6000;
-    found.first->second = {u32(first), u32(m_gpu_faces.size() - first), cutouts};
+    Look &look = found.first->second;
+    look.first_face = u32(first), look.faces = u32(m_gpu_faces.size() - first);
+    for (int k = 0; k < 3; k++) look.box[k] = 1e30f, look.box[3 + k] = -1e30f;
+    for (size_t f = first; f < m_gpu_faces.size(); f++)
+    {
+      const scene::GpuFace &face = m_gpu_faces[f];
+      if ((face.header[0] & 0xe000) == 0x6000) look.cutouts = true;   /* (as vk_renderer's draw_3d picks them: see-through, not checkered) */
+      for (const float *c : face.corner)
+        for (int k = 0; k < 3; k++) look.box[k] = std::min(look.box[k], c[k]), look.box[3 + k] = std::max(look.box[3 + k], c[k]);
+    }
   }
-  more.first_face = found.first->second[0], more.faces = found.first->second[1], more.cutouts = found.first->second[2] != 0;
+  const Look &look = found.first->second;
+  more.first_face = look.first_face, more.faces = look.faces, more.cutouts = look.cutouts;
+  std::copy(look.box, look.box + 6, more.box);
 }
 
 void Model2Video::export_scene(ScenePicture &out, bool between) const
@@ -4015,6 +4095,7 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
   using scene::GpuInstance;
   const raster_state *raster = m_raster.get();
   out.instances.clear(), out.faces = 0, out.left_out = 0, out.between = between, out.moving = 0, out.cutouts = 0;
+  out.boxes.clear();
   /* MOTION SMOOTH: how the camera and each object turned since the previous list (once a list: the
    * pictures between two lists are this one's objects again, another part of the way) */
   const FrameMotion::Turns turns = between ? m_motion->turns(raster->poly_list, raster->poly_list_index) : FrameMotion::Turns();
@@ -4061,13 +4142,18 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
   const size_t hud_at = out.tables.size();
   u32 in_window = 0;
   out.most_in_window = 0;
+  const bool lamps = m_sun_shadows && m_sun_share < LAMPS_BELOW && m_cam.ok;   /* SUN indoors: the ceiling's lamps (fade_objects) */
 
   for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
   {
     const scene::Instance &in = m_scene.instances[i];
     const SceneMore &more = m_scene_more[i];
     if (!in.in_rom()) { out.left_out++; continue; }
-    if (!more.faces || more.aside == SceneMore::LEFT_OUT || in.window >= m_scene.windows.size()) continue;
+    if (!more.faces || in.window >= m_scene.windows.size()) continue;
+    /* SUN shadows: one taken out of the picture once the list was whole (judge_aside) goes on
+     * casting, as its polygons stay in m_casters: only its shadow */
+    const bool shadow_only = more.aside == SceneMore::LEFT_OUT;
+    if (shadow_only && !(m_sun_shadows && more.casts && int(in.window) == m_sun_window)) continue;
     const scene::Window &w = m_scene.windows[in.window];
     GpuInstance &g = out.instances.emplace_back();
     float lod = in.lod, normal_scale = 1.f;
@@ -4080,11 +4166,12 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
     g.window = in.window;
     if (out.instances.size() > 1 && out.instances[out.instances.size() - 2].window != g.window) in_window = 0;
     g.faces_before = int32_t(in_window);
-    in_window += more.faces;
+    if (!shadow_only) in_window += more.faces;
     out.most_in_window = std::max(out.most_in_window, in_window);
     g.flags = (int(in.window) == scene_window ? GpuInstance::SCENE_WINDOW : 0) | (int(in.window) == hud_window ? GpuInstance::HUD_WINDOW : 0) |
               (m_sun.on && int(in.window) == m_sun_window ? GpuInstance::SUN_WINDOW : 0) |
-              (more.cutouts && int(in.window) == scene_window ? GpuInstance::CUTOUTS : 0);
+              (more.cutouts && int(in.window) == scene_window && !shadow_only ? GpuInstance::CUTOUTS : 0) |
+              (shadow_only ? GpuInstance::GONE : 0);
     out.cutouts += (g.flags & GpuInstance::CUTOUTS) != 0;
     g.depth_adjust = in.depth_adjust;
     /* its window on the picture: the pixels whose centres the board's clipping keeps */
@@ -4095,7 +4182,8 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
     g.view_focus[0] = vf[0], g.view_focus[1] = vf[1];
     g.band[0] = 0, g.band[1] = -1;
     if (more.aside == SceneMore::ITS_SIDES) g.band[0] = w.viewport[0] + m_xoffs + 2 * wide, g.band[1] = w.viewport[2] + m_xoffs;
-    g.pad1[0] = g.pad1[1] = 0;
+    g.face_cast = g.pad1 = 0;
+    bool shadow_was_own = false;
     {   /* its motion since the previous list (FrameMotion::between) */
       const FrameMotion::Between m = m_motion->between(more.object, turns);
       const bool moves = m.kind == FrameMotion::Between::STEADY || (between && m.kind == FrameMotion::Between::BETWEEN);
@@ -4103,9 +4191,46 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
       std::memcpy(g.was, m.was, sizeof g.was), std::memcpy(g.to, m.to, sizeof g.to);
       const float *was_focus = m_sun_focus_was[in.window & 0xff];
       g.view_focus_was[0] = was_focus[0], g.view_focus_was[1] = was_focus[1];
-      g.pad2 = 0.f;
       out.moving += moves;
+      shadow_was_own = m.was_own;
     }
+    /* SUN shadows: how much of one it casts (fade_objects) */
+    g.cast = 0.f;
+    if (m_sun_shadows && more.casts && int(in.window) == m_sun_window)
+    {
+      const auto cast = m_object_cast.find(m_motion->object_key(more.object));
+      g.cast = cast == m_object_cast.end() ? 1.f : cast->second.in;
+      /* between two lists its shadow comes from between where it was and where it is, as the
+       * faces it falls on are placed (export_casters): also that of one the picture leaves where
+       * it is, out of sight or passing near; but one that jumped (more than a quarter of its
+       * distance and 4 units: another object took its key), whose shadow would lie in between */
+      if (between && !m_cam_cut && int(g.motion) == GpuInstance::NOW && shadow_was_own && g.view_focus_was[0] != 0.f && g.view_focus_was[1] != 0.f)
+      {
+        bool jumped = false;
+        for (int c = 0; c < 8 && !jumped; c++)
+        {
+          const float p[3] = {more.box[c & 1 ? 3 : 0], more.box[c & 2 ? 4 : 1], more.box[c & 4 ? 5 : 2]};
+          float a[3], b[3];
+          for (int k = 0; k < 3; k++)
+          {
+            a[k] = p[0] * g.matrix[0][k] + p[1] * g.matrix[1][k] + p[2] * g.matrix[2][k] + g.matrix[3][k];
+            b[k] = (p[0] * g.was[k][0] + p[1] * g.was[k][1] + p[2] * g.was[k][2] + g.was[k][3]) / (k < 2 ? g.view_focus_was[k] : 1.f);
+          }
+          const float moved = std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+          const float far = std::max(std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]), std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]));
+          jumped = moved > 0.25f * far + 4.f;
+        }
+        if (!jumped) g.motion = float(GpuInstance::SHADOW_BETWEEN);
+      }
+      /* SUN indoors: each face's share of it under the lamps, after the frame's other numbers */
+      if (lamps && cast != m_object_cast.end() && cast->second.lamp.size() == more.faces && cast->second.first_face == more.first_face)
+      {
+        g.face_cast = int32_t(out.frame.size()) + 1;
+        out.frame.insert(out.frame.end(), cast->second.lamp.begin(), cast->second.lamp.end());
+      }
+    }
+    out.boxes.emplace_back();
+    std::copy(more.box, more.box + 6, out.boxes.back().begin());
     {   /* the planes its polygons are cut by, as the rasterizer makes them from its window (model2_3d_push) */
       const int16_t *c = w.center[in.center & 3];
       const float left = float(c[0] - w.viewport[0]), right = float(w.viewport[2] - c[0]);
@@ -4115,6 +4240,7 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
       g.side[2] = -1.0f / std::hypot(-1.0f, top), g.side_z[2] = top / std::hypot(-1.0f, top);
       g.side[3] = 1.0f / std::hypot(1.0f, bottom), g.side_z[3] = bottom / std::hypot(1.0f, bottom);
     }
+    if (shadow_only) continue;
     out.faces += more.faces;
     /* HD HUD: the textures of its faces the pack replaces */
     if (m_hud_pack)
@@ -4130,6 +4256,51 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
         if (!known) out.tables.push_back(key), out.tables.push_back(entry);
       }
   }
+  /* SUN shadows: the objects gone from the list, each where it was in the world as this list's
+   * camera sees it (between two lists: from where the previous one's saw it) */
+  out.gone_from = out.instances.size();
+  if (m_sun_shadows && m_cam.ok)
+    for (const GoneObject &gone : m_objects_gone)
+    {
+      if (int(gone.window) != m_sun_window) continue;
+      GpuInstance g{};
+      const auto seen_by = [&](const Camera &cam, float m[12]) {
+        for (int a = 0; a < 4; a++)
+        {
+          float w[3] = {gone.world[3 * a], gone.world[3 * a + 1], gone.world[3 * a + 2]};
+          if (a < 3) for (int k = 0; k < 3; k++) w[k] += cam.eye[k];   /* an axis: turned, not moved */
+          to_camera(cam, w, m + 3 * a);
+        }
+      };
+      float now[12];
+      seen_by(m_cam, now);
+      for (int k = 0; k < 12; k++) g.matrix[k / 3][k % 3] = now[k];
+      g.matrix[0][3] = g.matrix[1][3] = 1.f, g.matrix[2][3] = 0.f, g.matrix[3][3] = 1.f;
+      g.light[0] = 0.5774f, g.light[1] = -0.5774f, g.light[2] = 0.5774f;
+      g.first_face = int32_t(gone.first_face), g.faces = int32_t(gone.faces);
+      g.window = m_sun_window;
+      g.flags = GpuInstance::SUN_WINDOW | GpuInstance::GONE;
+      g.view_focus[0] = g.view_focus[1] = 1.f;
+      g.band[1] = -1;
+      g.cast = gone.in;
+      if (lamps && gone.lamp.size() == gone.faces)
+      {
+        g.face_cast = int32_t(out.frame.size()) + 1;
+        out.frame.insert(out.frame.end(), gone.lamp.begin(), gone.lamp.end());
+      }
+      if (between && m_cam_was.ok && !m_cam_cut)
+      {
+        float was[12];
+        seen_by(m_cam_was, was);
+        for (int k = 0; k < 3; k++)
+          for (int j = 0; j < 4; j++) g.was[k][j] = was[3 * j + k];
+        g.view_focus_was[0] = g.view_focus_was[1] = 1.f;
+        g.motion = float(GpuInstance::BETWEEN);
+      }
+      out.instances.push_back(g);
+      out.boxes.emplace_back();
+      std::copy(gone.box, gone.box + 6, out.boxes.back().begin());
+    }
   out.frame[16] = float((out.tables.size() - hud_at) / 2);
   /* the board's order as one number a face, depth first (65536 of them), then the later face
    * first: as many faces a depth as fit under ORDER_KEYS (more in a window: the last ones share) */

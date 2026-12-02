@@ -27,6 +27,7 @@ namespace vk_spirv
 #include "scene.vert.h"
 #include "scene.frag.h"
 #include "scene_near.frag.h"
+#include "scene_shadow.frag.h"
 }
 
 bool VkRenderer::ok(VkResult r, const char *what)
@@ -489,7 +490,8 @@ bool VkRenderer::make_scene_pipelines()
   using namespace vk_spirv;
   VkShaderModule vs = shader(spv_scene_vert, sizeof spv_scene_vert), fs = shader(spv_scene_frag, sizeof spv_scene_frag);
   VkShaderModule near_fs = shader(spv_scene_near_frag, sizeof spv_scene_near_frag);
-  if (!vs || !fs || !near_fs) return false;
+  VkShaderModule cast_fs = shader(spv_scene_shadow_frag, sizeof spv_scene_shadow_frag);
+  if (!vs || !fs || !near_fs || !cast_fs) return false;
   const int32_t poly_samples = this->samples;
   const VkSpecializationMapEntry samples_entry{0, 0, sizeof(int32_t)};
   const VkSpecializationInfo samples_info{1, &samples_entry, sizeof poly_samples, &poly_samples};
@@ -556,7 +558,13 @@ bool VkRenderer::make_scene_pipelines()
   dynamic.dynamicStateCount = 3;
   ci.pNext = &depth_only; ci.pMultisampleState = &one; ci.pColorBlendState = &none;
   made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_NEAR]), "vkCreateGraphicsPipelines");
-  for (VkShaderModule m : {vs, fs, near_fs}) vkDestroyShaderModule(device, m, nullptr);
+  /* SUN shadows: the depth alone of what casts one, seen from the sun (make_pipeline's `shadow`) */
+  stages[1].module = cast_fs; stages[1].pSpecializationInfo = nullptr;
+  raster.depthBiasConstantFactor = 2.f; raster.depthBiasSlopeFactor = 2.5f;
+  depth_state.depthCompareOp = VK_COMPARE_OP_LESS;
+  dynamic.dynamicStateCount = 2;
+  made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_CASTERS]), "vkCreateGraphicsPipelines");
+  for (VkShaderModule m : {vs, fs, near_fs, cast_fs}) vkDestroyShaderModule(device, m, nullptr);
   return made;
 }
 
@@ -963,36 +971,25 @@ bool VkRenderer::draw_scene(const Model2Video &v, const uint32_t *tex0, const ui
   }
   scene_listed = true;
   const std::vector<scene::GpuFace> &faces = v.scene_faces();
-  drawn = scene.instances.size();
+  drawn = scene.gone_from;                         /* (after them: objects of which only the shadow is left) */
   checker_from = drawn; shadow_from = near_from = near_to = edge_from = edge_to = 0;
   shadow_now = false;
   near_now = real_depth;
   have_3d = drawn != 0;
   pending_3d = false;
-  if (!have_3d) return true;
-  /* SUN shadows: the casters as the usual path gives them, seen from the sun (shadow.vert), and
-   * what the map has to cover; for every picture, each where it is at that moment */
-  if (sun_shadows)
+  /* SUN shadows: what the map has to cover (the list's lit polygons, once a list); what casts
+   * them is the list's objects themselves, seen from the sun (record_3d), each where it is at
+   * that moment: nothing to make or to send for them either */
+  if (!listed)
   {
     vertices.clear();
-    v.export_receivers(vertices);
-    const size_t receivers = vertices.size();
-    v.export_casters(vertices, t);
-    shadow_first = receivers, shadow_from = vertices.size();
-    shadow_now = fit_shadow(v, t, receivers, receivers);
+    if (sun_shadows && have_3d) v.export_receivers(vertices);
   }
-  if (shadow_now || !listed) wait_gpu();
-  if (shadow_now)
-  {
-    const VkDeviceSize bytes = vertices.size() * sizeof(vertices[0]);
-    if (bytes > vertex_buffer.size)
-    {
-      free_buffer(vertex_buffer);
-      if (!make_buffer(vertex_buffer, bytes + bytes / 2, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)) return false;
-    }
-    memcpy(vertex_buffer.data, vertices.data(), size_t(bytes));
-  }
+  shadow_first = shadow_from = vertices.size();
+  if (!have_3d) return true;
+  shadow_now = sun_shadows && fit_shadow(v, t, vertices.size(), vertices.size());
   if (listed) return pending_3d = true;
+  wait_gpu();
   if (faces.size() < scene_faces_up) scene_faces_up = 0;   /* (another game's: all again) */
   if (faces.size() > scene_faces_up)
   {
@@ -1086,8 +1083,16 @@ void VkRenderer::record_scene(int pipeline, const float *push, size_t first, siz
   const auto draw = [&](size_t i) {
     vkCmdDraw(cmd, uint32_t(scene.instances[i].faces) * FACE_VERTICES, 1, uint32_t(scene.instances[i].first_face) * FACE_VERTICES, uint32_t(i));
   };
-  if (!only)
-    for (size_t i = first; i < end; i++) draw(i);
+  if (pipeline == SCENE_CASTERS)   /* SUN shadows: what casts one, those of which only the shadow is left too */
+  {
+    for (size_t i = first; i < end; i++)
+      if (scene.instances[i].cast > 0.f) draw(i);
+  }
+  else if (!only)
+  {
+    for (size_t i = first; i < end; i++)
+      if (!(scene.instances[i].flags & scene::GpuInstance::GONE)) draw(i);
+  }
   else   /* SMOOTH CUTOUTS: farthest first (scene_far_first), the next one's edges over them */
     for (uint32_t i : scene_far_first)
       if (i >= first && i < end && (scene.instances[i].flags & only) != 0) draw(i);
@@ -1132,6 +1137,34 @@ bool VkRenderer::fit_shadow(const Model2Video &v, float t, size_t receivers, siz
     }
     if (caster && t1[0] >= lo[0] && t0[0] <= hi[0] && t1[1] >= lo[1] && t0[1] <= hi[1]) cast_lo = std::min(cast_lo, near_sun);
   }
+  /* SCENE DRAWN: the objects that cast, by the box around each one's faces (where it is, and
+   * between two lists where it was too) */
+  if (scene_now)
+    for (size_t i = 0; i < scene.instances.size() && i < scene.boxes.size(); i++)
+    {
+      const scene::GpuInstance &g = scene.instances[i];
+      if (!(g.cast > 0.f)) continue;
+      const std::array<float, 6> &b = scene.boxes[i];
+      const bool moved = t < 1.f && (int(g.motion) == scene::GpuInstance::BETWEEN || int(g.motion) == scene::GpuInstance::SHADOW_BETWEEN) && g.view_focus_was[0] != 0.f && g.view_focus_was[1] != 0.f;
+      float t0[2] = {1e30f, 1e30f}, t1[2] = {-1e30f, -1e30f}, near_sun = 1e30f;
+      for (int c = 0; c < 8; c++)
+      {
+        const float p[3] = {b[c & 1 ? 3 : 0], b[c & 2 ? 4 : 1], b[c & 4 ? 5 : 2]};
+        for (int when = 0; when < (moved ? 2 : 1); when++)
+        {
+          float at[3], q[3];
+          if (when == 0)
+            for (int k = 0; k < 3; k++) at[k] = p[0] * g.matrix[0][k] + p[1] * g.matrix[1][k] + p[2] * g.matrix[2][k] + g.matrix[3][k];
+          else
+            for (int k = 0; k < 3; k++)
+              at[k] = (p[0] * g.was[k][0] + p[1] * g.was[k][1] + p[2] * g.was[k][2] + g.was[k][3]) / (k < 2 ? g.view_focus_was[k] : 1.f);
+          map(at, q);
+          for (int j = 0; j < 2; j++) t0[j] = std::min(t0[j], q[j]), t1[j] = std::max(t1[j], q[j]);
+          near_sun = std::min(near_sun, q[2]);
+        }
+      }
+      if (t1[0] >= lo[0] && t0[0] <= hi[0] && t1[1] >= lo[1] && t0[1] <= hi[1]) cast_lo = std::min(cast_lo, near_sun);
+    }
   if (!(lo[0] < hi[0] && lo[1] < hi[1])) return false;
   /* steady in the world: a square map of one size (one that changed with what is seen, from one
    * step to the next, drew every shadow's edge anew when it did), larger only when what is seen
@@ -1197,11 +1230,20 @@ void VkRenderer::record_3d()
     si.renderArea = {{0, 0}, {uint32_t(SHADOW_SIZE), uint32_t(SHADOW_SIZE)}}; si.layerCount = 1; si.pDepthAttachment = &sz;
     vkCmdBeginRendering(cmd, &si);
     set_area(0, 0, SHADOW_SIZE, SHADOW_SIZE, SHADOW_SIZE, SHADOW_SIZE);
-    const Pass &p = passes[POLYGONS];
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.shadow);
-    vkCmdPushConstants(cmd, p.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, push_bytes, push);
-    vkCmdBindVertexBuffers(cmd, 0, 1, &vertex_buffer.buffer, &zero);
-    vkCmdDraw(cmd, uint32_t(shadow_from - shadow_first), 1, uint32_t(shadow_first), 0);
+    if (scene_now)                                 /* SCENE DRAWN: the objects' faces themselves (scene.vert) */
+    {
+      push[28] = 3.f;
+      record_scene(SCENE_CASTERS, push, 0, scene.instances.size());
+      push[28] = 0.f;
+    }
+    else
+    {
+      const Pass &p = passes[POLYGONS];
+      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.shadow);
+      vkCmdPushConstants(cmd, p.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, push_bytes, push);
+      vkCmdBindVertexBuffers(cmd, 0, 1, &vertex_buffer.buffer, &zero);
+      vkCmdDraw(cmd, uint32_t(shadow_from - shadow_first), 1, uint32_t(shadow_first), 0);
+    }
     vkCmdEndRendering(cmd);
     to_layout(shadow_map, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
@@ -1218,7 +1260,7 @@ void VkRenderer::record_3d()
     if (scene_now)
     {
       vkCmdSetDepthBias(cmd, -REAL_CONSTANT, 0.f, -REAL_SLOPE * float(scale));
-      record_scene(SCENE_NEAR, push, 0, scene.instances.size());
+      record_scene(SCENE_NEAR, push, 0, scene.gone_from);
     }
     else
     {
@@ -1272,9 +1314,9 @@ void VkRenderer::record_3d()
   {
     /* window by window, each over the ones before: the board draws a later window's polygons
      * over all of an earlier one's (the depth, their order within a window, starts again) */
-    for (size_t first = 0, end; first < scene.instances.size(); first = end)
+    for (size_t first = 0, end; first < scene.gone_from; first = end)
     {
-      for (end = first + 1; end < scene.instances.size() && scene.instances[end].window == scene.instances[first].window;) end++;
+      for (end = first + 1; end < scene.gone_from && scene.instances[end].window == scene.instances[first].window;) end++;
       if (first)
       {
         VkClearAttachment clear{};
