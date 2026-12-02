@@ -645,6 +645,8 @@ void SdlFront::game_options(VideoHost &v)
   static const bool world_sent = getenv("VC2_WORLD_SENT") != nullptr;   /* (tests: the world's pieces sent by the game, as the usual path) */
   rt_world_host = rt_world_map && v.video->m_scene_draw && !world_sent;   /* WORLD MAP: the sides' scenery drawn by the renderer itself */
   v.video->m_close_cracks = scene_test == SCENE_USUAL;
+  static const bool weld_off = getenv("VC2_WORLD_WELD_OFF") != nullptr;   /* (tests) */
+  v.video->m_weld_world = rt_world_host && !weld_off;   /* SEAMS with the world's pieces joined once */
   v.no_flash = !fe.settings.cur().shot_flash;     /* SHOT FLASH */
   v.video->m_sun.on = sun;                       /* SUN, for the lists from now on */
   v.video->m_steady_light = !fe.settings.running && !check.on;   /* STEADY LIGHT: PC EDITION's */

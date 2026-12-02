@@ -7,6 +7,7 @@
 #include "world.h"
 #include "view.h"
 #include "m2_model.h"
+#include "weld.h"
 
 using namespace world;
 
@@ -198,6 +199,45 @@ static void model2()
   check(!nn.empty() && nn.hi.y == 2.f && nn.hi.x == 1.f, "a mode without normals");
 }
 
+/* seams: corners that nearly meet become one point */
+static void welds()
+{
+  const float gap = 0.01f;
+  std::vector<Vec3> p = {
+      {10.f, 0.f, 5.f}, {10.004f, 0.f, 5.f},                        /* two walls' corners 4 mm apart */
+      {10.f, 3.f, 5.f}, {10.f, 3.f, 5.f}, {10.006f, 3.f, 5.f},      /* one of them shared by two faces */
+      {20.f, 0.f, 0.f}, {20.f, 0.f, 0.f},                           /* the very same place: joined already */
+      {30.f, 0.f, 0.f}, {30.008f, 0.f, 0.f}, {30.016f, 0.f, 0.f},   /* a row wider than the gap */
+      {40.f, 0.f, 0.f}, {40.02f, 0.f, 0.f},                         /* apart */
+  };
+  const std::vector<Vec3> was = p;
+  const size_t moved = weld(p, gap);
+  check(moved == 5, "the corners that nearly meet move, and no other");
+  check(std::fabs(p[0].x - 10.002f) < 1e-5f && p[0].x == p[1].x, "two corners meet at their middle");
+  check(p[2].x == p[3].x && p[3].x == p[4].x && std::fabs(p[2].x - 10.003f) < 1e-5f, "a place two faces share counts once");
+  check(p[5].x == was[5].x && p[6].x == was[6].x, "the same place is left as it is");
+  check(p[7].x == was[7].x && p[8].x == was[8].x && p[9].x == was[9].x, "a row of near points is not one point");
+  check(p[10].x == was[10].x && p[11].x == was[11].x, "points apart stay apart");
+  /* a strip 4 mm wide next to a wall's corner: its two sides stay two */
+  std::vector<Vec3> thin = {{1.f, 0.f, 0.f}, {1.004f, 0.f, 0.f}, {1.002f, 0.001f, 0.f}, {5.f, 0.f, 0.f}, {5.003f, 0.f, 0.f}};
+  const std::vector<uint32_t> shape = {7, 7, 8, 7, 9};
+  const std::vector<Vec3> thin_was = thin;
+  check(weld(thin, gap, &shape) == 2, "with shapes, only what joins two of them moves");
+  check(thin[0].x == thin_was[0].x && thin[1].x == thin_was[1].x && thin[2].x == thin_was[2].x, "a shape's own corners are never joined");
+  check(thin[3].x == thin[4].x, "corners of two shapes meet");
+  /* two dressings of one wall 4 mm apart are left where they are; with the next wall's corner
+   * between them, the three meet */
+  const auto dressings = [](uint32_t a, uint32_t b) { return (a == 1 && b == 2) || (a == 2 && b == 1); };
+  std::vector<Vec3> two = {{1.f, 0.f, 0.f}, {1.004f, 0.f, 0.f}, {5.f, 0.f, 0.f}, {5.004f, 0.f, 0.f}, {5.002f, 0.001f, 0.f}};
+  const std::vector<uint32_t> whose = {1, 2, 1, 2, 3};
+  const std::vector<Vec3> two_was = two;
+  check(weld(two, gap, &whose, dressings) == 3, "shapes kept apart are joined only through another");
+  check(two[0].x == two_was[0].x && two[1].x == two_was[1].x, "two dressings of one thing are not joined");
+  check(two[2].x == two[3].x && two[3].x == two[4].x && two[2].y == two[4].y, "but meet where a third piece meets both");
+  std::vector<Vec3> one = {{1.f, 2.f, 3.f}};
+  check(weld(one, gap) == 0 && weld(p, 0.f) == 0, "nothing to join");
+}
+
 int main()
 {
   boxes_and_poses();
@@ -206,6 +246,7 @@ int main()
   chains();
   camera();
   model2();
+  welds();
   if (failures) { printf("%d failed\n", failures); return 1; }
   printf("world: all passed\n");
   return 0;

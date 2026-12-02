@@ -102,6 +102,15 @@ void Builder::add(int key, const Placement &place, const Box &model_box)
 World Builder::build(const BuildOptions &options) const
 {
   World w;
+  w.id = 1469598103934665603ull;
+  for (const Entry &e : m_entries)
+  {
+    uint32_t words[2 + 12];
+    words[0] = uint32_t(e.key), words[1] = e.place.model;
+    std::memcpy(words + 2, &e.place.pose, sizeof(float) * 12);
+    for (uint32_t x : words) w.id = (w.id ^ x) * 1099511628211ull;
+    w.id = (w.id ^ e.place.tag) * 1099511628211ull;
+  }
   /* one instance per placement: the same tag (or, untagged, the same model and pose) */
   std::map<std::tuple<uint32_t, uint64_t, std::vector<uint8_t>>, int> index;
   for (const Entry &e : m_entries)

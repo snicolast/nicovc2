@@ -97,6 +97,7 @@ struct World
 {
   std::vector<Instance> instances;
   int keys = 0;                     /* keys 0 .. keys - 1 */
+  uint64_t id = 0;                  /* a number of the lists it was built from: the same lists, the same number */
   std::vector<std::vector<int>> lists;   /* each key's list as it was given: its instances in that order, each once */
   std::vector<std::pair<uint32_t, int>> by_model;   /* (model, instance), sorted: find() */
 

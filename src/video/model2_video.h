@@ -372,6 +372,12 @@ struct Model2Video
   static constexpr float SEAM_GAP = 0.01f;       /* world units (a metre or so each): corners nearer are one point */
   static constexpr float SEAM_NEAREST = 0.05f;   /* corners nearer the camera than this are left alone */
   bool m_close_cracks = true;
+  /* SEAMS, SCENE DRAWN with the WORLD MAP: the world's pieces are joined once (world/weld.h),
+   * not their polygons in every picture: each piece's faces with its corners where they meet the
+   * next piece's, which it is drawn with wherever it is in a list, the game's own or ours
+   * (add_world_side). Not what the world does not have: props, enemies, a stage's intro */
+  bool m_weld_world = false;
+  uint64_t m_world_welded = 0;   /* objects drawn with joined faces (tests) */
   struct Seams   /* close_cracks' own tables, kept from one picture to the next */
   {
     struct Corner { int32_t c[3]; uint32_t i, next; };   /* its cell, its place in the list, the next one in its cell */
@@ -543,6 +549,13 @@ private:
   uint32_t m_side_ride = ~0u;
   int m_side_stretch = -1, m_side_before = -1;
   uint32_t m_side_stretch_list = ~0u;
+  /* SEAMS: for each world (world::World::id), each piece's faces as its model has them (`from`:
+   * the first one in m_gpu_faces) and joined to the pieces next to it (`to`; ~0: nothing of it
+   * moved) */
+  struct WorldWeld { std::vector<u32> from, to; uint64_t corners = 0, moved = 0, pieces = 0; };
+  std::map<uint64_t, WorldWeld> m_world_welds;
+  const WorldWeld &world_weld();
+  u32 welded(int piece, u32 first_face);
   /* a piece's number in the maps the side scenery is followed by (m_extra_shown and the others):
    * apart from the ones the game sends itself (screen::EXTRA_ID) */
   static constexpr uint32_t WORLD_PIECE = 0x40000000;

@@ -14,9 +14,11 @@
 #include "model2_video.h"
 #include "../world/world.h"
 #include "../world/view.h"
+#include "../world/weld.h"
 #include "frame_motion.h"
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -3502,6 +3504,7 @@ void Model2Video::add_world_side(geo_state &geo, int stretch)
       probe.model = words[3], probe.texture_points = words[1], probe.texture_headers = words[2], probe.links = 0xfffff;
       SceneMore look;
       scene_faces_for(probe, look);
+      look.first_face = welded(i, look.first_face);
       for (u32 f = look.faces; f-- > 0;)
       {
         const scene::GpuFace &face = m_gpu_faces[look.first_face + f];
@@ -3553,6 +3556,7 @@ void Model2Video::add_world_side(geo_state &geo, int stretch)
     }
     scene_instance(geo, 1, words[1], words[2], words[3], 0xfffff, to, 1.f, geo.lod, screen::EXTRA_ID | (u32(i + 1) & screen::EXTRA_ID_MASK)).depth_before = depth_before;
     SceneMore &more = m_scene_more.back();
+    if (const u32 joined = welded(i, more.first_face); joined != more.first_face) more.first_face = joined, m_world_welded++;   /* SEAMS */
     more.aside = seen ? SceneMore::WHOLE : SceneMore::LEFT_OUT;
     more.casts = sun;
     if (flash) more.flash[0] = geo.light.x, more.flash[1] = geo.light.y, more.flash[2] = geo.light.pz, more.flash[3] = 1.f;
@@ -3867,8 +3871,111 @@ void Model2Video::tag_scene()
     const auto range = m_shape_models.equal_range(key(in.texture_points, in.texture_headers, in.model));
     for (auto it = range.first; it != range.second && m_scene_tags[i] < 0; ++it) m_scene_tags[i] = w->find(it->second, {p[0], p[1], p[2]});
     (m_scene_tags[i] >= 0 ? m_world_tagged : m_world_untagged)++;
-    if (m_scene_tags[i] >= 0) m_motion->mark_world(m_scene_more[i].object);   /* STEADY COCKPIT: never the car */
+    if (m_scene_tags[i] < 0) continue;
+    m_motion->mark_world(m_scene_more[i].object);   /* STEADY COCKPIT: never the car */
+    SceneMore &more = m_scene_more[i];
+    if (const u32 joined = welded(m_scene_tags[i], more.first_face); joined != more.first_face) more.first_face = joined, m_world_welded++;   /* SEAMS */
   }
+}
+
+/* SEAMS: every piece of the world with its faces' corners in the world, joined where they nearly
+ * meet (world::weld, SEAM_GAP as the usual path's close_cracks), and back in the piece's own
+ * space as faces of its own. Once for each world: the whole stage's models are made here, at its
+ * first list */
+const Model2Video::WorldWeld &Model2Video::world_weld()
+{
+  const world::World &w = *m_world;
+  const auto found = m_world_welds.try_emplace(w.id);
+  WorldWeld &weld = found.first->second;
+  if (!found.second) return weld;
+  const auto began = std::chrono::steady_clock::now();
+  const size_t n = w.instances.size();
+  weld.from.assign(n, ~0u), weld.to.assign(n, ~0u);
+  std::vector<u32> count(n, 0);
+  for (size_t i = 0; i < n; i++)
+  {
+    const uint32_t model = w.instances[i].place.model;
+    const size_t at = MODELS + 16 * size_t(model);
+    if (model > LAST_MODEL || at + 16 > m_data_rom_size) continue;
+    u32 words[4];
+    std::memcpy(words, m_data_rom + at, 16);
+    if ((words[1] | words[2]) & 0x800000) continue;   /* (its texture words in the RAM: another look each time) */
+    scene::Instance probe;
+    probe.model = words[3], probe.texture_points = words[1], probe.texture_headers = words[2], probe.links = 0xfffff;
+    SceneMore look;
+    scene_faces_for(probe, look);
+    if (look.faces) weld.from[i] = look.first_face, count[i] = look.faces;
+  }
+  std::vector<world::Vec3> points;
+  std::vector<uint32_t> shape;
+  /* (each piece a shape: its own corners are as its model has them, a poster's dark edge is a
+   * face a few millimetres bigger behind it; what is joined is one piece to the next, and not
+   * to another dressing of itself, which the game never shows with it) */
+  for (size_t i = 0; i < n; i++)
+    for (u32 f = 0; f < count[i]; f++)
+    {
+      const scene::GpuFace &face = m_gpu_faces[weld.from[i] + f];
+      for (int j = 0; j < (face.attr & 1 ? 4 : 3); j++)
+        points.push_back(w.instances[i].place.pose.apply({face.corner[j][0], face.corner[j][1], face.corner[j][2]})), shape.push_back(uint32_t(i));
+    }
+  const auto dressings = [&](uint32_t a, uint32_t b) {
+    const std::vector<int> &c = w.instances[a].clashes;
+    return std::find(c.begin(), c.end(), int(b)) != c.end();
+  };
+  const std::vector<world::Vec3> was = points;
+  weld.corners = points.size();
+  weld.moved = world::weld(points, SEAM_GAP, &shape, dressings);
+  if (!weld.moved) return weld;
+  size_t at = 0;
+  for (size_t i = 0; i < n; i++)
+  {
+    const size_t first = at;
+    bool moved = false;
+    for (u32 f = 0; f < count[i]; f++)
+      for (int j = 0; j < (m_gpu_faces[weld.from[i] + f].attr & 1 ? 4 : 3); j++, at++) moved |= std::memcmp(&points[at], &was[at], sizeof points[at]) != 0;
+    if (!moved) continue;
+    /* back from the world: the pose's turn the other way round (a pose that is not a turn and a
+     * move, which would not bring a corner back to where it was: the piece as it is) */
+    const world::Pose &pose = w.instances[i].place.pose;
+    const auto back = [&](const world::Vec3 &p, float *c) {
+      const float d[3] = {p.x - pose.t.x, p.y - pose.t.y, p.z - pose.t.z};
+      for (int k = 0; k < 3; k++) c[k] = pose.r[0][k] * d[0] + pose.r[1][k] * d[1] + pose.r[2][k] * d[2];
+    };
+    std::vector<scene::GpuFace> joined(m_gpu_faces.begin() + weld.from[i], m_gpu_faces.begin() + weld.from[i] + count[i]);
+    bool ok = true;
+    size_t k = first;
+    for (scene::GpuFace &face : joined)
+    {
+      const int corners = face.attr & 1 ? 4 : 3;
+      for (int j = 0; j < corners && ok; j++, k++)
+      {
+        float c[3];
+        back(was[k], c);
+        ok = std::fabs(c[0] - face.corner[j][0]) < 0.1f * SEAM_GAP && std::fabs(c[1] - face.corner[j][1]) < 0.1f * SEAM_GAP && std::fabs(c[2] - face.corner[j][2]) < 0.1f * SEAM_GAP;
+        if (ok && std::memcmp(&points[k], &was[k], sizeof points[k]) != 0) back(points[k], face.corner[j]);
+      }
+      if (corners == 3) std::copy(face.corner[2], face.corner[2] + 3, face.corner[3]);   /* (a triangle's fourth is its third) */
+    }
+    if (!ok) continue;
+    weld.to[i] = u32(m_gpu_faces.size()), weld.pieces++;
+    m_gpu_faces.insert(m_gpu_faces.end(), joined.begin(), joined.end());
+  }
+  static const bool tell = getenv("VC2_WORLD_STATS") != nullptr;
+  if (tell)
+    printf("world weld: %zu pieces, %llu corners, %llu moved in %llu pieces, %zu faces in all, %.1f ms\n", n, (unsigned long long)weld.corners,
+           (unsigned long long)weld.moved, (unsigned long long)weld.pieces, m_gpu_faces.size(),
+           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+  return weld;
+}
+
+/* the faces a piece of the world is drawn with: its joined ones when it has them and
+ * `first_face` are its model's own */
+u32 Model2Video::welded(int piece, u32 first_face)
+{
+  if (!m_weld_world || !m_world || piece < 0 || !m_data_rom) return first_face;
+  const WorldWeld &weld = world_weld();
+  if (size_t(piece) >= weld.to.size() || weld.from[size_t(piece)] != first_face || weld.to[size_t(piece)] == ~0u) return first_face;
+  return weld.to[size_t(piece)];
 }
 
 /* SUN indoors: where the camera rides inside. The game cuts each stage and route (0x502010,

@@ -211,7 +211,7 @@ endif()
 add_library(machine OBJECT
     src/runtime/i960_rt.cpp
     src/runtime/wide_scenery.cpp
-    src/world/world.cpp src/world/view.cpp src/world/m2_model.cpp
+    src/world/world.cpp src/world/view.cpp src/world/m2_model.cpp src/world/weld.cpp
     src/runtime/steady_turns.cpp
     src/runtime/debug_jump.cpp
     src/runtime/memory.cpp
@@ -244,7 +244,7 @@ set(VC2_WINDOW_SOURCES
     src/runtime/frame_pacer.cpp src/runtime/gpu_check.cpp src/runtime/raw_mice.cpp src/runtime/crosshairs.cpp src/video/vk_renderer.cpp)
 
 # WORLD MAP (src/world/world.h): no game in it, for the engine to take over
-set(VC2_WORLD_SOURCES src/world/world.cpp src/world/view.cpp src/world/m2_model.cpp)
+set(VC2_WORLD_SOURCES src/world/world.cpp src/world/view.cpp src/world/m2_model.cpp src/world/weld.cpp)
 
 set(VC2_OWN_SOURCES
     ${VC2_WORLD_SOURCES} tests/world_test.cpp

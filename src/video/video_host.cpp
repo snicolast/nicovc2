@@ -470,6 +470,7 @@ void VideoHost::report() const
   if (video->m_world_side)
     printf("world sides: %llu pieces added by the renderer (%llu of them whole, in the game's own gap), %llu more for their shadow only, %llu judged out\n",
            (unsigned long long)video->m_world_side, (unsigned long long)video->m_world_side_whole, (unsigned long long)video->m_world_side_cast, (unsigned long long)video->m_world_side_out);
+  if (video->m_world_welded) printf("world weld: %llu objects drawn with their corners joined to the next piece's\n", (unsigned long long)video->m_world_welded);   /* SEAMS */
   if (video->m_extra_kept || video->m_extra_left)                    /* a wide picture's scenery (tests) */
     printf("wide scenery: %llu objects beside the 4:3 screen, %llu at its sides only, %llu left out, %llu left behind and whole\n",
            (unsigned long long)video->m_extra_kept, (unsigned long long)video->m_extra_sides, (unsigned long long)video->m_extra_left,
