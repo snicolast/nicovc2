@@ -11,6 +11,7 @@ layout(location = 5) flat in int f_sun;     // SUN shadows (poly.vert)
 layout(location = 2) in vec2 s_uv; layout(location = 4) in vec3 s_view;
 // the board's order as a depth (SCENE_DRAWN 1), and the 4:3 screen's columns a side piece of the wide screen keeps out of
 layout(location = 6) flat in float f_key; layout(location = 7) flat in ivec2 f_band;
+layout(location = 8) flat in int f_tie;
 vec3 f_par, f_view;
 #else
 layout(location = 2) noperspective in vec3 f_par;
@@ -32,6 +33,7 @@ layout(set = 0, binding = 10) uniform sampler2D u_near;
 const int REAL = 1 << 24;
 const int U_EVEN = 1 << 25, V_EVEN = 1 << 26;   // EVEN TEXTURE (GpuVertex): the texture's u / v the same at every corner
 const float REAL_SCALE = 1.0 / 1048576.0;   // (poly.vert's)
+const float TIE_NEARER = 1.001;             // REAL DEPTH's ties: how much nearer than what stands
 // scale: of the picture over the board's 496x384; hud_k: HD HUD's pixels per atlas pixel (0 off), hud_w: the atlas's width;
 // smooth_checker: ALPHA BLENDING, the checkerboard polygons drawn whole (blended half over what is behind, vk_renderer)
 // shadow: SUN shadows on, shadow_k their strength, texel: a texel of the map, pad: how far they reach; m0-m2: the view to the map
@@ -291,6 +293,27 @@ void main()
     near = min(near, texelFetch(u_near, clamp(at - ivec2(0, 1), ivec2(0), last), 0).r);
     if (f_par.x * REAL_SCALE < near) discard;
   }
+#if defined(SCENE_DRAWN) && SCENE_DRAWN == 1
+  // REAL DEPTH's ties (rd.x 1, SCENE DRAWN): the board sorts by 16 bits of one depth a polygon, and
+  // of two polygons that meet at their sort corners (a ceiling's far end and the wall there) which
+  // comes first changes with the last bits from one frame to the next: where the wall goes on
+  // above the ceiling it was over it in some frames, a band blinking at the end of FILE 2's long
+  // corridor. What lies flat has no depth test here (the board's order is counted on: a floor
+  // with no hole under a stairwell drawn after it). Only in such a tie it wins, where it is in
+  // front of all that stands on this pixel and its neighbours: two sort depths nearer (f_tie; a
+  // dotted shadow on a floor with it. Not a glass or a sprite: what stands is pushed back a
+  // little in u_near, and a frame drawn on a glass would be taken for behind it)
+  if (u.rd.x > 0.5 && u.rd.x < 1.5 && f_tie != 0)
+  {
+    ivec2 at = ivec2(gl_FragCoord.xy), last = textureSize(u_near, 0) - 1;
+    float stands = texelFetch(u_near, at, 0).r;
+    stands = max(stands, texelFetch(u_near, clamp(at + ivec2(1, 0), ivec2(0), last), 0).r);
+    stands = max(stands, texelFetch(u_near, clamp(at - ivec2(1, 0), ivec2(0), last), 0).r);
+    stands = max(stands, texelFetch(u_near, clamp(at + ivec2(0, 1), ivec2(0), last), 0).r);
+    stands = max(stands, texelFetch(u_near, clamp(at - ivec2(0, 1), ivec2(0), last), 0).r);
+    if (f_par.x * REAL_SCALE > stands * TIE_NEARER) gl_FragDepth = intBitsToFloat(max(floatBitsToInt(f_key) - f_tie, 1));
+  }
+#endif
   th0 = f_hdr.x & 0xffff; th2 = f_hdr.y & 0xffff;
   int poly_luma = (f_hdr.x >> 16) & 0xff;
   // SUN shadows: in the shadow of a caster, this polygon's luma with none of the sun's light
