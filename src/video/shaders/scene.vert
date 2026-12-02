@@ -371,6 +371,7 @@ void main()
   vec3 V[8];                                       // in the camera's space
   for (int i = 0; i < 8; i++) V[i] = vec3(C[i].x / view_focus.x, C[i].y / view_focus.y, C[i].z);
   bool real = false;                               // REAL DEPTH: not the sprites, nor what lies flat
+  bool lying = false;                              // what lies flat (a floor, a ceiling): in front of the rest by its own depth too (rd.x 3)
   if (in_scene && !checker)
   {
     bool sprite = ((th0 >> 13) & 3) == 3;
@@ -380,8 +381,10 @@ void main()
     float along = dot(fan, frame[1].xyz), size2 = dot(fan, fan);
     bool flat_ = size2 > 0.0 && along * along > 0.82 * size2;
     real = !sprite && !flat_;
+    lying = !sprite && flat_;
   }
-  if (u.rd.x > 1.5) { if (!real || checker) { none(); return; } }          // REAL DEPTH's nearest depth: only those
+  if (u.rd.x > 2.5) { if (!lying) { none(); return; } }                    // REAL DEPTH's nearest depth, what lies flat
+  else if (u.rd.x > 1.5) { if (!real || checker) { none(); return; } }     // REAL DEPTH's nearest depth: only those
   else if (u.sc.x > 1.5) { if ((th0 & 0xe000) != 0x6000) { none(); return; } }   // SMOOTH CUTOUTS: the see-through textures' edges
   else if (u.sc.x > 0.5) { if (!checker) { none(); return; } }             // ALPHA BLENDING: the checkered ones, after the rest
   else if (u.smooth_checker != 0.0 && checker) { none(); return; }
@@ -443,7 +446,7 @@ void main()
   }
   if (moved) cx = to * s.z;
   cx += shift * s.z;
-  // REAL DEPTH's nearest depth (rd.x 2): 1/z scaled down, the greater the nearer; else the fragment's is f_key
+  // REAL DEPTH's nearest depth (rd.x 2, 3): 1/z scaled down, the greater the nearer; else the fragment's is f_key
   float depth = u.rd.x > 1.5 ? min(REAL_SCALE, s.z) : 0.5 * s.z;
   gl_Position = vec4(cx / 248.0 - s.z, cy / 192.0 - s.z, depth, s.z);
 }
