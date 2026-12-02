@@ -3776,8 +3776,9 @@ void Model2Video::judge_world_side()
           }
         }
     };
-    if (left_behind)   /* it fills the gap the game left, unless the game has another dressing there */
-    {
+    /* whether the game has another dressing of it there: most of its part on the 4:3 screen at the
+     * very depth of one of the game's own faces */
+    const auto twin = [&]() {
       int points = 0, twins = 0;
       for (const Flat &f : flats)
       {
@@ -3796,7 +3797,11 @@ void Model2Video::judge_world_side()
               if (const float d = depth_at(near[o], x, y); d >= 0.f && std::fabs(d - iz) <= TWIN_DEPTH * iz) { twins++; break; }
         }
       }
-      if (points && twins * 2 < points) more.aside = SceneMore::WHOLE, m_world_side_whole++;
+      return !points || twins * 2 >= points;
+    };
+    if (left_behind)   /* it fills the gap the game left, unless the game has another dressing there */
+    {
+      if (!twin()) more.aside = SceneMore::WHOLE, m_world_side_whole++;
       m_world_side++;
       continue;
     }
@@ -3813,7 +3818,18 @@ void Model2Video::judge_world_side()
     {
       int over = 0;
       if (across) look(6, 0.f, over, unused);
-      if (!across || over * 2 <= looked) { m_world_side++; continue; }
+      if (!across || over * 2 <= looked)
+      {
+        /* A piece of the stretch to come, seen at the side, now coming onto the 4:3 screen where
+         * the game does not draw it yet (FILE 2's shop: a white cabinet behind the counter, the
+         * game's from the next stretch on): cut at the 4:3 screen's edge it was wiped away as the
+         * camera turned towards it. It is where the game is about to put it, so it is drawn
+         * whole, each pixel by its own depth, unless the game has another dressing of it there */
+        static const bool cut = getenv("VC2_WORLD_CUT") != nullptr;   /* (tests: the old way) */
+        if (!cut && j.beside && !twin()) more.aside = SceneMore::WHOLE, m_world_side_whole++;
+        m_world_side++;
+        continue;
+      }
       m_extra_shown.erase(key);
     }
     else if (!seen)
