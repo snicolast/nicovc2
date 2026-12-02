@@ -3678,8 +3678,9 @@ void Model2Video::judge_world_side()
   const int cols = std::max(1, int(std::ceil((right - left) / CELL))), rows = (HEIGHT + CELL - 1) / CELL;
   std::vector<Flat> near;
   std::vector<u8> near_window;
+  std::vector<u32> near_model;   /* (the model of the object each is of) */
   std::vector<std::vector<u32>> cells(size_t(cols) * rows);
-  const auto hides = [&](const Flat &f, u8 window) {
+  const auto hides = [&](const Flat &f, u8 window, u32 model) {
     const int c0 = std::max(0, int(std::floor((f.x0 - left) / CELL))), c1 = std::min(cols - 1, int(std::floor((f.x1 - left) / CELL)));
     const int r0 = std::max(0, int(std::floor(f.y0 / CELL))), r1 = std::min(rows - 1, int(std::floor(f.y1 / CELL)));
     if (c0 > c1 || r0 > r1) return;
@@ -3687,6 +3688,7 @@ void Model2Video::judge_world_side()
       for (int c = c0; c <= c1; c++) cells[size_t(r) * cols + c].push_back(u32(near.size()));
     near.push_back(f);
     near_window.push_back(window);
+    near_model.push_back(model);
   };
   /* the game's own objects' faces, placed as the pieces' are */
   for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
@@ -3694,7 +3696,7 @@ void Model2Video::judge_world_side()
     const scene::Instance &in = m_scene.instances[i];
     if (in.tag != 0 || !in.in_rom() || !m_scene_more[i].faces || in.window >= m_scene.windows.size()) continue;
     place(in, m_scene_more[i], true);
-    for (const Flat &f : flats) hides(f, in.window);
+    for (const Flat &f : flats) hides(f, in.window, in.model);
   }
   for (const WorldSide &j : m_world_sides)
   {
@@ -3799,6 +3801,59 @@ void Model2Video::judge_world_side()
       }
       return !points || twins * 2 >= points;
     };
+    /* whether the game draws that very thing by itself there, a little away (a thing to shoot:
+     * the world has it where a scenery list had it): a good part of it on the 4:3 screen over or
+     * under an object of the game's own of its model */
+    const auto doubled = [&]() {
+      int points = 0, twice = 0;
+      for (const Flat &f : flats)
+      {
+        const float x0 = std::max(f.x0, left43), x1 = std::min(f.x1, right43);
+        const float y0 = std::max(f.y0, 0.f), y1 = std::min(f.y1, float(HEIGHT));
+        if (x0 >= x1 || y0 >= y1) continue;
+        for (int g = 0; g < 36; g++)
+        {
+          const float x = x0 + (x1 - x0) * (g % 6 + 0.5f) / 6, y = y0 + (y1 - y0) * (g / 6 + 0.5f) / 6;
+          if (depth_at(f, x, y) < 0.f) continue;
+          points++;
+          const int c = std::clamp(int((x - left) / CELL), 0, cols - 1), r = std::clamp(int(y / CELL), 0, rows - 1);
+          for (const u32 o : cells[size_t(r) * cols + c])
+            if (near_window[o] == in.window && near_model[o] == in.model && depth_at(near[o], x, y) >= 0.f) { twice++; break; }
+        }
+      }
+      return points && twice * 4 >= points;
+    };
+    /* whether it goes through one of the game's own faces there: before that face at some of its
+     * points on the 4:3 screen and behind it at others (the wall of the room to come, through
+     * this room's wall) */
+    const auto through = [&]() {
+      constexpr float APART = 0.005f;
+      constexpr int EACH = 2, PART = 10;   /* (set against a wall it is a little in it: a tenth at least) */
+      std::unordered_map<u32, std::pair<int, int>> sides;   /* a face of the game's: points before it, behind it */
+      for (const Flat &f : flats)
+      {
+        const float x0 = std::max(f.x0, left43), x1 = std::min(f.x1, right43);
+        const float y0 = std::max(f.y0, 0.f), y1 = std::min(f.y1, float(HEIGHT));
+        if (x0 >= x1 || y0 >= y1) continue;
+        for (int g = 0; g < 36; g++)
+        {
+          const float x = x0 + (x1 - x0) * (g % 6 + 0.5f) / 6, y = y0 + (y1 - y0) * (g / 6 + 0.5f) / 6;
+          const float iz = depth_at(f, x, y);
+          if (iz < 0.f) continue;
+          const int c = std::clamp(int((x - left) / CELL), 0, cols - 1), r = std::clamp(int(y / CELL), 0, rows - 1);
+          for (const u32 o : cells[size_t(r) * cols + c])
+            if (near_window[o] == in.window)
+              if (const float d = depth_at(near[o], x, y); d >= 0.f)
+              {
+                if (d < iz * (1.f - APART)) sides[o].first++;
+                else if (d > iz * (1.f + APART)) sides[o].second++;
+              }
+        }
+      }
+      for (const auto &side : sides)
+        if (const int less = std::min(side.second.first, side.second.second); less >= EACH && less * PART >= side.second.first + side.second.second) return true;
+      return false;
+    };
     if (left_behind)   /* it fills the gap the game left, unless the game has another dressing there */
     {
       if (!twin()) more.aside = SceneMore::WHOLE, m_world_side_whole++;
@@ -3824,9 +3879,12 @@ void Model2Video::judge_world_side()
          * the game does not draw it yet (FILE 2's shop: a white cabinet behind the counter, the
          * game's from the next stretch on): cut at the 4:3 screen's edge it was wiped away as the
          * camera turned towards it. It is where the game is about to put it, so it is drawn
-         * whole, each pixel by its own depth, unless the game has another dressing of it there */
+         * whole, each pixel by its own depth. Not when the game has another dressing of it there
+         * (the world's clashes; one at its very depth; or an object of the game's own of its
+         * model over it: FILE 2's lifebuoys were seen twice), nor
+         * when it goes through a wall of the game's (the corridor to come, through this room's) */
         static const bool cut = getenv("VC2_WORLD_CUT") != nullptr;   /* (tests: the old way) */
-        if (!cut && j.beside && !twin()) more.aside = SceneMore::WHOLE, m_world_side_whole++;
+        if (!cut && j.beside && !doubled() && !m_world->clashes_at(j.piece, m_side_stretch) && !twin() && !through()) more.aside = SceneMore::WHOLE, m_world_side_whole++;
         m_world_side++;
         continue;
       }
