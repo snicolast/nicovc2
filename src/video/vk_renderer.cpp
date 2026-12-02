@@ -977,17 +977,13 @@ bool VkRenderer::draw_scene(const Model2Video &v, const uint32_t *tex0, const ui
   near_now = real_depth;
   have_3d = drawn != 0;
   pending_3d = false;
-  /* SUN shadows: what the map has to cover (the list's lit polygons, once a list); what casts
-   * them is the list's objects themselves, seen from the sun (record_3d), each where it is at
-   * that moment: nothing to make or to send for them either */
-  if (!listed)
-  {
-    vertices.clear();
-    if (sun_shadows && have_3d) v.export_receivers(vertices);
-  }
-  shadow_first = shadow_from = vertices.size();
+  /* SUN shadows: what the map has to cover and what casts them are the list's objects themselves
+   * (fit_shadow; record_3d: seen from the sun, each where it is at that moment): no polygon to
+   * make or to send for them */
+  vertices.clear();
+  shadow_first = shadow_from = 0;
   if (!have_3d) return true;
-  shadow_now = sun_shadows && fit_shadow(v, t, vertices.size(), vertices.size());
+  shadow_now = sun_shadows && fit_shadow(v, t, 0, 0);
   if (listed) return pending_3d = true;
   wait_gpu();
   if (faces.size() < scene_faces_up) scene_faces_up = 0;   /* (another game's: all again) */
@@ -1120,6 +1116,46 @@ bool VkRenderer::fit_shadow(const Model2Video &v, float t, size_t receivers, siz
     float q[3];
     map(d.view, q);
     for (int k = 0; k < 3; k++) lo[k] = std::min(lo[k], q[k]), hi[k] = std::max(hi[k], q[k]);
+  }
+  /* SCENE DRAWN: what the map has to cover is what the camera sees of the lit objects as far as
+   * the shadows reach: its window's pyramid from the eye to shadow_range, and no more of it than
+   * the boxes around those objects hold. From the list's objects alone, no polygon placed */
+  if (scene_now)
+  {
+    float box_lo[3] = {1e30f, 1e30f, 1e30f}, box_hi[3] = {-1e30f, -1e30f, -1e30f};
+    float x0 = 0.f, x1 = 0.f, y0 = 0.f, y1 = 0.f;   /* the pyramid's sides: x and y over z */
+    bool lit = false;
+    for (size_t i = 0; i < scene.gone_from && i < scene.instances.size() && i < scene.boxes.size(); i++)
+    {
+      const scene::GpuInstance &g = scene.instances[i];
+      if (!(g.flags & scene::GpuInstance::SUN_WINDOW) || (g.flags & scene::GpuInstance::GONE) || !(g.cast > 0.f)) continue;
+      if (g.view_focus[0] == 0.f || g.view_focus[1] == 0.f || g.side[0] == 0.f || g.side[1] == 0.f || g.side[2] == 0.f || g.side[3] == 0.f) continue;
+      const float left = g.side_z[0] / g.side[0] / g.view_focus[0], right = -g.side_z[1] / g.side[1] / g.view_focus[0];
+      const float top = -g.side_z[2] / g.side[2] / g.view_focus[1], bottom = g.side_z[3] / g.side[3] / g.view_focus[1];
+      x0 = lit ? std::min(x0, -left) : -left, x1 = lit ? std::max(x1, right) : right;
+      y0 = lit ? std::min(y0, -bottom) : -bottom, y1 = lit ? std::max(y1, top) : top;
+      lit = true;
+      const std::array<float, 6> &b = scene.boxes[i];
+      for (int c = 0; c < 8; c++)
+      {
+        const float p[3] = {b[c & 1 ? 3 : 0], b[c & 2 ? 4 : 1], b[c & 4 ? 5 : 2]};
+        float at[3], q[3];
+        for (int k = 0; k < 3; k++) at[k] = p[0] * g.matrix[0][k] + p[1] * g.matrix[1][k] + p[2] * g.matrix[2][k] + g.matrix[3][k];
+        map(at, q);
+        for (int k = 0; k < 3; k++) box_lo[k] = std::min(box_lo[k], q[k]), box_hi[k] = std::max(box_hi[k], q[k]);
+      }
+    }
+    if (!lit) return false;
+    for (int k = 0; k < 3; k++) lo[k] = 1e30f, hi[k] = -1e30f;
+    for (int c = 0; c < 5; c++)
+    {
+      const float z = c < 4 ? shadow_range : 0.f;
+      const float at[3] = {(c & 1 ? x1 : x0) * z, (c & 2 ? y1 : y0) * z, z};
+      float q[3];
+      map(at, q);
+      for (int k = 0; k < 3; k++) lo[k] = std::min(lo[k], q[k]), hi[k] = std::max(hi[k], q[k]);
+    }
+    for (int k = 0; k < 3; k++) lo[k] = std::max(lo[k], box_lo[k]), hi[k] = std::min(hi[k], box_hi[k]);
   }
   /* the casters over it, nearer the sun (those out of the picture too) */
   float cast_lo = 1e30f;

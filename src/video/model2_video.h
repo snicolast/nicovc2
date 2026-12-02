@@ -316,10 +316,6 @@ struct Model2Video
    * 1: placed that much of the way from where they were in the previous list, as MOTION SMOOTH
    * places the polygons they shade */
   void export_casters(std::vector<GpuVertex> &out, float t = 1.f) const;
-  /* SCENE DRAWN, SUN shadows: the corners of the list's polygons that take them (lit by the sun,
-   * in its window), with only GpuVertex::view and sun (0x100), added to out: what the shadow map
-   * has to cover (the picture itself is drawn from the objects, export_scene) */
-  void export_receivers(std::vector<GpuVertex> &out) const;
   /* t below 1 (MOTION SMOOTH): each polygon also drawn in the previous list is placed that much
    * of the way from where it was there to where it is now (its corners, clipped again) */
   void export_polygons(std::vector<GpuVertex> &out, float t = 1.f) const;

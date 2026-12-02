@@ -3458,32 +3458,55 @@ float Model2Video::roof_over(float ahead) const
   for (float &f : fwd) f /= fl;
   const float side[3] = {up[1] * fwd[2] - up[2] * fwd[1], up[2] * fwd[0] - up[0] * fwd[2], up[0] * fwd[1] - up[1] * fwd[0]};
   float best = -1.f;
-  for (const Caster &c : m_casters)
-  {
-    if (c.window != m_sun_window || c.corners < 3) continue;
+  const auto over = [&](const float (*c)[3], int corners) {
     float q[4][2], h[4];
-    for (int i = 0; i < c.corners; i++)
+    for (int i = 0; i < corners; i++)
     {
-      const float d[3] = {c.c[i][0] - fwd[0] * ahead, c.c[i][1] - fwd[1] * ahead, c.c[i][2] - fwd[2] * ahead};
+      const float d[3] = {c[i][0] - fwd[0] * ahead, c[i][1] - fwd[1] * ahead, c[i][2] - fwd[2] * ahead};
       h[i] = dot(d, up), q[i][0] = dot(d, fwd), q[i][1] = dot(d, side);
     }
     /* the straight line up through the polygon, seen from above */
     int pos = 0, neg = 0;
-    for (int i = 0; i < c.corners; i++)
+    for (int i = 0; i < corners; i++)
     {
-      const float *a = q[i], *b = q[(i + 1) % c.corners];
+      const float *a = q[i], *b = q[(i + 1) % corners];
       const float cr = a[0] * b[1] - a[1] * b[0];
       pos += cr > 0.f, neg += cr < 0.f;
     }
-    if (pos && neg) continue;
-    if (!pos && !neg) continue;   /* (seen edge on: a wall) */
+    if (pos && neg) return;
+    if (!pos && !neg) return;   /* (seen edge on: a wall) */
     /* the height there: the plane of its first three corners */
     const float e1[3] = {q[1][0] - q[0][0], q[1][1] - q[0][1], h[1] - h[0]}, e2[3] = {q[2][0] - q[0][0], q[2][1] - q[0][1], h[2] - h[0]};
     const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
-    if (std::fabs(n[2]) < 1e-6f) continue;
+    if (std::fabs(n[2]) < 1e-6f) return;
     const float height = h[0] + (n[0] * q[0][0] + n[1] * q[0][1]) / n[2];
     if (height > ROOF_LOW && (best < 0.f || height < best)) best = height;
+  };
+  if (m_scene_listed)   /* SCENE DRAWN: the faces of the list's objects, each placed by its matrix */
+  {
+    for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
+    {
+      const scene::Instance &in = m_scene.instances[i];
+      const SceneMore &more = m_scene_more[i];
+      if (!more.casts || !more.faces || int(in.window) != m_sun_window || in.focus[0] == 0.f || in.focus[1] == 0.f) continue;
+      float m[12];
+      for (int k = 0; k < 12; k++) m[k] = in.scale != 1.f ? in.matrix[k] * in.scale : in.matrix[k];
+      for (u32 f = 0; f < more.faces; f++)
+      {
+        const scene::GpuFace &face = m_gpu_faces[more.first_face + f];
+        if (((face.attr >> 8) & 3) == 0 || (face.header[0] & 0xa000) != 0) continue;   /* (casts none) */
+        const int corners = face.attr & 1 ? 4 : 3;
+        float c[4][3];
+        for (int j = 0; j < corners; j++)
+          for (int k = 0; k < 3; k++)
+            c[j][k] = face.corner[j][0] * m[k] + face.corner[j][1] * m[3 + k] + face.corner[j][2] * m[6 + k] + m[9 + k];
+        over(c, corners);
+      }
+    }
+    return best;
   }
+  for (const Caster &c : m_casters)
+    if (c.window == m_sun_window && c.corners >= 3) over(c.c, c.corners);
   return best;
 }
 
@@ -3672,24 +3695,6 @@ void Model2Video::export_casters(std::vector<GpuVertex> &out, float t) const
         for (int j = 0; j < 3; j++) d.view[j] = cam[i][j];
         out.push_back(d);
       }
-  }
-}
-
-void Model2Video::export_receivers(std::vector<GpuVertex> &out) const
-{
-  const raster_state *raster = m_raster.get();
-  GpuVertex d{};
-  d.sun = 0x100;
-  for (u32 i = 0; i < raster->poly_list_index; i++)
-  {
-    const polygon &poly = raster->poly_list[i];
-    if (!poly.sunlit || poly.window != m_sun_window) continue;
-    const float *focus = sun_focus(poly.window);
-    for (int k = 0; k < std::min<int>(poly.num_vertices, 8); k++)
-    {
-      d.view[0] = poly.v[k].x / focus[0], d.view[1] = poly.v[k].y / focus[1], d.view[2] = poly.v[k].pz;
-      out.push_back(d);
-    }
   }
 }
 
