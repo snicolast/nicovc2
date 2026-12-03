@@ -20,9 +20,7 @@
 </p>
 
 > [!NOTE]
-> **Early preview.** The three stages play from start to end, by one or two players, with the
-> port's own renderer, menu and options. More of the enhanced picture options are on the way: the
-> menu shows them as COMING SOON until they are done.
+> More enhanced picture options (ambient occlusion, ray tracing) are on the way: the menu shows them as COMING SOON until they are done.
 
 ## What you get
 

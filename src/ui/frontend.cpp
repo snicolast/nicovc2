@@ -42,7 +42,7 @@ constexpr uint32_t DEBUG_TOP = 0xFF8A7A, DEBUG_BOTTOM = 0xD8402E;   // DEBUG: re
 
 // The early preview release: police tape across the main menu's top-left
 // corner says so (Frontend::police_tape). false for the full release
-constexpr bool PREVIEW_RELEASE = true;
+constexpr bool PREVIEW_RELEASE = false;
 
 double now_seconds() {
     using namespace std::chrono;
