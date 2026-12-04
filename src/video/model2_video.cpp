@@ -12,9 +12,13 @@
  *    needs of each object and polygon through calls marked MOTION SMOOTH.
  * Everything between the "MAME code" markers is otherwise unchanged. */
 #include "model2_video.h"
+#include "../world/world.h"
+#include "../world/view.h"
+#include "../world/weld.h"
 #include "frame_motion.h"
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -1967,6 +1971,8 @@ const u32 *Model2Video::geo_nop(geo_state &geo, u32 opcode, const u32 *input)
 		raster->reverse = k.reverse; raster->cur_window = k.window; std::copy(k.matrix, k.matrix + 12, geo.matrix);
 		geo.focus = k.focus; geo.light = k.light; geo.lod = k.lod; geo.mode = k.mode;
 	}
+	else if ((opcode & 0xfffff & ~screen::WORLD_SIDE_KEY) == screen::WORLD_SIDE && !m_side_scenery)
+		add_world_side(geo, int(opcode & screen::WORLD_SIDE_KEY));   /* WORLD MAP: the sides' scenery is ours to add */
 
 	/* push the opcode to the 3d rasterizer */
 	model2_3d_push(raster, opcode >> 23);
@@ -2013,6 +2019,38 @@ static bool helicopter_part(u32 oba)
 	}
 }
 
+/* SCENE: an object as an instance of the list being parsed, with the geometrizer as it is now
+ * (light, lens, texture parameters, window): the game's own (geo_object_data), or one of the
+ * world's that we add (add_world_side) */
+scene::Instance &Model2Video::scene_instance(geo_state &geo, u32 command, u32 tpa, u32 tha, u32 oba, u32 links, const float *matrix, float scale, float lod, u32 tag)
+{
+	raster_state *raster = geo.raster;
+	scene::Setup now;
+	for (int i = 0; i < 32; i++)
+	{
+		const texture_parameter &tp = geo.texture_parameters[i];
+		now.shade[i].diffuse = tp.diffuse, now.shade[i].ambient = tp.ambient, now.shade[i].specular_control = tp.specular_control, now.shade[i].specular_scale = tp.specular_scale;
+		now.lod[i] = geo.coef_table[i];
+	}
+	if (m_scene.setups.empty() || std::memcmp(&m_scene.setups.back(), &now, sizeof now) != 0) m_scene.setups.push_back(now);
+	scene::Instance &in = m_scene.instances.emplace_back();
+	in.model = oba, in.links = links, in.texture_points = tpa, in.texture_headers = tha, in.command = command;
+	std::copy(matrix, matrix + 12, in.matrix);
+	in.scale = scale;
+	in.light[0] = geo.light.x, in.light[1] = geo.light.y, in.light[2] = geo.light.pz;
+	in.focus[0] = geo.focus.x, in.focus[1] = geo.focus.y;
+	in.lod = lod;
+	in.setup = u32(m_scene.setups.size() - 1);
+	in.mode = u8(geo.mode & 3), in.window = u8(raster->cur_window), in.center = u8(raster->center_sel), in.reverse = raster->reverse != 0;
+	in.depth_adjust = raster->z_adjust;
+	in.depth_before = raster->polygon_z;
+	in.tag = tag;
+	in.first_polygon = raster->poly_list_index;
+	SceneMore &more = m_scene_more.emplace_back();
+	if (m_scene_draw) scene_faces_for(in, more);
+	return in;
+}
+
 /* Command 01: Object Data */
 const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *input)
 {
@@ -2040,39 +2078,25 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 
 	/* SCENE: the object as the game gave it, before the board's path makes its polygons */
 	const size_t scene_at = m_scene.instances.size();
-	{
-		scene::Setup now;
-		for (int i = 0; i < 32; i++)
-		{
-			const texture_parameter &tp = geo.texture_parameters[i];
-			now.shade[i].diffuse = tp.diffuse, now.shade[i].ambient = tp.ambient, now.shade[i].specular_control = tp.specular_control, now.shade[i].specular_scale = tp.specular_scale;
-			now.lod[i] = geo.coef_table[i];
-		}
-		if (m_scene.setups.empty() || std::memcmp(&m_scene.setups.back(), &now, sizeof now) != 0) m_scene.setups.push_back(now);
-		scene::Instance &in = m_scene.instances.emplace_back();
-		in.model = oba, in.links = obc ? obc : 0xfffff, in.texture_points = tpa, in.texture_headers = tha, in.command = opcode >> 23;
-		std::copy(pulled ? game_matrix : geo.matrix, (pulled ? game_matrix : geo.matrix) + 12, in.matrix);
-		in.scale = pulled ? m_heli_pull : 1.f;
-		in.light[0] = geo.light.x, in.light[1] = geo.light.y, in.light[2] = geo.light.pz;
-		in.focus[0] = geo.focus.x, in.focus[1] = geo.focus.y;
-		in.lod = game_lod;
-		in.setup = u32(m_scene.setups.size() - 1);
-		in.mode = u8(geo.mode & 3), in.window = u8(raster->cur_window), in.center = u8(raster->center_sel), in.reverse = raster->reverse != 0;
-		in.depth_adjust = raster->z_adjust;
-		in.depth_before = raster->polygon_z;
-		in.tag = m_side_scenery ? (m_extra_id ? m_extra_id : screen::EXTRA_ID) : 0;
-		in.first_polygon = raster->poly_list_index;
-		SceneMore &more = m_scene_more.emplace_back();
-		if (m_scene_draw) scene_faces_for(in, more);
-	}
+	scene_instance(geo, opcode >> 23, tpa, tha, oba, obc ? obc : 0xfffff, pulled ? game_matrix : geo.matrix, pulled ? m_heli_pull : 1.f, game_lod,
+	               m_side_scenery ? (m_extra_id ? m_extra_id : screen::EXTRA_ID) : 0);
 	if (m_scene_check.on) m_scene_check.words.clear(), m_push_log = &m_scene_check.words;
+
+	/* SCENE DRAWN on its own (m_scene_only): the object goes to the picture as an instance, with
+	 * its faces as they are in m_gpu_faces, and nothing reads its polygons: the board's path is
+	 * left out for it, all but the sort depth it would leave behind */
+	const bool whole = m_scene_only && m_scene_draw && m_scene_more[scene_at].faces && !m_scene_check.on && !m_side_scenery;
 
 	/* push the initial set of data to the 3d rasterizer */
 	m_motion->begin_object(uint64_t(oba) << 24 ^ uint64_t(tha) << 4 ^ tpa, oba, true, m_geo->matrix, m_geo->focus);   /* MOTION SMOOTH */
 	m_scene_more.back().object = m_motion->object();
-	model2_3d_push(raster, opcode >> 23);
-	model2_3d_push(raster, tpa);
-	model2_3d_push(raster, tha);
+	m_motion->whole(m_motion->object(), m_scene_more.back().faces, m_scene_more.back().box);
+	if (!whole)
+	{
+		model2_3d_push(raster, opcode >> 23);
+		model2_3d_push(raster, tpa);
+		model2_3d_push(raster, tha);
+	}
 
 	/* select where we're reading polygon information from */
 	if (oba & 0x01000000)
@@ -2121,7 +2145,12 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 				if (geo.texture_parameters[i].diffuse > 0) geo.texture_parameters[i].ambient = geo.texture_parameters[i].ambient * m_sun.ambient + geo.texture_parameters[i].diffuse * m_sun.fill;
 			}
 	}
-	switch (geo.mode & 3)
+	if (whole)
+	{
+		raster->polygon_z = scene::depth_after(m_gpu_faces.data() + m_scene_more[scene_at].first_face, m_scene_more[scene_at].faces, geo.matrix, raster->polygon_z);
+		m_scene_left += m_scene_more[scene_at].faces;
+	}
+	else switch (geo.mode & 3)
 	{
 		/* Normals present, No Specular */
 		case 0: geo_parse_np_ns(geo, obp, obc); break;
@@ -3177,6 +3206,7 @@ void Model2Video::geo_parse()
 	m_extra_list++;
 	m_extra_judged.clear();
 	m_extra_saved.clear();
+	m_world_sides.clear();
 	for (auto i = m_extra_refused.begin(); i != m_extra_refused.end();)
 		i = m_extra_list - i->second > EXTRA_FORGOTTEN ? m_extra_refused.erase(i) : std::next(i);
 	m_dressing = 0;
@@ -3192,6 +3222,8 @@ void Model2Video::geo_parse()
 		i = i->second != m_dressing ? m_extra_dressed_out.erase(i) : std::next(i);
 	m_scene.clear(), m_scene_more.clear();   /* SCENE */
 	m_scene_listed = m_scene_draw;
+	m_scene_left = 0;
+	m_motion->by_objects = m_scene_draw;   /* (its turns and weights from the objects as wholes) */
 	m_scene_sun.ready = m_sun_ready, m_scene_sun.share = m_sun_share;
 	m_scene_sun.light[0] = m_sun_light.x, m_scene_sun.light[1] = m_sun_light.y, m_scene_sun.light[2] = m_sun_light.pz;
 	std::copy(m_cam.axis + 3, m_cam.axis + 6, m_scene_sun.up);
@@ -3235,13 +3267,35 @@ void Model2Video::geo_parse()
 		c.lists++, c.most = std::max<uint64_t>(c.most, m_scene.instances.size()), c.loose += m_scene.loose_polygons, c.setups += m_scene.setups.size();
 	}
 	if (!m_extra_judged.empty()) judge_aside();   /* VC2 wide screen */
+	if (!m_world_sides.empty()) judge_world_side();   /* (the pieces of the WORLD MAP we added) */
+	tag_scene();   /* WORLD MAP */
 	m_motion->steady_cockpit = m_steady_cockpit;   /* STEADY COCKPIT */
+	/* SCENE DRAWN, MOTION SMOOTH: with no piece of the world in the list (an intro, the attract's
+	 * scenes), FrameMotion votes the camera's turn among its objects, each weighing as its polygons
+	 * did: by the faces of it that are seen. By all its faces the players' car, all around the
+	 * camera, outweighed the street outside, and the camera was taken to turn with the car */
+	if (m_scene_listed)
+	{
+		bool world = false;
+		for (const SceneMore &more : m_scene_more) world = world || m_motion->world(more.object);
+		for (size_t i = 0; !world && i < m_scene.instances.size() && i < m_scene_more.size(); i++)
+		{
+			const scene::Instance &in = m_scene.instances[i];
+			const SceneMore &more = m_scene_more[i];
+			const bool known = more.faces && in.window < m_scene.windows.size();
+			m_motion->weigh(more.object, known ? scene::faces_seen(in, m_scene.windows[in.window], m_gpu_faces.data() + more.first_face, more.faces, m_raster->master_z_clip) : 0);
+		}
+	}
 	m_motion->finish(m_raster->poly_list, m_raster->poly_list_index);   /* MOTION SMOOTH */
 	if (m_sun.on)
 	{
-		u32 count[256] = {};
-		for (u32 i = 0; i < m_raster->poly_list_index; i++) count[m_raster->poly_list[i].window]++;
-		m_sun_window = int(std::max_element(count, count + 256) - count);
+		if (m_scene_listed) m_sun_window = faces_window();   /* SCENE DRAWN */
+		else
+		{
+			u32 count[256] = {};
+			for (u32 i = 0; i < m_raster->poly_list_index; i++) count[m_raster->poly_list[i].window]++;
+			m_sun_window = int(std::max_element(count, count + 256) - count);
+		}
 		sun_follow_camera();
 		for (Caster &c : m_casters) c.key = m_motion->object_key(c.object) * 0x100000001b3ull + c.part;   /* (as FrameMotion::finish keys the polygons) */
 		follow_indoors();
@@ -3332,8 +3386,13 @@ void Model2Video::to_camera(const Camera &cam, const float *w, float *c)
   for (int i = 0; i < 3; i++) c[i] = d[0] * cam.axis[i] + d[1] * cam.axis[3 + i] + d[2] * cam.axis[6 + i];
 }
 
-bool Model2Video::scenery_camera(Camera &out) const
+bool Model2Video::scenery_camera(Camera &out, int window) const
 {
+  if (window < 0) window = m_sun_window;
+  /* WORLD MAP drawn by the renderer: the matrix the game placed this list's scenery with, as
+   * add_world_side had it (in every list with the sides' mark, not only those with two pieces
+   * that have no turn of their own) */
+  if (m_side_cam_list == m_extra_list && m_side_cam_window == window) { out = m_side_cam; return out.ok; }
   if (!m_peek32 || !m_workram || !m_data_rom) return false;
   const auto in_rom = [](uint32_t a) { return a >= 0x10000 && a < 0x200000 && !(a & 3); };
   uint32_t stage, route, stretch;
@@ -3360,7 +3419,7 @@ bool Model2Video::scenery_camera(Camera &out) const
     for (int k = 0; k < 3; k++) { const uint32_t b = m_peek32(a + 12 + 4 * k); std::memcpy(&p[k], &b, 4); }
     for (const scene::Instance &in : m_scene.instances)   /* the game's own list's (not the wide screen's side scenery) */
     {
-      if (in.tag != 0 || in.window != m_sun_window || in.texture_points != words[1] || in.texture_headers != words[2] || in.model != words[3]) continue;
+      if (in.tag != 0 || int(in.window) != window || in.texture_points != words[1] || in.texture_headers != words[2] || in.model != words[3]) continue;
       float o[12];
       for (int i = 0; i < 12; i++) o[i] = in.scale != 1.f ? in.matrix[i] * in.scale : in.matrix[i];
       Cand &c = cand.emplace_back();
@@ -3389,6 +3448,604 @@ bool Model2Video::scenery_camera(Camera &out) const
   for (int j = 0; j < 3; j++) out.eye[j] = -(m[3 * j] * m[9] + m[3 * j + 1] * m[10] + m[3 * j + 2] * m[11]);
   out.ok = std::isfinite(out.eye[0]) && std::isfinite(out.eye[1]) && std::isfinite(out.eye[2]);
   return out.ok;
+}
+
+/* WORLD MAP drawn by the renderer (SCENE DRAWN; screen::WORLD_SIDE, `stretch`: the one the game's
+ * own list is of). The game has just sent its own scenery; here the wide screen's sides get the
+ * rest of the world: each piece within m_world_reach stretches that the camera sees, but those
+ * the game made props of. None of them
+ * goes through the board's path: each is an instance of this list, the camera's matrix times its
+ * place in the world, with the geometrizer as the game's own scenery left it. What of each the
+ * picture shows is settled once the list is whole (judge_world_side): on the 4:3 screen the
+ * picture is the game's */
+void Model2Video::add_world_side(geo_state &geo, int stretch)
+{
+  raster_state *raster = geo.raster;
+  const world::World *w = m_world;
+  if (!w || w->instances.empty() || !m_scene_draw || m_wide <= 0 || !m_data_rom) return;
+  const int window = raster->cur_window;
+  if (size_t(window) >= m_scene.windows.size() || geo.focus.x == 0.f || geo.focus.y == 0.f) return;
+  /* the camera: the matrix the game's TGP had as it sent its scenery, written into the list just
+   * before the mark (rt_wide_scenery): the world into the camera's space, exactly as the game's
+   * own objects were placed with it */
+  float m[12];
+  std::copy(geo.matrix, geo.matrix + 12, m);
+  Camera cam;
+  std::copy(m, m + 9, cam.axis);
+  for (int j = 0; j < 3; j++) cam.eye[j] = -(m[3 * j] * m[9] + m[3 * j + 1] * m[10] + m[3 * j + 2] * m[11]);
+  cam.ok = std::isfinite(cam.eye[0]) && std::isfinite(cam.eye[1]) && std::isfinite(cam.eye[2]);
+  if (!cam.ok) return;
+  m_side_cam = cam, m_side_cam_list = m_extra_list, m_side_cam_window = window;   /* (tag_scene) */
+  world::Camera view;
+  for (int i = 0; i < 3; i++)
+  {
+    for (int j = 0; j < 3; j++) view.to_camera.r[i][j] = m[3 * j + i];
+    (i == 0 ? view.to_camera.t.x : i == 1 ? view.to_camera.t.y : view.to_camera.t.z) = m[9 + i];
+  }
+  {   /* how wide its window sees (widened for the sides already), and a little more: a piece
+       * coming into sight has its place of the list before to move from (MOTION SMOOTH) */
+    constexpr float MARGIN = 1.15f;
+    const scene::Window &win = m_scene.windows[window];
+    const int16_t *c = win.center[raster->center_sel & 3];
+    view.tan_x = MARGIN * float(std::max(c[0] - win.viewport[0], win.viewport[2] - c[0])) / std::fabs(geo.focus.x);
+    view.tan_y = MARGIN * float(std::max(c[1] - win.viewport[1], win.viewport[3] - c[1])) / std::fabs(geo.focus.y);
+  }
+  const bool world_light = std::fabs(geo.light.x - 0.5774f) < 0.01f && std::fabs(geo.light.y + 0.5774f) < 0.01f && std::fabs(geo.light.pz - 0.5774f) < 0.01f;
+  const bool flash = m_steady_light && !world_light && (geo.light.x != 0.f || geo.light.y != 0.f || geo.light.pz != 0.f);
+  const bool sun = m_sun_ready && (world_light || flash);
+  if (m_side_stretch_list != m_extra_list)   /* what the game's own list had the last time, when that was another stretch's */
+  {
+    const uint32_t ride = m_dressing ? (m_dressing - 1) >> 16 : ~0u;   /* (the stage and the route) */
+    m_side_before = m_side_ride == ride && m_side_stretch != stretch ? m_side_stretch : -1;
+    m_side_ride = ride, m_side_stretch = stretch, m_side_stretch_list = m_extra_list;
+  }
+  /* all of them, another dressing of what the game's list has too (such a one may have the wider
+   * piece for the sides, and what of it would show on the 4:3 screen is judged), in the order the
+   * usual wide picture's extra scenery comes in: the lists of the stretches before and after, the
+   * nearest first, each in its own order. The board sorts by depth and, in one depth, by that
+   * order; a piece that two of those lists have comes twice there, so its place is the last one
+   * (two dressings of one wall, FILE 3's corridor: the one both lists have is the one in front) */
+  std::vector<int> order;
+  std::vector<size_t> last(w->instances.size(), 0);
+  {
+    const auto take = [&](int key) {
+      if (key < 0 || size_t(key) >= w->lists.size()) return;
+      for (int i : w->lists[size_t(key)])
+        if (size_t(i) < last.size()) last[size_t(i)] = order.size(), order.push_back(i);
+    };
+    for (int d = 1; d <= m_world_reach; d++) take(stretch - d), take(stretch + d);
+  }
+  /* the sort depth the board would be left with after each piece's last polygon: the next one's
+   * polygons "as the polygon before" take it (scene::Instance::depth_before) */
+  float depth = raster->polygon_z;
+  for (size_t at_order = 0; at_order < order.size(); at_order++)
+  {
+    const int i = order[at_order];
+    const world::Instance &piece = w->instances[size_t(i)];
+    if (piece.at(stretch)) continue;   /* the game's own list has it */
+    if (m_world_props && size_t(i) < m_world_props->size() && (*m_world_props)[size_t(i)]) continue;
+    const world::Placement &place = piece.place;
+    const size_t at = MODELS + 16 * size_t(place.model);
+    if (place.model > LAST_MODEL || at + 16 > m_data_rom_size) continue;
+    u32 words[4];
+    std::memcpy(words, m_data_rom + at, 16);
+    float to[12];
+    {
+      const float t[3] = {place.pose.t.x, place.pose.t.y, place.pose.t.z};
+      for (int k = 0; k < 3; k++)
+      {
+        for (int c = 0; c < 3; c++) to[3 * c + k] = m[k] * place.pose.r[0][c] + m[3 + k] * place.pose.r[1][c] + m[6 + k] * place.pose.r[2][c];
+        to[9 + k] = m[9 + k] + m[k] * t[0] + m[3 + k] * t[1] + m[6 + k] * t[2];
+      }
+    }
+    const float depth_before = depth;
+    {
+      scene::Instance probe;
+      probe.model = words[3], probe.texture_points = words[1], probe.texture_headers = words[2], probe.links = 0xfffff;
+      SceneMore look;
+      scene_faces_for(probe, look);
+      depth = scene::depth_after(m_gpu_faces.data() + welded(i, look.first_face), look.faces, to, depth);
+    }
+    if (last[size_t(i)] != at_order) continue;   /* (it comes again) */
+    /* as keep_if_aside begins: one refused or dressed out stays out, but one the game's own list
+     * has just had */
+    const u32 key = WORLD_PIECE | u32(i + 1);
+    /* (near: of a stretch next to this one, as the usual wide picture's extra scenery; only such
+     * a one is left behind by the game's list) */
+    const bool near = piece.distance(stretch) <= m_world_near;
+    const bool was_own = near && m_side_before >= 0 && piece.at(m_side_before);
+    if (was_own) m_extra_refused.erase(key);
+    else if (const auto r = m_extra_refused.find(key); r != m_extra_refused.end())
+    {
+      r->second = m_extra_list;
+      m_world_side_out++;
+      continue;
+    }
+    if (!was_own && m_dressing && m_extra_dressed_out.count(key)) { m_world_side_out++; continue; }
+    /* SUN shadows: one the game's own list had and left behind goes on casting, out of the
+     * camera's sight too (keep_casters_aside: the ground went from shade to sun at once as a
+     * stretch ended); not one of a stretch to come or of another room at the same place, which
+     * would shade what it never does in the game. Those in sight: judge_world_side. */
+    const bool seen = view.sees(piece.box);
+    if (!seen)
+    {
+      const auto behind = m_left_behind.find(key);
+      const bool left = near && (was_own || (behind != m_left_behind.end() && m_extra_list - behind->second <= LEFT_BEHIND_GONE));
+      if (left) m_left_behind[key] = m_extra_list;
+      if (!(left && sun && m_keep_casters)) continue;
+    }
+    scene_instance(geo, 1, words[1], words[2], words[3], 0xfffff, to, 1.f, geo.lod, screen::EXTRA_ID | (u32(i + 1) & screen::EXTRA_ID_MASK)).depth_before = depth_before;
+    SceneMore &more = m_scene_more.back();
+    if (const u32 joined = welded(i, more.first_face); joined != more.first_face) more.first_face = joined, m_world_welded++;   /* SEAMS */
+    more.aside = seen ? SceneMore::WHOLE : SceneMore::LEFT_OUT;
+    more.casts = sun;
+    if (flash) more.flash[0] = geo.light.x, more.flash[1] = geo.light.y, more.flash[2] = geo.light.pz, more.flash[3] = 1.f;
+    m_motion->begin_object(uint64_t(words[3]) << 24 ^ uint64_t(words[2]) << 4 ^ words[1], words[3], true, to, geo.focus);   /* MOTION SMOOTH */
+    more.object = m_motion->object();
+    m_motion->whole(more.object, more.faces, more.box);
+    m_motion->mark_world(more.object);
+    if (seen) m_world_sides.push_back({m_scene_more.size() - 1, i, was_own, near});
+    else m_world_side_cast++;
+  }
+}
+
+/* WORLD MAP drawn by the renderer: the pieces add_world_side put in this list, judged with the
+ * list whole as the usual path judges the scenery the game sends for the sides (keep_if_aside,
+ * judge_aside, keep_casters_aside: the same rules and the same memory of them, m_extra_shown and
+ * the others), but from the pieces' faces, placed here for it: none of them went through the
+ * board's path. What hides them on the 4:3 screen is the game's own objects' faces, placed the
+ * same way */
+void Model2Video::judge_world_side()
+{
+  constexpr float WAS_OWN_REACH = 48.f, TWIN_DEPTH = 0.005f;
+  constexpr int CELL = 16, GRID = 48, SKY_SEEN = 6;
+  raster_state *raster = m_raster.get();
+  struct Flat { float x[8], y[8], iz[8]; int k; float x0, x1, y0, y1; };
+  const auto bounds = [](Flat &f) {
+    f.x0 = f.y0 = 1e30f, f.x1 = f.y1 = -1e30f;
+    for (int k = 0; k < f.k; k++) f.x0 = std::min(f.x0, f.x[k]), f.x1 = std::max(f.x1, f.x[k]), f.y0 = std::min(f.y0, f.y[k]), f.y1 = std::max(f.y1, f.y[k]);
+  };
+  const auto depth_at = [](const Flat &f, float x, float y) {
+    if (x < f.x0 || x > f.x1 || y < f.y0 || y > f.y1) return -1.f;
+    for (int k = 1; k + 1 < f.k; k++)
+    {
+      const float ax = f.x[0], ay = f.y[0], bx = f.x[k], by = f.y[k], cx = f.x[k + 1], cy = f.y[k + 1];
+      const float d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (std::fabs(d) < 1e-9f) continue;
+      const float a = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d, b = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d, c = 1.f - a - b;
+      if (a >= 0.f && b >= 0.f && c >= 0.f) return a * f.iz[0] + b * f.iz[k] + c * f.iz[k + 1];
+    }
+    return -1.f;
+  };
+  /* a piece's faces on the screen as the board would have them: the ones it draws (not a link
+   * only, not seen from behind, not too far), cut by its window's four sides */
+  std::vector<Flat> flats;
+  const auto place = [&](const scene::Instance &in, const SceneMore &more, bool hiding = false) {
+    flats.clear();
+    const scene::Window &w = m_scene.windows[in.window];
+    const int16_t *c = w.center[in.center & 3];
+    const float planes[4][3] = {{1.f, 0.f, float(c[0] - w.viewport[0])}, {-1.f, 0.f, float(w.viewport[2] - c[0])}, {0.f, -1.f, float(w.viewport[3] - c[1])}, {0.f, 1.f, float(c[1] - w.viewport[1])}};
+    const float cx = float(c[0]), cy = float(HEIGHT - c[1] + m_crtc_yoffset);
+    float m[12];
+    for (int k = 0; k < 12; k++) m[k] = in.scale != 1.f ? in.matrix[k] * in.scale : in.matrix[k];   /* (as export_scene) */
+    for (u32 fi = 0; fi < more.faces; fi++)
+    {
+      const scene::GpuFace &face = m_gpu_faces[more.first_face + fi];
+      if (hiding && (face.header[0] & 0x8000)) continue;   /* (checkered: glass and the like hide nothing) */
+      int n = face.attr & 1 ? 4 : 3;
+      float P[4][3], S[8][3], T[8][3];
+      /* (those of a texture kind never drawn count too, as the board's path has them) */
+      if (!scene::face_placed(in, m, face, raster->master_z_clip, P)) continue;
+      for (int j = 0; j < n; j++) S[j][0] = P[j][0] * in.focus[0], S[j][1] = P[j][1] * in.focus[1], S[j][2] = P[j][2];
+      for (int side = 0; side < 4 && n > 2; side++)
+      {
+        const float *pl = planes[side];
+        int out = 0;
+        for (int j = 0; j < n && out < 8; j++)
+        {
+          const float *a = S[j], *b = S[(j + 1) % n];
+          const float da = a[0] * pl[0] + a[1] * pl[1] + a[2] * pl[2], db = b[0] * pl[0] + b[1] * pl[1] + b[2] * pl[2];
+          if (da >= 0.f) std::copy(a, a + 3, T[out++]);
+          if ((da >= 0.f) != (db >= 0.f) && out < 8)
+          {
+            const float s = da / (da - db);
+            for (int k = 0; k < 3; k++) T[out][k] = a[k] + (b[k] - a[k]) * s;
+            out++;
+          }
+        }
+        n = out;
+        std::memcpy(S, T, sizeof(float) * 3 * size_t(n));
+      }
+      if (n < 3) continue;
+      Flat &f = flats.emplace_back();
+      f.k = n;
+      for (int j = 0; j < n; j++)
+      {
+        const float depth = std::max(S[j][2], 1e-6f);
+        f.x[j] = cx + S[j][0] / depth, f.y[j] = cy - S[j][1] / depth, f.iz[j] = 1.f / depth;
+      }
+      bounds(f);
+    }
+  };
+  /* the game's polygons on the 4:3 screen that hide what is behind them (not checkered ones such
+   * as glass), by the CELL x CELL squares of it they cover */
+  float left = 1e30f, right = -1e30f;
+  for (const WorldSide &j : m_world_sides)
+  {
+    const scene::Window &w = m_scene.windows[m_scene.instances[j.instance].window];
+    left = std::min(left, float(w.viewport[0] + m_wide)), right = std::max(right, float(w.viewport[2] - m_wide));
+  }
+  const int cols = std::max(1, int(std::ceil((right - left) / CELL))), rows = (HEIGHT + CELL - 1) / CELL;
+  std::vector<Flat> near;
+  std::vector<u8> near_window;
+  std::vector<u32> near_model;   /* (the model of the object each is of) */
+  std::vector<std::vector<u32>> cells(size_t(cols) * rows);
+  const auto hides = [&](const Flat &f, u8 window, u32 model) {
+    const int c0 = std::max(0, int(std::floor((f.x0 - left) / CELL))), c1 = std::min(cols - 1, int(std::floor((f.x1 - left) / CELL)));
+    const int r0 = std::max(0, int(std::floor(f.y0 / CELL))), r1 = std::min(rows - 1, int(std::floor(f.y1 / CELL)));
+    if (c0 > c1 || r0 > r1) return;
+    for (int r = r0; r <= r1; r++)
+      for (int c = c0; c <= c1; c++) cells[size_t(r) * cols + c].push_back(u32(near.size()));
+    near.push_back(f);
+    near_window.push_back(window);
+    near_model.push_back(model);
+  };
+  /* the game's own objects' faces, placed as the pieces' are */
+  for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
+  {
+    const scene::Instance &in = m_scene.instances[i];
+    if (in.tag != 0 || !in.in_rom() || !m_scene_more[i].faces || in.window >= m_scene.windows.size()) continue;
+    place(in, m_scene_more[i], true);
+    for (const Flat &f : flats) hides(f, in.window, in.model);
+  }
+  for (const WorldSide &j : m_world_sides)
+  {
+    const scene::Instance &in = m_scene.instances[j.instance];
+    SceneMore &more = m_scene_more[j.instance];
+    const scene::Window &w = m_scene.windows[in.window];
+    const float left43 = float(w.viewport[0] + m_wide), right43 = float(w.viewport[2] - m_wide);
+    const u32 key = WORLD_PIECE | u32(j.piece + 1);
+    place(in, more);
+    /* SUN shadows (keep_casters_aside): only one the game's own list had, kept */
+    const auto casters = [&](bool kept) {
+      bool cast = false;
+      if (kept)
+      {
+        const auto it = m_left_behind.find(key);
+        if (j.was_own || (j.beside && it != m_left_behind.end() && m_extra_list - it->second <= LEFT_BEHIND_GONE)) m_left_behind[key] = m_extra_list, cast = true;
+      }
+      if (!cast) more.casts = false;
+    };
+    bool inside = false, across = false;   /* on the 4:3 screen; a face of it at both sides */
+    float in0 = 1e30f, in1 = -1e30f;
+    for (const Flat &f : flats)
+      if (f.x1 > left43 && f.x0 < right43)
+      {
+        inside = true;
+        in0 = std::min(in0, std::max(f.x0, left43)), in1 = std::max(in1, std::min(f.x1, right43));
+        across = across || (f.x0 < left43 && f.x1 > right43);
+      }
+    if (!inside)
+    {
+      if (!flats.empty()) m_extra_shown[key] = m_extra_list;
+      casters(true);
+      m_world_side++;
+      continue;
+    }
+    const bool aside = j.was_own ? in1 - in0 <= WAS_OWN_REACH : m_extra_shown.count(key) != 0;
+    if (!aside && j.was_own)   /* the game took it away where it was seen */
+    {
+      more.aside = SceneMore::LEFT_OUT, more.casts = false;
+      m_world_side_out++;
+      continue;
+    }
+    if (aside) m_extra_shown[key] = m_extra_list;
+    more.aside = SceneMore::ITS_SIDES;
+    casters(aside);
+    const auto behind_it = m_left_behind.find(key);
+    const bool left_behind = behind_it != m_left_behind.end() && behind_it->second == m_extra_list;
+    if (j.was_own && !left_behind) { m_world_side++; continue; }
+    /* each point of a grid over its faces' part on the 4:3 screen (judge_aside's look; a face at
+     * both sides twice, as its copy there) */
+    int looked = 0;
+    const auto look = [&](int fixed, float step, int &seen, int &sky) {
+      seen = sky = looked = 0;
+      for (int pass = 0; pass < 2; pass++)
+        for (const Flat &f : flats)
+        {
+          if (sky >= SKY_SEEN) return;
+          if (pass && !(f.x0 < left43 && f.x1 > right43)) continue;
+          const float x0 = std::max(f.x0, left43), x1 = std::min(f.x1, right43);
+          const float y0 = std::max(f.y0, 0.f), y1 = std::min(f.y1, float(HEIGHT));
+          if (x0 >= x1 || y0 >= y1) continue;
+          const int nx = fixed ? fixed : std::clamp(int(std::ceil((x1 - x0) / step)), 1, GRID);
+          const int ny = fixed ? fixed : std::clamp(int(std::ceil((y1 - y0) / step)), 1, GRID);
+          for (int g = 0; g < nx * ny && sky < SKY_SEEN; g++)
+          {
+            const float x = x0 + (x1 - x0) * (g % nx + 0.5f) / nx, y = y0 + (y1 - y0) * (g / nx + 0.5f) / ny;
+            const float iz = depth_at(f, x, y);
+            if (iz < 0.f) continue;
+            looked++;
+            bool hidden = false, behind = false;
+            const int c = std::clamp(int((x - left) / CELL), 0, cols - 1), r = std::clamp(int(y / CELL), 0, rows - 1);
+            for (const u32 o : cells[size_t(r) * cols + c])
+              if (!hidden && near_window[o] == in.window)
+              {
+                const float d = depth_at(near[o], x, y);
+                hidden = d > iz * 1.001f, behind = behind || d >= 0.f;
+              }
+            seen += !hidden, sky += !hidden && !behind;
+          }
+        }
+    };
+    /* whether the game has another dressing of it there: most of its part on the 4:3 screen at the
+     * very depth of one of the game's own faces */
+    const auto twin = [&]() {
+      int points = 0, twins = 0;
+      for (const Flat &f : flats)
+      {
+        const float x0 = std::max(f.x0, left43), x1 = std::min(f.x1, right43);
+        const float y0 = std::max(f.y0, 0.f), y1 = std::min(f.y1, float(HEIGHT));
+        if (x0 >= x1 || y0 >= y1) continue;
+        for (int g = 0; g < 36; g++)
+        {
+          const float x = x0 + (x1 - x0) * (g % 6 + 0.5f) / 6, y = y0 + (y1 - y0) * (g / 6 + 0.5f) / 6;
+          const float iz = depth_at(f, x, y);
+          if (iz < 0.f) continue;
+          points++;
+          const int c = std::clamp(int((x - left) / CELL), 0, cols - 1), r = std::clamp(int(y / CELL), 0, rows - 1);
+          for (const u32 o : cells[size_t(r) * cols + c])
+            if (near_window[o] == in.window)
+              if (const float d = depth_at(near[o], x, y); d >= 0.f && std::fabs(d - iz) <= TWIN_DEPTH * iz) { twins++; break; }
+        }
+      }
+      return !points || twins * 2 >= points;
+    };
+    /* whether the game draws that very thing by itself there, a little away (a thing to shoot:
+     * the world has it where a scenery list had it): a good part of it on the 4:3 screen over or
+     * under an object of the game's own of its model */
+    const auto doubled = [&]() {
+      int points = 0, twice = 0;
+      for (const Flat &f : flats)
+      {
+        const float x0 = std::max(f.x0, left43), x1 = std::min(f.x1, right43);
+        const float y0 = std::max(f.y0, 0.f), y1 = std::min(f.y1, float(HEIGHT));
+        if (x0 >= x1 || y0 >= y1) continue;
+        for (int g = 0; g < 36; g++)
+        {
+          const float x = x0 + (x1 - x0) * (g % 6 + 0.5f) / 6, y = y0 + (y1 - y0) * (g / 6 + 0.5f) / 6;
+          if (depth_at(f, x, y) < 0.f) continue;
+          points++;
+          const int c = std::clamp(int((x - left) / CELL), 0, cols - 1), r = std::clamp(int(y / CELL), 0, rows - 1);
+          for (const u32 o : cells[size_t(r) * cols + c])
+            if (near_window[o] == in.window && near_model[o] == in.model && depth_at(near[o], x, y) >= 0.f) { twice++; break; }
+        }
+      }
+      return points && twice * 4 >= points;
+    };
+    /* whether it goes through one of the game's own faces there: before that face at some of its
+     * points on the 4:3 screen and behind it at others (the wall of the room to come, through
+     * this room's wall) */
+    const auto through = [&]() {
+      constexpr float APART = 0.005f;
+      constexpr int EACH = 2, PART = 10;   /* (set against a wall it is a little in it: a tenth at least) */
+      std::unordered_map<u32, std::pair<int, int>> sides;   /* a face of the game's: points before it, behind it */
+      for (const Flat &f : flats)
+      {
+        const float x0 = std::max(f.x0, left43), x1 = std::min(f.x1, right43);
+        const float y0 = std::max(f.y0, 0.f), y1 = std::min(f.y1, float(HEIGHT));
+        if (x0 >= x1 || y0 >= y1) continue;
+        for (int g = 0; g < 36; g++)
+        {
+          const float x = x0 + (x1 - x0) * (g % 6 + 0.5f) / 6, y = y0 + (y1 - y0) * (g / 6 + 0.5f) / 6;
+          const float iz = depth_at(f, x, y);
+          if (iz < 0.f) continue;
+          const int c = std::clamp(int((x - left) / CELL), 0, cols - 1), r = std::clamp(int(y / CELL), 0, rows - 1);
+          for (const u32 o : cells[size_t(r) * cols + c])
+            if (near_window[o] == in.window)
+              if (const float d = depth_at(near[o], x, y); d >= 0.f)
+              {
+                if (d < iz * (1.f - APART)) sides[o].first++;
+                else if (d > iz * (1.f + APART)) sides[o].second++;
+              }
+        }
+      }
+      for (const auto &side : sides)
+        if (const int less = std::min(side.second.first, side.second.second); less >= EACH && less * PART >= side.second.first + side.second.second) return true;
+      return false;
+    };
+    if (left_behind)   /* it fills the gap the game left, unless the game has another dressing there */
+    {
+      if (!twin()) more.aside = SceneMore::WHOLE, m_world_side_whole++;
+      m_world_side++;
+      continue;
+    }
+    int seen = 0, sky = 0, unused = 0;
+    look(0, 2.f, unused, sky);
+    if (!aside && sky < SKY_SEEN) look(6, 0.f, seen, unused);
+    const bool refuse = sky >= SKY_SEEN;
+    if (refuse)
+    {
+      m_extra_refused[key] = m_extra_list;
+      m_extra_shown.erase(key);
+    }
+    else if (aside)
+    {
+      int over = 0;
+      if (across) look(6, 0.f, over, unused);
+      if (!across || over * 2 <= looked)
+      {
+        /* A piece of the stretch to come, seen at the side, now coming onto the 4:3 screen where
+         * the game does not draw it yet (FILE 2's shop: a white cabinet behind the counter, the
+         * game's from the next stretch on): cut at the 4:3 screen's edge it was wiped away as the
+         * camera turned towards it. It is where the game is about to put it, so it is drawn
+         * whole, each pixel by its own depth. Not when the game has another dressing of it there
+         * (the world's clashes; one at its very depth; or an object of the game's own of its
+         * model over it: FILE 2's lifebuoys were seen twice), nor
+         * when it goes through a wall of the game's (the corridor to come, through this room's) */
+        static const bool cut = getenv("VC2_WORLD_CUT") != nullptr;   /* (tests: the old way) */
+        if (!cut && j.beside && !doubled() && !m_world->clashes_at(j.piece, m_side_stretch) && !twin() && !through()) more.aside = SceneMore::WHOLE, m_world_side_whole++;
+        m_world_side++;
+        continue;
+      }
+      m_extra_shown.erase(key);
+    }
+    else if (!seen)
+    {
+      m_extra_shown[key] = m_extra_list;
+      m_world_side++;
+      continue;
+    }
+    if (!refuse && m_dressing) m_extra_dressed_out[key] = m_dressing;
+    more.aside = SceneMore::LEFT_OUT;
+    m_world_side_out++;
+  }
+}
+
+/* WORLD MAP: each scene object of this list as a piece of the world (m_world): its model (the
+ * models' table, by the object's addresses) standing where it stands in the world, with the
+ * camera exactly as the scenery gives it (scenery_camera: the object's matrix is the camera's
+ * times its place, so its move taken back to the world is its place) */
+void Model2Video::tag_scene()
+{
+  m_scene_tags.assign(m_scene.instances.size(), -1);
+  const world::World *w = m_world;
+  if (!w || w->instances.empty() || !m_data_rom || m_scene.instances.empty()) return;
+  const auto key = [](u32 tpa, u32 tha, u32 oba) { return (uint64_t(oba) << 40) ^ (uint64_t(tha) << 20) ^ tpa; };
+  if (m_shape_models.empty())
+    for (uint32_t model = 0; model <= LAST_MODEL && MODELS + 16 * size_t(model) + 16 <= m_data_rom_size; model++)
+    {
+      u32 words[4];
+      std::memcpy(words, m_data_rom + MODELS + 16 * size_t(model), 16);
+      m_shape_models.emplace(key(words[1], words[2], words[3]), model);
+    }
+  /* the scene's window: the one with the most of the game's own objects */
+  u32 count[256] = {};
+  for (const scene::Instance &in : m_scene.instances) count[in.window] += in.tag == 0;
+  const int window = int(std::max_element(count, count + 256) - count);
+  Camera cam;
+  if (!scenery_camera(cam, window)) return;   /* (add_world_side's for this list, when it has it) */
+  m_world_lists++;
+  for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
+  {
+    const scene::Instance &in = m_scene.instances[i];
+    if (int(in.window) != window) continue;
+    if (in.tag != 0)   /* (VC2 wide screen: our extras are the world's) */
+    {
+      if (in.tag != screen::EXTRA_ID) m_motion->mark_world(m_scene_more[i].object);
+      continue;
+    }
+    float t[3], p[3];
+    for (int k = 0; k < 3; k++) t[k] = in.scale != 1.f ? in.matrix[9 + k] * in.scale : in.matrix[9 + k];
+    to_world(cam, t, p);
+    const auto range = m_shape_models.equal_range(key(in.texture_points, in.texture_headers, in.model));
+    for (auto it = range.first; it != range.second && m_scene_tags[i] < 0; ++it) m_scene_tags[i] = w->find(it->second, {p[0], p[1], p[2]});
+    (m_scene_tags[i] >= 0 ? m_world_tagged : m_world_untagged)++;
+    if (m_scene_tags[i] < 0) continue;
+    m_motion->mark_world(m_scene_more[i].object);   /* STEADY COCKPIT: never the car */
+    SceneMore &more = m_scene_more[i];
+    if (const u32 joined = welded(m_scene_tags[i], more.first_face); joined != more.first_face) more.first_face = joined, m_world_welded++;   /* SEAMS */
+  }
+}
+
+/* SEAMS: every piece of the world with its faces' corners in the world, joined where they nearly
+ * meet (world::weld, SEAM_GAP as the usual path's close_cracks), and back in the piece's own
+ * space as faces of its own. Once for each world: the whole stage's models are made here, at its
+ * first list */
+const Model2Video::WorldWeld &Model2Video::world_weld()
+{
+  const world::World &w = *m_world;
+  const auto found = m_world_welds.try_emplace(w.id);
+  WorldWeld &weld = found.first->second;
+  if (!found.second) return weld;
+  const auto began = std::chrono::steady_clock::now();
+  const size_t n = w.instances.size();
+  weld.from.assign(n, ~0u), weld.to.assign(n, ~0u);
+  std::vector<u32> count(n, 0);
+  for (size_t i = 0; i < n; i++)
+  {
+    const uint32_t model = w.instances[i].place.model;
+    const size_t at = MODELS + 16 * size_t(model);
+    if (model > LAST_MODEL || at + 16 > m_data_rom_size) continue;
+    u32 words[4];
+    std::memcpy(words, m_data_rom + at, 16);
+    if ((words[1] | words[2]) & 0x800000) continue;   /* (its texture words in the RAM: another look each time) */
+    scene::Instance probe;
+    probe.model = words[3], probe.texture_points = words[1], probe.texture_headers = words[2], probe.links = 0xfffff;
+    SceneMore look;
+    scene_faces_for(probe, look);
+    if (look.faces) weld.from[i] = look.first_face, count[i] = look.faces;
+  }
+  std::vector<world::Vec3> points;
+  std::vector<uint32_t> shape;
+  /* (each piece a shape: its own corners are as its model has them, a poster's dark edge is a
+   * face a few millimetres bigger behind it; what is joined is one piece to the next, and not
+   * to another dressing of itself, which the game never shows with it) */
+  for (size_t i = 0; i < n; i++)
+    for (u32 f = 0; f < count[i]; f++)
+    {
+      const scene::GpuFace &face = m_gpu_faces[weld.from[i] + f];
+      for (int j = 0; j < (face.attr & 1 ? 4 : 3); j++)
+        points.push_back(w.instances[i].place.pose.apply({face.corner[j][0], face.corner[j][1], face.corner[j][2]})), shape.push_back(uint32_t(i));
+    }
+  const auto dressings = [&](uint32_t a, uint32_t b) {
+    const std::vector<int> &c = w.instances[a].clashes;
+    return std::find(c.begin(), c.end(), int(b)) != c.end();
+  };
+  const std::vector<world::Vec3> was = points;
+  weld.corners = points.size();
+  weld.moved = world::weld(points, SEAM_GAP, &shape, dressings);
+  if (!weld.moved) return weld;
+  size_t at = 0;
+  for (size_t i = 0; i < n; i++)
+  {
+    const size_t first = at;
+    bool moved = false;
+    for (u32 f = 0; f < count[i]; f++)
+      for (int j = 0; j < (m_gpu_faces[weld.from[i] + f].attr & 1 ? 4 : 3); j++, at++) moved |= std::memcmp(&points[at], &was[at], sizeof points[at]) != 0;
+    if (!moved) continue;
+    /* back from the world: the pose's turn the other way round (a pose that is not a turn and a
+     * move, which would not bring a corner back to where it was: the piece as it is) */
+    const world::Pose &pose = w.instances[i].place.pose;
+    const auto back = [&](const world::Vec3 &p, float *c) {
+      const float d[3] = {p.x - pose.t.x, p.y - pose.t.y, p.z - pose.t.z};
+      for (int k = 0; k < 3; k++) c[k] = pose.r[0][k] * d[0] + pose.r[1][k] * d[1] + pose.r[2][k] * d[2];
+    };
+    std::vector<scene::GpuFace> joined(m_gpu_faces.begin() + weld.from[i], m_gpu_faces.begin() + weld.from[i] + count[i]);
+    bool ok = true;
+    size_t k = first;
+    for (scene::GpuFace &face : joined)
+    {
+      const int corners = face.attr & 1 ? 4 : 3;
+      for (int j = 0; j < corners && ok; j++, k++)
+      {
+        float c[3];
+        back(was[k], c);
+        ok = std::fabs(c[0] - face.corner[j][0]) < 0.1f * SEAM_GAP && std::fabs(c[1] - face.corner[j][1]) < 0.1f * SEAM_GAP && std::fabs(c[2] - face.corner[j][2]) < 0.1f * SEAM_GAP;
+        if (ok && std::memcmp(&points[k], &was[k], sizeof points[k]) != 0) back(points[k], face.corner[j]);
+      }
+      if (corners == 3) std::copy(face.corner[2], face.corner[2] + 3, face.corner[3]);   /* (a triangle's fourth is its third) */
+    }
+    if (!ok) continue;
+    weld.to[i] = u32(m_gpu_faces.size()), weld.pieces++;
+    m_gpu_faces.insert(m_gpu_faces.end(), joined.begin(), joined.end());
+  }
+  static const bool tell = getenv("VC2_WORLD_STATS") != nullptr;
+  if (tell)
+    printf("world weld: %zu pieces, %llu corners, %llu moved in %llu pieces, %zu faces in all, %.1f ms\n", n, (unsigned long long)weld.corners,
+           (unsigned long long)weld.moved, (unsigned long long)weld.pieces, m_gpu_faces.size(),
+           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+  return weld;
+}
+
+/* the faces a piece of the world is drawn with: its joined ones when it has them and
+ * `first_face` are its model's own */
+u32 Model2Video::welded(int piece, u32 first_face)
+{
+  if (!m_weld_world || !m_world || piece < 0 || !m_data_rom) return first_face;
+  const WorldWeld &weld = world_weld();
+  if (size_t(piece) >= weld.to.size() || weld.from[size_t(piece)] != first_face || weld.to[size_t(piece)] == ~0u) return first_face;
+  return weld.to[size_t(piece)];
 }
 
 /* SUN indoors: where the camera rides inside. The game cuts each stage and route (0x502010,
@@ -3458,32 +4115,55 @@ float Model2Video::roof_over(float ahead) const
   for (float &f : fwd) f /= fl;
   const float side[3] = {up[1] * fwd[2] - up[2] * fwd[1], up[2] * fwd[0] - up[0] * fwd[2], up[0] * fwd[1] - up[1] * fwd[0]};
   float best = -1.f;
-  for (const Caster &c : m_casters)
-  {
-    if (c.window != m_sun_window || c.corners < 3) continue;
+  const auto over = [&](const float (*c)[3], int corners) {
     float q[4][2], h[4];
-    for (int i = 0; i < c.corners; i++)
+    for (int i = 0; i < corners; i++)
     {
-      const float d[3] = {c.c[i][0] - fwd[0] * ahead, c.c[i][1] - fwd[1] * ahead, c.c[i][2] - fwd[2] * ahead};
+      const float d[3] = {c[i][0] - fwd[0] * ahead, c[i][1] - fwd[1] * ahead, c[i][2] - fwd[2] * ahead};
       h[i] = dot(d, up), q[i][0] = dot(d, fwd), q[i][1] = dot(d, side);
     }
     /* the straight line up through the polygon, seen from above */
     int pos = 0, neg = 0;
-    for (int i = 0; i < c.corners; i++)
+    for (int i = 0; i < corners; i++)
     {
-      const float *a = q[i], *b = q[(i + 1) % c.corners];
+      const float *a = q[i], *b = q[(i + 1) % corners];
       const float cr = a[0] * b[1] - a[1] * b[0];
       pos += cr > 0.f, neg += cr < 0.f;
     }
-    if (pos && neg) continue;
-    if (!pos && !neg) continue;   /* (seen edge on: a wall) */
+    if (pos && neg) return;
+    if (!pos && !neg) return;   /* (seen edge on: a wall) */
     /* the height there: the plane of its first three corners */
     const float e1[3] = {q[1][0] - q[0][0], q[1][1] - q[0][1], h[1] - h[0]}, e2[3] = {q[2][0] - q[0][0], q[2][1] - q[0][1], h[2] - h[0]};
     const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
-    if (std::fabs(n[2]) < 1e-6f) continue;
+    if (std::fabs(n[2]) < 1e-6f) return;
     const float height = h[0] + (n[0] * q[0][0] + n[1] * q[0][1]) / n[2];
     if (height > ROOF_LOW && (best < 0.f || height < best)) best = height;
+  };
+  if (m_scene_listed)   /* SCENE DRAWN: the faces of the list's objects, each placed by its matrix */
+  {
+    for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
+    {
+      const scene::Instance &in = m_scene.instances[i];
+      const SceneMore &more = m_scene_more[i];
+      if (!more.casts || !more.faces || int(in.window) != m_sun_window || in.focus[0] == 0.f || in.focus[1] == 0.f) continue;
+      float m[12];
+      for (int k = 0; k < 12; k++) m[k] = in.scale != 1.f ? in.matrix[k] * in.scale : in.matrix[k];
+      for (u32 f = 0; f < more.faces; f++)
+      {
+        const scene::GpuFace &face = m_gpu_faces[more.first_face + f];
+        if (((face.attr >> 8) & 3) == 0 || (face.header[0] & 0xa000) != 0) continue;   /* (casts none) */
+        const int corners = face.attr & 1 ? 4 : 3;
+        float c[4][3];
+        for (int j = 0; j < corners; j++)
+          for (int k = 0; k < 3; k++)
+            c[j][k] = face.corner[j][0] * m[k] + face.corner[j][1] * m[3 + k] + face.corner[j][2] * m[6 + k] + m[9 + k];
+        over(c, corners);
+      }
+    }
+    return best;
   }
+  for (const Caster &c : m_casters)
+    if (c.window == m_sun_window && c.corners >= 3) over(c.c, c.corners);
   return best;
 }
 
@@ -3672,24 +4352,6 @@ void Model2Video::export_casters(std::vector<GpuVertex> &out, float t) const
         for (int j = 0; j < 3; j++) d.view[j] = cam[i][j];
         out.push_back(d);
       }
-  }
-}
-
-void Model2Video::export_receivers(std::vector<GpuVertex> &out) const
-{
-  const raster_state *raster = m_raster.get();
-  GpuVertex d{};
-  d.sun = 0x100;
-  for (u32 i = 0; i < raster->poly_list_index; i++)
-  {
-    const polygon &poly = raster->poly_list[i];
-    if (!poly.sunlit || poly.window != m_sun_window) continue;
-    const float *focus = sun_focus(poly.window);
-    for (int k = 0; k < std::min<int>(poly.num_vertices, 8); k++)
-    {
-      d.view[0] = poly.v[k].x / focus[0], d.view[1] = poly.v[k].y / focus[1], d.view[2] = poly.v[k].pz;
-      out.push_back(d);
-    }
   }
 }
 
@@ -4028,14 +4690,75 @@ void Model2Video::dump_polygons(FILE *f) const
  * (the revolvers) the box whose polygons move: the shots' marks in the same window stay
  * where the guns hit. HDR LIGHTING and BLOOM: the scene's window, the one with most polygons
  * (the lock-on sights and the revolvers have their own) */
+/* SCENE DRAWN: the window with the most faces of this list's objects. The scene's: its models'
+ * faces, seen or not, are many times the HUD's and the sights' (the board's polygons, once those
+ * out of sight are left out, can be fewer: the players' car before a wall, FILE 3) */
+int Model2Video::faces_window() const
+{
+  u32 count[256] = {};
+  for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++) count[m_scene.instances[i].window] += m_scene_more[i].faces;
+  return int(std::max_element(count, count + 256) - count);
+}
+
+/* SCENE DRAWN: picture_windows' HUD window and boxes from the objects' faces with m_hud_texture,
+ * placed as the board's path does (those it draws: scene::face_placed), each one's box no further
+ * than its window lets it through (a revolver coming in from outside the screen) */
+void Model2Video::hud_from_faces(int &hud_window, float box[2][4]) const
+{
+  hud_window = -1;
+  for (int s = 0; s < 2; s++) box[s][0] = box[s][1] = 1e9f, box[s][2] = box[s][3] = -1e9f;
+  if (!(m_hud_shift > 0 && m_wide > 0)) return;
+  for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
+  {
+    const scene::Instance &in = m_scene.instances[i];
+    const SceneMore &more = m_scene_more[i];
+    if (!more.faces || in.window >= m_scene.windows.size() || (hud_window >= 0 && int(in.window) != hud_window)) continue;
+    const scene::Window &w = m_scene.windows[in.window];
+    const int16_t *c = w.center[in.center & 3];
+    const float through[4] = {float(w.viewport[0] + m_crtc_xoffset), float((HEIGHT - w.viewport[3]) + m_crtc_yoffset),
+                              float(w.viewport[2] + m_crtc_xoffset), float((HEIGHT - w.viewport[1]) + m_crtc_yoffset)};
+    float m[12];
+    for (int k = 0; k < 12; k++) m[k] = in.scale != 1.f ? in.matrix[k] * in.scale : in.matrix[k];
+    for (u32 fi = 0; fi < more.faces; fi++)
+    {
+      const scene::GpuFace &face = m_gpu_faces[more.first_face + fi];
+      float P[4][3];
+      if (face.header[2] != m_hud_texture || !scene::face_placed(in, m, face, m_raster->master_z_clip, P)) continue;
+      float b[4] = {1e9f, 1e9f, -1e9f, -1e9f};
+      for (int j = 0; j < (face.attr & 1 ? 4 : 3); j++)
+      {
+        const float ooz = 1.0f / (P[j][2] + std::numeric_limits<float>::min());
+        const float x = float(m_crtc_xoffset + c[0]) + P[j][0] * in.focus[0] * ooz, y = float((HEIGHT - c[1]) + m_crtc_yoffset) - P[j][1] * in.focus[1] * ooz;
+        b[0] = std::min(b[0], x); b[1] = std::min(b[1], y); b[2] = std::max(b[2], x); b[3] = std::max(b[3], y);
+      }
+      b[0] = std::max(b[0], through[0]), b[1] = std::max(b[1], through[1]), b[2] = std::min(b[2], through[2]), b[3] = std::min(b[3], through[3]);
+      if (b[2] < b[0] || b[3] < b[1]) continue;   /* (out of its window) */
+      hud_window = in.window;
+      float *to = box[b[0] + b[2] < float(WIDTH) ? 0 : 1];
+      to[0] = std::min(to[0], b[0] - 16); to[1] = std::min(to[1], b[1] - 16);
+      to[2] = std::max(to[2], b[2] + 16); to[3] = std::max(to[3], b[3] + 16);
+    }
+  }
+}
+
 void Model2Video::picture_windows(int &scene_window, int &hud_window, float box[2][4]) const
 {
   const raster_state *raster = m_raster.get();
+  if (m_scene_listed)   /* SCENE DRAWN: from the list's objects */
+  {
+    scene_window = faces_window();
+    hud_from_faces(hud_window, box);
+    return;
+  }
   {
     u32 count[256] = {};
     for (u32 i = 0; i < raster->poly_list_index; i++) count[raster->poly_list[i].window]++;
     scene_window = int(std::max_element(count, count + 256) - count);
   }
+  /* WORLD MAP drawn by the renderer: the sides' pieces have no polygons to count, and with little
+   * of the game's own in sight (the players' car before a wall, FILE 3) the HUD's window had the
+   * most: the scene's is the one the game sent its scenery in (add_world_side) */
+  if (m_side_cam_list == m_extra_list && m_side_cam_window >= 0) scene_window = m_side_cam_window;
   hud_window = -1;
   for (int s = 0; s < 2; s++) box[s][0] = box[s][1] = 1e9f, box[s][2] = box[s][3] = -1e9f;   /* x0 y0 x1 y1, board pixels */
   if (m_hud_shift > 0 && m_wide > 0)
@@ -4405,7 +5128,8 @@ void Model2Video::export_polygons(std::vector<GpuVertex> &out, float t) const
     for (int i = 0; i < count; i++) farthest = std::max(farthest, src[i].pz);
     if (poly->window == scene_window && farthest > COCKPIT)
       for (int i = 0; i < count; i++)
-        v[i].sun |= GpuVertex::SCENE | (poly->light == LIGHT_UNLIT ? GpuVertex::UNLIT : 0) | (poly->light > 255 ? int32_t(poly->light) << 12 : 0);
+        v[i].sun |= GpuVertex::SCENE | (poly->light == LIGHT_UNLIT ? GpuVertex::UNLIT : 0) | (poly->light > 255 ? int32_t(poly->light) << 12 : 0) |
+                    (m_motion->world(poly->object) ? GpuVertex::WORLD : 0);
     if (wide > 0)
     {
       /* a flat piece that goes exactly from one side of the board's screen to the other is a

@@ -25,6 +25,8 @@
 #include "../scene/mesh.h"
 #include "hud_pack.h"
 
+namespace world { struct World; }
+
 struct FrameMotion;
 
 struct Model2Video
@@ -80,6 +82,12 @@ struct Model2Video
   uint32_t m_dressing = 0;                        /* this list's key (0x502010, 0x5060ec, 0x50a06c), + 1; 0 unknown */
   uint32_t m_extra_list = 0;
   uint64_t m_extra_kept = 0, m_extra_left = 0, m_extra_sides = 0, m_extra_filled = 0;   /* objects, for tests */
+  /* WORLD MAP (src/world/): the game's world for this list (VC2: wide_scenery.cpp, the stage and
+   * route's fixed scenery from the ROM). Each list's scene
+   * objects are known against it (tag_scene): which piece of the world each is, or none (what
+   * moves: the players' car, enemies, props) */
+  const world::World *m_world = nullptr;
+  uint64_t m_world_tagged = 0, m_world_untagged = 0, m_world_lists = 0;   /* scene objects, lists with a camera; for tests */
   /* SUN shadows: the extra scenery the game's own list had (screen::EXTRA_WAS_OWN once) and the
    * list it was last sent in; such an object goes on casting its shadow (keep_if_aside). One
    * not sent for LEFT_BEHIND_GONE lists is forgotten */
@@ -267,7 +275,7 @@ struct Model2Video
   /* draws the 3D layer over `bitmap` (WIDTH x HEIGHT, 0x00RRGGBB; 3D pixels replace it) */
   void rasterize();                      /* draws the parsed list once, into its own buffer */
   void render_polygons(u32 *bitmap);
-  u32 polygon_count() const { return m_raster->poly_list_index; }
+  u32 polygon_count() const { return m_raster->poly_list_index + m_scene_left; }
 
   /* The parsed list for a GPU renderer: triangles in the rasterizer's order (first drawn wins),
    * projected to screen coordinates, with everything draw_scanline_* needs per polygon. */
@@ -303,6 +311,8 @@ struct Model2Video
      * past the texture's edge is its other side: dots of other texels along the strip
      * (snap_7129). poly.frag holds it to the corners' own */
     static constexpr int32_t U_EVEN = 1 << 25, V_EVEN = 1 << 26;
+    /* WORLD MAP: a polygon of a piece of the game's world (tag_scene; tests: wide_scan.h) */
+    static constexpr int32_t WORLD = 1 << 27;
   };
   /* SUN shadows: the direction the sun's light travels for the list just parsed, in the space of
    * GpuVertex::view (the camera's); t below 1 (MOTION SMOOTH) that much of the way from the
@@ -316,10 +326,6 @@ struct Model2Video
    * 1: placed that much of the way from where they were in the previous list, as MOTION SMOOTH
    * places the polygons they shade */
   void export_casters(std::vector<GpuVertex> &out, float t = 1.f) const;
-  /* SCENE DRAWN, SUN shadows: the corners of the list's polygons that take them (lit by the sun,
-   * in its window), with only GpuVertex::view and sun (0x100), added to out: what the shadow map
-   * has to cover (the picture itself is drawn from the objects, export_scene) */
-  void export_receivers(std::vector<GpuVertex> &out) const;
   /* t below 1 (MOTION SMOOTH): each polygon also drawn in the previous list is placed that much
    * of the way from where it was there to where it is now (its corners, clipped again) */
   void export_polygons(std::vector<GpuVertex> &out, float t = 1.f) const;
@@ -331,6 +337,12 @@ struct Model2Video
    * the wide screen's side scenery are judged from them (while both paths are there) */
   bool m_scene_draw = false;
   bool m_scene_listed = false;   /* the list just parsed has its objects' faces (m_scene_draw was on) */
+  /* SCENE DRAWN on its own: with the sides' scenery from the world map nothing of the new path
+   * reads the list's polygons (windows, HUD, the sides' judge, motion and sun go by the objects
+   * and their faces), so an object whose faces are known is not put through the board's path
+   * (geo_object_data). m_scene_left: the faces of those objects in this list (polygon_count) */
+  bool m_scene_only = false;
+  u32 m_scene_left = 0;
   struct ScenePicture
   {
     std::vector<scene::GpuInstance> instances;
@@ -366,6 +378,12 @@ struct Model2Video
   static constexpr float SEAM_GAP = 0.01f;       /* world units (a metre or so each): corners nearer are one point */
   static constexpr float SEAM_NEAREST = 0.05f;   /* corners nearer the camera than this are left alone */
   bool m_close_cracks = true;
+  /* SEAMS, SCENE DRAWN with the WORLD MAP: the world's pieces are joined once (world/weld.h),
+   * not their polygons in every picture: each piece's faces with its corners where they meet the
+   * next piece's, which it is drawn with wherever it is in a list, the game's own or ours
+   * (add_world_side). Not what the world does not have: props, enemies, a stage's intro */
+  bool m_weld_world = false;
+  uint64_t m_world_welded = 0;   /* objects drawn with joined faces (tests) */
   struct Seams   /* close_cracks' own tables, kept from one picture to the next */
   {
     struct Corner { int32_t c[3]; uint32_t i, next; };   /* its cell, its place in the list, the next one in its cell */
@@ -392,6 +410,7 @@ struct Model2Video
   void dump_polygons(FILE *f) const;
 
 private:
+  friend class WideScan;   /* (tests: the camera, the scene's corners) */
   std::unique_ptr<raster_state> m_raster;
   std::unique_ptr<geo_state> m_geo;
   std::vector<u32> m_destmap;            /* 512 x 512 */
@@ -446,7 +465,10 @@ private:
    * wide_scenery.cpp), each piece at a place of the program ROM's table (0x63374): one with no
    * turn of its own has the camera's matrix times its move, so its matrix and its place give the
    * camera, its shake too. False with no two pieces agreeing on one (the RAM's camera then) */
-  bool scenery_camera(Camera &out) const;
+  /* (window: the scene's, -1 m_sun_window; of_stretch: the list's stretch of the ride, -1 the work
+   * RAM's now; matrix: the camera's as the board has an object's, 12 floats; turned: from the
+   * pieces with a turn of their own too, turned back) */
+  bool scenery_camera(Camera &out, int window = -1) const;
   static constexpr uint32_t SCENERY_LISTS = 0x63374;   /* [stage][route][stretch] (program ROM) */
   static constexpr size_t MODELS = 0x4c8000;           /* the models' table in the data ROM (the game copies it to 0x200000) */
   static constexpr uint32_t LAST_MODEL = 0xbb2;
@@ -505,12 +527,53 @@ private:
   std::vector<GoneObject> m_objects_gone;
   void fade_objects();
   void scene_faces_for(const scene::Instance &in, SceneMore &more);
+  scene::Instance &scene_instance(geo_state &geo, u32 command, u32 tpa, u32 tha, u32 oba, u32 links, const float *matrix, float scale, float lod, u32 tag);
   /* the scene's window (most polygons), and the HUD's with the boxes around its revolvers
    * (m_hud_texture; x0 y0 x1 y1, board pixels; -1: none) */
   void picture_windows(int &scene_window, int &hud_window, float box[2][4]) const;
+  /* SCENE DRAWN, the same from the list's objects and their faces: no polygon of the board's path */
+  int faces_window() const;
+  void hud_from_faces(int &hud_window, float box[2][4]) const;
   void scene_check(const scene::Instance &in, bool relit);
 public:
   void scene_report() const;
+private:
+  /* WORLD MAP: each of m_scene.instances' piece of the world (its instance there), or -1 */
+  std::vector<int> m_scene_tags;
+  std::unordered_multimap<uint64_t, uint32_t> m_shape_models;   /* an object's (tpa, tha, oba): the models with it (the models' table) */
+  void tag_scene();
+  void add_world_side(geo_state &geo, int stretch);
+  Camera m_side_cam;                 /* the camera add_world_side found, for the list m_side_cam_list (m_extra_list's count) and window */
+  uint32_t m_side_cam_list = ~0u;
+  int m_side_cam_window = -1;
+  /* the pieces add_world_side put in this list where the camera sees them, judged once the list is
+   * whole (judge_world_side): its scene instance, which of the world's it is, and whether the
+   * game's own list had it in the list before (its stretch ended) */
+  struct WorldSide { size_t instance; int piece; bool was_own, beside; };
+  std::vector<WorldSide> m_world_sides;
+  void judge_world_side();
+  /* the stretch of the last list add_world_side was called in (m_side_stretch_list: m_extra_list's
+   * count), of which stage and route (m_dressing's), and the one of the time before when that was
+   * another of the same ride: what the game's own list had then */
+  uint32_t m_side_ride = ~0u;
+  int m_side_stretch = -1, m_side_before = -1;
+  uint32_t m_side_stretch_list = ~0u;
+  /* SEAMS: for each world (world::World::id), each piece's faces as its model has them (`from`:
+   * the first one in m_gpu_faces) and joined to the pieces next to it (`to`; ~0: nothing of it
+   * moved) */
+  struct WorldWeld { std::vector<u32> from, to; uint64_t corners = 0, moved = 0, pieces = 0; };
+  std::map<uint64_t, WorldWeld> m_world_welds;
+  const WorldWeld &world_weld();
+  u32 welded(int piece, u32 first_face);
+  /* a piece's number in the maps the side scenery is followed by (m_extra_shown and the others):
+   * apart from the ones the game sends itself (screen::EXTRA_ID) */
+  static constexpr uint32_t WORLD_PIECE = 0x40000000;
+public:
+  /* WORLD MAP drawn by the renderer: for each of m_world's instances, not 0 when the game made a
+   * prop of it (rt_world_props), and how many stretches away a piece may be (rt_world_reach) */
+  const std::vector<uint8_t> *m_world_props = nullptr;
+  int m_world_reach = 1, m_world_near = 1;
+  uint64_t m_world_side = 0, m_world_side_cast = 0, m_world_side_out = 0, m_world_side_whole = 0;   /* pieces added, for their shadow only; pieces judged out, drawn whole (tests) */
 private:
   static void to_world(const Camera &cam, const float *c, float *w);
   static void to_camera(const Camera &cam, const float *w, float *c);

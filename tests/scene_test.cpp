@@ -172,6 +172,58 @@ int main()
           texture_words_hash(model, 1, 0x10, 0x800020, words) != hash, "fewer links: other words");
   }
 
+  /* the board's arithmetic for a face on the CPU: which faces it draws, the sort depth an object
+   * leaves, how many faces are seen */
+  {
+    using namespace scene;
+    GpuFace quad{};
+    const float at[4][3] = {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}};
+    for (int j = 0; j < 4; j++) quad.corner[j][0] = at[j][0], quad.corner[j][1] = at[j][1], quad.corner[j][2] = at[j][2], quad.corner[j][3] = 1.f;
+    quad.normal[2] = 1.f;                        /* (the board draws a face whose normal looks away from the camera's eye) */
+    quad.attr = 1 | (1 << 8) | (2 << 10);        /* a quad, drawn, sorted by its farthest corner */
+    Instance put;
+    const float m[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 10};
+    std::copy(m, m + 12, put.matrix);
+    put.focus[0] = put.focus[1] = 100.f;
+    float placed[4][3];
+    check(face_placed(put, m, quad, 0xff, placed) && placed[0][2] == 10.f && placed[2][0] == 1.f, "a face before the camera: placed and drawn");
+    GpuFace away = quad;
+    away.normal[2] = -1.f;
+    check(!face_placed(put, m, away, 0xff, placed), "seen from behind: not drawn");
+    away.attr |= 1 << 17;
+    check(face_placed(put, m, away, 0xff, placed), "with two sides: drawn");
+    GpuFace joint = quad;
+    joint.attr &= ~(3 << 8);
+    check(!face_placed(put, m, joint, 0xff, placed), "a link only: not drawn");
+    const float behind[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -10};
+    check(!face_placed(put, behind, quad, 0xff, placed), "behind the camera: not drawn");
+    const float close[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.125f};
+    check(face_placed(put, close, quad, 8, placed) && !face_placed(put, close, quad, 7, placed), "the board's far limit: by one over its depth");
+
+    const float tilted[12] = {1, 0, 0.5f, 0, 1, 0, 0, 0, 1, 0, 0, 10};   /* (x of the model adds to the depth) */
+    GpuFace faces[3] = {quad, quad, quad};
+    faces[1].attr = 1 | (1 << 8) | (1 << 10);    /* by its nearest corner */
+    faces[2].attr = 1 | (1 << 8);                /* as the polygon before */
+    check(depth_after(faces, 3, tilted, 7.f) == 9.5f && depth_after(faces, 1, tilted, 7.f) == 10.5f, "the sort depth an object leaves: its last face's with one of its own");
+    check(depth_after(faces + 2, 1, tilted, 7.f) == 7.f && depth_after(faces, 0, tilted, 7.f) == 7.f, "none of its own: the one before it");
+    faces[1].attr |= 3 << 10;
+    check(depth_after(faces, 3, tilted, 7.f) == 1e10f, "a face always behind");
+
+    Window w;
+    w.viewport[0] = 0, w.viewport[1] = 0, w.viewport[2] = 495, w.viewport[3] = 383;
+    w.center[0][0] = 248, w.center[0][1] = 192;
+    GpuFace set[3] = {quad, away, joint};
+    set[1].attr &= ~(1 << 17);
+    check(faces_seen(put, w, set, 3, 0xff) == 1, "of three faces, one drawn and in the window");
+    Instance aside = put;
+    aside.matrix[9] = 40.f;                      /* 400 pixels to the right of the centre */
+    check(faces_seen(aside, w, set, 3, 0xff) == 0, "out of its window: none");
+    Instance across = put;
+    across.matrix[11] = 0.f, across.matrix[2] = 1.f;   /* its corners on both sides of the camera */
+    set[0].attr |= 1 << 17;
+    check(faces_seen(across, w, set, 1, 0xff) == 1, "a corner behind the camera: it counts");
+  }
+
   printf(failures ? "%d FAILED\n" : "scene: all passed\n", failures);
   return failures != 0;
 }

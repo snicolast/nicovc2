@@ -57,12 +57,19 @@ struct Lists
   std::vector<float> size;             /* and its model's size */
   plane planes[4];
   const float fx = 300.f, fy = 320.f;
+  bool whole = false;                  /* no polygons: each object as a whole (FrameMotion::by_objects) */
 
   /* an object drawn: `faces` of the box (scaled by `size`) placed by its matrix */
   void object(uint64_t what, const Matrix &at, int faces = 6, float box = 1.f)
   {
     poly_vertex focus(fx, fy);
     motion.begin_object(what, what, true, at.m, focus);
+    if (whole)
+    {
+      const float corners[6] = {-box, -box, -box, box, box, box};
+      motion.whole(motion.object(), uint32_t(faces), corners);
+      return;
+    }
     for (int f = 0; f < faces; f++)
     {
       poly_vertex corner[4];
@@ -122,31 +129,33 @@ struct Lists
   }
 };
 
+/* a street of boxes the camera turns and moves past, a van on it, a wheel turning on the van, a
+ * puff of smoke over the van that is another object in each list: its list number n */
+static void street(Lists &l, int n)
+{
+  const Matrix camera = turned_y(2.f * float(n), 0.1f * float(n), 0.f, 0.3f * float(n));
+  for (int k = 0; k < 8; k++) l.object(0x100 + uint64_t(k), after(camera, turned_y(0.f, -14.f + 4.f * float(k), 0.f, 30.f)));
+  const Matrix van = turned_y(5.f * float(n), 3.f + 0.4f * float(n), 0.f, 18.f);
+  l.object(0x200, after(camera, van));
+  l.object(0x300, after(camera, after(van, turned_y(40.f * float(n), 1.f, -1.f, 0.f))), 6, 0.3f);   /* the wheel */
+  l.object(0x400 + uint64_t(n), after(camera, after(van, turned_y(0.f, 0.f, 2.f, 0.f))), 1, 0.5f);  /* the smoke */
+  /* the car the players ride in: right at the camera, shaking a little one way and the other */
+  l.object(0x500, turned_y(0.f, n & 1 ? 0.004f : -0.004f, -0.5f, 2.f), 6, 0.4f);
+  l.finish();
+}
+
 int main()
 {
   using Kind = FrameMotion::Between;
   std::vector<int> kinds;
 
-  /* a street of boxes the camera turns and moves past, a van on it, a wheel turning on the van,
-   * a puff of smoke over the van that is another object in each list */
   for (int steady = 0; steady < 2; steady++)
   {
     Lists l;
     l.motion.steady_cockpit = steady != 0;
-    const auto frame = [&](int n) {
-      const Matrix camera = turned_y(2.f * float(n), 0.1f * float(n), 0.f, 0.3f * float(n));
-      for (int k = 0; k < 8; k++) l.object(0x100 + uint64_t(k), after(camera, turned_y(0.f, -14.f + 4.f * float(k), 0.f, 30.f)));
-      const Matrix van = turned_y(5.f * float(n), 3.f + 0.4f * float(n), 0.f, 18.f);
-      l.object(0x200, after(camera, van));
-      l.object(0x300, after(camera, after(van, turned_y(40.f * float(n), 1.f, -1.f, 0.f))), 6, 0.3f);   /* the wheel */
-      l.object(0x400 + uint64_t(n), after(camera, after(van, turned_y(0.f, 0.f, 2.f, 0.f))), 1, 0.5f);  /* the smoke */
-      /* the car the players ride in: right at the camera, shaking a little one way and the other */
-      l.object(0x500, turned_y(0.f, n & 1 ? 0.004f : -0.004f, -0.5f, 2.f), 6, 0.4f);
-      l.finish();
-    };
-    frame(0); l.next();
-    frame(1); l.next();
-    frame(2);
+    street(l, 0); l.next();
+    street(l, 1); l.next();
+    street(l, 2);
     for (const float t : {0.f, 0.25f, 0.5f, 0.9f, 1.f})
     {
       const float d = l.worst(t, steady != 0, kinds);
@@ -190,6 +199,43 @@ int main()
     check(d < 0.02f && kinds.size() == 2 && kinds[0] == Kind::BETWEEN && kinds[1] == Kind::NOW, "a new object far from the rest: where it is now");
     const FrameMotion::Turns turns = l.motion.turns(l.list.data(), uint32_t(l.list.size()));
     check(l.motion.between(0, turns).was_own && !l.motion.between(1, turns).was_own, "a new object: no place of its own before");
+  }
+
+  /* SCENE DRAWN on its own: the same street followed with no polygon at all, each object as a
+   * whole (its faces counted, its box), comes to the same motions and the same turn of the
+   * camera; with the street's boxes known for pieces of the world too; and a camera cut is one */
+  {
+    std::vector<int> by_polygons;
+    float camera[9];
+    for (int whole = 0; whole < 3; whole++)
+    {
+      Lists l;
+      l.whole = l.motion.by_objects = whole != 0;
+      l.motion.steady_cockpit = true;
+      for (int n = 0; n < 3; n++)
+      {
+        if (n) l.next();
+        street(l, n);
+        for (uint32_t k = 0; whole == 2 && k < 8; k++) l.motion.mark_world(k);
+      }
+      l.worst(0.5f, true, kinds);
+      const FrameMotion::Turns turns = l.motion.turns(l.list.data(), uint32_t(l.list.size()));
+      if (!whole) { by_polygons = kinds; std::copy(turns.camera, turns.camera + 9, camera); continue; }
+      float trace = 0.f;
+      for (int k = 0; k < 9; k++) trace += turns.camera[k] * camera[k];
+      check(l.list.empty() && kinds == by_polygons, whole == 2 ? "no polygons, the street known for the world: the same motions" : "no polygons: the same motions");
+      check(turns.found && trace > 2.99999f, whole == 2 ? "no polygons, the street known for the world: the same turn of the camera" : "no polygons: the same turn of the camera");
+    }
+    Lists l;
+    l.whole = l.motion.by_objects = true;
+    for (int k = 0; k < 8; k++) l.object(0x100 + uint64_t(k), turned_y(0.f, -14.f + 4.f * float(k), 0.f, 30.f));
+    l.finish(); l.next();
+    for (int k = 0; k < 8; k++) l.object(0x100 + uint64_t(k), turned_y(90.f, 20.f - 9.f * float(k), 5.f, 80.f + 6.f * float(k)));
+    l.finish();
+    l.worst(0.5f, false, kinds);
+    bool as_now = true;
+    for (int k : kinds) as_now = as_now && k == Kind::NOW;
+    check(as_now, "no polygons, a camera cut: where it is now");
   }
 
   printf(failures ? "%d FAILED\n" : "motion: all passed\n", failures);

@@ -14,5 +14,10 @@ constexpr int WIDE_MARGIN = 420;
  * that the game's own list had it the frame before (it has shown, too) */
 constexpr unsigned EXTRA_BEGIN = 0x5ce01, EXTRA_END = 0x5ce00;
 constexpr unsigned EXTRA_ID = 0x80000, EXTRA_WAS_OWN = 0x40000, EXTRA_ID_MASK = 0x3ffff;
+/* WORLD MAP drawn by the renderer (SCENE DRAWN): no extra scenery is sent; a NOP with this where
+ * it would begin, with the stretch of the ride the game's own list is of, after the camera's
+ * matrix (the TGP's own, as a matrix write), and there the renderer adds the world's pieces to the
+ * list itself (Model2Video::add_world_side) */
+constexpr unsigned WORLD_SIDE = 0x5d000, WORLD_SIDE_KEY = 0xff;
 
 }  // namespace screen

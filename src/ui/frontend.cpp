@@ -192,6 +192,7 @@ void FrontendSettings::load(const char* path) {
         else if (k == "gun_p1") gun_p1 = v;
         else if (k == "gun_p2") gun_p2 = v;
         else if (k == "debug_menu") debug_menu = on;
+        else if (k == "world_map") world_map = on;
         else if (k == "debug") {   // FILE,AREA,WAVE,INVINCIBLE from 1 (the window keeps the wave within its area)
             int fi = 1, a = 1, wv = 1, inv = 0;
             if (sscanf(value, "%d,%d,%d,%d", &fi, &a, &wv, &inv) >= 3) {
@@ -217,6 +218,7 @@ std::string FrontendSettings::text() const {
     if (!gun_p1.empty()) guns += "gun_p1 = " + gun_p1 + "\n";
     if (!gun_p2.empty()) guns += "gun_p2 = " + gun_p2 + "\n";
     if (debug_menu) guns += "debug_menu = 1\n";   // DEBUG shown (only written when on: players never see the key)
+    if (world_map) guns += "world_map = 1\n";   // WORLD MAP (tests; only written when on)
     if (debug_stage || debug_area || debug_wave || debug_invincible)   // DEBUG's last choice, once it was used
         guns += "debug = " + std::to_string(debug_stage + 1) + "," + std::to_string(debug_area + 1) + "," +
                 std::to_string(debug_wave + 1) + "," + (debug_invincible ? "1" : "0") + "\n";

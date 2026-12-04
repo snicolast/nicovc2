@@ -2,6 +2,7 @@
  * (model2_3d_process_polygon). */
 #include "gpu.h"
 #include <algorithm>
+#include <cstring>
 
 namespace scene {
 
@@ -64,6 +65,85 @@ uint64_t texture_words_hash(const Mesh &mesh, uint32_t links, uint32_t texture_p
     for (int i = 0; i < 4; i++) add(header[i]);
   });
   return h;
+}
+
+bool face_placed(const Instance &in, const float *m, const GpuFace &face, uint32_t z_clip, float P[4][3])
+{
+  if (((face.attr >> 8) & 3) == 0) return false;
+  const int n = face.attr & 1 ? 4 : 3;
+  float min_z = 1e30f, max_z = -1e30f;
+  for (int j = 0; j < n; j++)
+  {
+    for (int k = 0; k < 3; k++) P[j][k] = face.corner[j][0] * m[k] + face.corner[j][1] * m[3 + k] + face.corner[j][2] * m[6 + k] + m[9 + k];
+    min_z = std::min(min_z, P[j][2]), max_z = std::max(max_z, P[j][2]);
+  }
+  if (max_z < 0.f) return false;
+  if (z_clip != 0xff && min_z > 0.f)
+    if (const float inv = 1.f / min_z; inv >= float(z_clip) + 1.f && inv < 2147483648.f) return false;
+  if (((face.attr >> 17) & 1) == 0)   /* one-sided */
+  {
+    float nx, ny, nz;
+    if (in.mode & 2)
+    {
+      const float a[3] = {P[0][0] - P[1][0], P[0][1] - P[1][1], P[0][2] - P[1][2]}, b[3] = {P[2][0] - P[1][0], P[2][1] - P[1][1], P[2][2] - P[1][2]};
+      nx = a[1] * b[2] - a[2] * b[1], ny = a[2] * b[0] - a[0] * b[2], nz = a[0] * b[1] - a[1] * b[0];
+    }
+    else
+    {
+      nx = face.normal[0] * m[0] + face.normal[1] * m[3] + face.normal[2] * m[6];
+      ny = face.normal[0] * m[1] + face.normal[1] * m[4] + face.normal[2] * m[7];
+      nz = face.normal[0] * m[2] + face.normal[1] * m[5] + face.normal[2] * m[8];
+    }
+    if (!(nx * P[2][0] + ny * P[2][1] + nz * P[2][2] >= 0.f)) return false;
+  }
+  return true;
+}
+
+float depth_after(const GpuFace *faces, uint32_t count, const float *matrix, float depth)
+{
+  for (uint32_t f = count; f-- > 0;)
+  {
+    const GpuFace &face = faces[f];
+    const int from = (face.attr >> 10) & 3;
+    if (from == 0) continue;   /* (as the polygon before) */
+    if (from == 3) return 1e10f;
+    float lo = 1e30f, hi = -1e30f;
+    for (int j = 0; j < (face.attr & 1 ? 4 : 3); j++)
+    {
+      float z = (face.corner[j][0] * matrix[2]) + (face.corner[j][1] * matrix[5]) + (face.corner[j][2] * matrix[8]) + matrix[11];
+      uint32_t bits;
+      std::memcpy(&bits, &z, 4);
+      bits &= ~0xffu;   /* (the rasterizer gets 24 bits of it) */
+      std::memcpy(&z, &bits, 4);
+      lo = std::min(lo, z), hi = std::max(hi, z);
+    }
+    return from == 1 ? lo : hi;
+  }
+  return depth;
+}
+
+uint32_t faces_seen(const Instance &in, const Window &w, const GpuFace *faces, uint32_t count, uint32_t z_clip)
+{
+  const int16_t *c = w.center[in.center & 3];
+  float m[12];
+  for (int k = 0; k < 12; k++) m[k] = in.scale != 1.f ? in.matrix[k] * in.scale : in.matrix[k];
+  uint32_t seen = 0;
+  for (uint32_t fi = 0; fi < count; fi++)
+  {
+    const GpuFace &face = faces[fi];
+    float P[4][3];
+    if (!face_placed(in, m, face, z_clip, P)) continue;
+    float b[4] = {1e9f, 1e9f, -1e9f, -1e9f};
+    bool behind = false;
+    for (int j = 0; j < (face.attr & 1 ? 4 : 3) && !behind; j++)
+    {
+      behind = !(P[j][2] > 1e-6f);
+      const float x = float(c[0]) + P[j][0] * in.focus[0] / P[j][2], y = float(c[1]) + P[j][1] * in.focus[1] / P[j][2];
+      b[0] = std::min(b[0], x); b[1] = std::min(b[1], y); b[2] = std::max(b[2], x); b[3] = std::max(b[3], y);
+    }
+    seen += behind || (b[2] >= float(w.viewport[0]) && b[0] <= float(w.viewport[2]) && b[3] >= float(w.viewport[1]) && b[1] <= float(w.viewport[3]));
+  }
+  return seen;
 }
 
 }  // namespace scene

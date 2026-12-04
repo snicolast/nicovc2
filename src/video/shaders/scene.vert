@@ -38,6 +38,7 @@ layout(location = 0) flat out ivec4 f_hdr; layout(location = 1) flat out ivec4 f
 layout(location = 3) flat out int f_hud;
 layout(location = 4) out vec3 s_view; layout(location = 5) flat out int f_sun;
 layout(location = 6) flat out float f_key; layout(location = 7) flat out ivec2 f_band;
+layout(location = 8) flat out int f_tie;           // REAL DEPTH's ties (poly.frag): how much nearer in the board's order, 0 never
 
 const int FACE_VERTICES = 18;                                     // (vk_renderer.h)
 const float TINY = 1.17549435e-38;                                // (the rasterizer adds it to a depth it divides by)
@@ -103,7 +104,7 @@ void main()
   int th0 = f.th.x, th2 = f.th.z;
   bool quad = (attr & 1) != 0, checker = (th0 & 0x8000) != 0;
   int corners = quad ? 4 : 3;
-  f_hdr = ivec4(0); f_vp = o.vp; s_uv = vec2(0.0); f_hud = 0; s_view = vec3(0.0); f_sun = 0; f_key = 0.0; f_band = o.band.xy;
+  f_hdr = ivec4(0); f_vp = o.vp; s_uv = vec2(0.0); f_hud = 0; s_view = vec3(0.0); f_sun = 0; f_key = 0.0; f_band = o.band.xy; f_tie = 0;
 
   // ---- the geometrizer (scene/board.cpp) ----
   vec2 focus = vec2(o.m[0].w, o.m[1].w);
@@ -371,7 +372,8 @@ void main()
   vec3 V[8];                                       // in the camera's space
   for (int i = 0; i < 8; i++) V[i] = vec3(C[i].x / view_focus.x, C[i].y / view_focus.y, C[i].z);
   bool real = false;                               // REAL DEPTH: not the sprites, nor what lies flat
-  if (in_scene && !checker)
+  bool lying = false;                              // what lies flat (a floor, a ceiling, a dotted shadow on it): REAL DEPTH's ties
+  if (in_scene)
   {
     bool sprite = ((th0 >> 13) & 3) == 3;
     for (int i = 1; i < count; i++) sprite = sprite && abs(C[i].z - C[0].z) <= C[0].z * 1e-4;
@@ -379,7 +381,8 @@ void main()
     for (int i = 2; i < count; i++) fan += cross(V[i - 1] - V[0], V[i] - V[0]);
     float along = dot(fan, frame[1].xyz), size2 = dot(fan, fan);
     bool flat_ = size2 > 0.0 && along * along > 0.82 * size2;
-    real = !sprite && !flat_;
+    real = !checker && !sprite && !flat_;
+    lying = !sprite && flat_;
   }
   if (u.rd.x > 1.5) { if (!real || checker) { none(); return; } }          // REAL DEPTH's nearest depth: only those
   else if (u.sc.x > 1.5) { if ((th0 & 0xe000) != 0x6000) { none(); return; } }   // SMOOTH CUTOUTS: the see-through textures' edges
@@ -392,6 +395,9 @@ void main()
   float farthest = 0.0;
   for (int i = 0; i < count; i++) farthest = max(farthest, C[i].z);
   int sun = real ? REAL : 0;
+  // REAL DEPTH's ties: what lies flat may go two sort depths nearer where it is in front of all
+  // that stands (poly.frag)
+  f_tie = lying ? 2 * int(frame[4].w) : 0;
   if (sunlit && (o.b.y & SUN_WINDOW) != 0) sun |= in_shade | 0x100;   // SUN shadows: it takes them
   if ((f.k.w & 1) != 0) sun |= U_EVEN;
   if ((f.k.w & 2) != 0) sun |= V_EVEN;
