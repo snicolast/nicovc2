@@ -1,7 +1,9 @@
 /* The players' keys (src/runtime/bindings.h): controls.ini read and written with Sega Rally 2's
  * names, the defaults (today's keys), a key taken from another action (they swap), COIN and START
- * always on 5 / 1 and 6 / 2, the game's own keys refused. No window: SDL only for the scancodes */
+ * always on 5 / 1 and 6 / 2, the game's own keys refused; a joystick's button (issue #77) named,
+ * heard and read on SDL's virtual joysticks. No window */
 #include "bindings.h"
+#include <SDL3/SDL.h>
 #include <SDL3/SDL_scancode.h>
 #include <SDL3/SDL_timer.h>
 #include <cstdio>
@@ -115,6 +117,48 @@ int main()
   bind_reset(1);
   check(keys_are(P2_UP, SDL_SCANCODE_UP) && keys_are(P2_LEFT, SDL_SCANCODE_LEFT), "player 2's arrows back");
   check(keys_are(P1_UP, -1) && keys_are(P1_LEFT, SDL_SCANCODE_A), "and gone from player 1 (A stays)");
+
+  /* a joystick's button: BUTTON n @ device, read back; the same text whatever the case */
+  bind_load_text("[keyboard]\np1_start = button 9 @ GUN4IR Pro Micro\np2_coin = BUTTON 8 @ 2341:8042, RIGHT ALT\np2_start = BUTTON x @ pad\n");
+  check(is_joy_input(bind_keys(P1_START)[0]) && bind_key_name(bind_keys(P1_START)[0]) == "BUTTON 9 @ GUN4IR Pro Micro", "a joystick's button read");
+  check(is_joy_input(bind_keys(P2_COIN)[0]) && bind_keys(P2_COIN)[1] == SDL_SCANCODE_RALT, "a button and a key");
+  check(keys_are(P2_START, -1), "not a button");
+  check(bind_text().find("p1_start = BUTTON 9 @ GUN4IR Pro Micro\n") != std::string::npos &&
+            bind_text().find("p2_coin = BUTTON 8 @ 2341:8042, RIGHT ALT\n") != std::string::npos,
+        "and written back");
+
+  /* two light guns alike in gamepad mode: their buttons heard, named #1 and #2, and read */
+  if (SDL_Init(SDL_INIT_JOYSTICK))
+  {
+    SDL_Joystick *gun[2] = {nullptr, nullptr};
+    for (SDL_Joystick *&g : gun)
+    {
+      SDL_VirtualJoystickDesc d;
+      SDL_INIT_INTERFACE(&d);
+      d.type = SDL_JOYSTICK_TYPE_UNKNOWN; d.nbuttons = 16; d.name = "GUN4IR Pro Micro";
+      g = SDL_OpenJoystick(SDL_AttachVirtualJoystick(&d));
+    }
+    for (SDL_Event e; SDL_PollEvent(&e);) bind_joystick_event(e);
+    bind_load_text("");
+    bind_listen(P2_START);
+    SDL_Delay(200);
+    bind_take_joy(unsigned(SDL_GetJoystickID(gun[1])), 9);
+    check(bind_key_name(bind_keys(P2_START)[0]) == "BUTTON 9 @ GUN4IR Pro Micro #2", "the second gun's START heard");
+    bind_listen_cancel();
+    const bool none[SDL_SCANCODE_COUNT] = {};
+    check(!bind_held(P2_START, none), "not held");
+    SDL_SetJoystickVirtualButton(gun[0], 9, true);
+    SDL_UpdateJoysticks();
+    check(!bind_held(P2_START, none), "the first gun's button is not it");
+    SDL_SetJoystickVirtualButton(gun[1], 9, true);
+    SDL_UpdateJoysticks();
+    check(bind_held(P2_START, none) && bind_held(P2_START, none), "the second gun's is");
+    check(!bind_held(P1_START, none), "player 1's START is not");
+    bind_close_joysticks();
+    for (SDL_Joystick *g : gun) SDL_CloseJoystick(g);
+    SDL_Quit();
+  }
+  else check(false, "SDL's joysticks");
 
   printf(failures ? "bindings: %d FAILED\n" : "bindings: all passed\n", failures);
   return failures ? 1 : 0;

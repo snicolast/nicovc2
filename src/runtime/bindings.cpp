@@ -1,5 +1,6 @@
 /* The players' keys (bindings.h), from Sega Rally 2's src/runtime/bindings.cpp */
 #include "bindings.h"
+#include <SDL3/SDL_joystick.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_scancode.h>
 #include <algorithm>
@@ -7,6 +8,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -61,6 +64,93 @@ Layout g_lay;
 bool g_loaded = false;
 std::string g_path;   /* controls.ini ("": none, nothing written) */
 
+/* ---- Joysticks' buttons (issue #77), as Sega Rally 2's wheel.cpp names their devices ---- */
+
+constexpr int JOY_BUTTONS = 256;              /* an input: JOY_INPUT + device * JOY_BUTTONS + button */
+std::vector<std::string> g_joy_devs;          /* the devices named in controls.ini or chosen, as written there */
+std::vector<SDL_Joystick *> g_joys;           /* every joystick plugged in, opened */
+
+std::string lower(std::string s)
+{
+  for (char &c : s) c = char(tolower((unsigned char)c));
+  return s;
+}
+
+/* A device as controls.ini names it: VID:PID (hex), or part of its name in any case */
+bool joy_matches_plain(SDL_JoystickID id, const std::string &want)
+{
+  if (want.empty()) return false;
+  unsigned vid = 0, pid = 0;
+  char extra = 0;
+  if (sscanf(want.c_str(), "%4x:%4x%c", &vid, &pid, &extra) == 2)
+    return SDL_GetJoystickVendorForID(id) == vid && SDL_GetJoystickProductForID(id) == pid;
+  const char *n = SDL_GetJoystickNameForID(id);
+  return lower(n ? n : "").find(lower(want)) != std::string::npos;
+}
+
+/* "name #2": the second of the devices that match "name", in the order SDL found them */
+bool joy_matches(SDL_JoystickID id, const std::string &want)
+{
+  const size_t hash = want.rfind('#');
+  const int n = hash != std::string::npos && hash + 1 < want.size() ? atoi(want.c_str() + hash + 1) : 0;
+  if (n < 1) return joy_matches_plain(id, want);
+  std::string base = want.substr(0, hash);
+  while (!base.empty() && base.back() == ' ') base.pop_back();
+  if (!joy_matches_plain(id, base)) return false;
+  int count = 0, nth = 0;
+  SDL_JoystickID *ids = SDL_GetJoysticks(&count);
+  for (int i = 0; ids && i < count; i++)
+    if (ids[i] <= id && joy_matches_plain(ids[i], base)) nth++;
+  SDL_free(ids);
+  return nth == n;
+}
+
+/* How controls.ini names a device: its name, with #N when another has the same */
+std::string joy_device_name(SDL_JoystickID id)
+{
+  const char *n = SDL_GetJoystickNameForID(id);
+  std::string name = n && *n ? n : "";
+  for (char &c : name)
+    if (c == ',' || c == ';') c = ' ';   /* (controls.ini's separators) */
+  if (name.empty())
+  {
+    char vp[16];
+    snprintf(vp, sizeof vp, "%04X:%04X", SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id));
+    return vp;
+  }
+  int count = 0, alike = 0, nth = 0;
+  SDL_JoystickID *ids = SDL_GetJoysticks(&count);
+  for (int i = 0; ids && i < count; i++)
+  {
+    const char *o = SDL_GetJoystickNameForID(ids[i]);
+    if (!o || strcmp(o, n) != 0) continue;
+    alike++;
+    if (ids[i] <= id) nth++;
+  }
+  SDL_free(ids);
+  return alike > 1 ? name + " #" + std::to_string(nth) : name;
+}
+
+int joy_input(const std::string &device, int button)
+{
+  if (button < 0 || button >= JOY_BUTTONS) return -1;
+  size_t d = 0;
+  while (d < g_joy_devs.size() && g_joy_devs[d] != device) d++;
+  if (d == g_joy_devs.size()) g_joy_devs.push_back(device);
+  return JOY_INPUT + int(d) * JOY_BUTTONS + button;
+}
+
+const std::string &joy_device(int input) { return g_joy_devs[size_t((input - JOY_INPUT) / JOY_BUTTONS)]; }
+int joy_button(int input) { return (input - JOY_INPUT) % JOY_BUTTONS; }
+
+bool joy_held(int input)
+{
+  if (!is_joy_input(input) || size_t((input - JOY_INPUT) / JOY_BUTTONS) >= g_joy_devs.size()) return false;
+  for (SDL_Joystick *j : g_joys)
+    if (joy_matches(SDL_GetJoystickID(j), joy_device(input)) && SDL_GetJoystickButton(j, joy_button(input))) return true;
+  return false;
+}
+
 /* ---- Names: controls.ini's (Sega Rally 2's), and the rows' ---- */
 
 struct KeyName { int sc; const char *name; };
@@ -94,6 +184,15 @@ std::wstring widen(const std::string &s) { return std::wstring(s.begin(), s.end(
 /* The row's name of a key: the keyboard's own for the signs (a Spanish one's Ñ...) */
 std::wstring key_label(int sc)
 {
+  if (is_joy_input(sc))   /* the device's name cut short (the row is narrow), its #2 kept */
+  {
+    std::string dev = joy_device(sc), nth;
+    if (const size_t hash = dev.rfind(" #"); hash != std::string::npos) nth = dev.substr(hash), dev.resize(hash);
+    if (dev.size() > 16) dev.resize(16);
+    while (!dev.empty() && dev.back() == ' ') dev.pop_back();
+    for (char &c : dev) c = char(toupper((unsigned char)c));
+    return widen(dev + nth + " BUTTON " + std::to_string(joy_button(sc)));
+  }
   if (is_sign(sc) || sc == SDL_SCANCODE_NONUSBACKSLASH)
     if (const SDL_Keycode k = SDL_GetKeyFromScancode(SDL_Scancode(sc), SDL_KMOD_NONE, false); k > 32 && k < 0x2000)
     {
@@ -181,7 +280,7 @@ void parse(const std::string &text)
         const size_t comma = v.find(',', at);
         const std::string name = trimmed(v.substr(at, comma == std::string::npos ? std::string::npos : comma - at));
         const int code = name.empty() ? -1 : bind_key_from_name(name);
-        if (code >= 0 && !reserved_key(code) && std::find(in, in + s, code) == in + s) in[s++] = code;
+        if (code >= 0 && (is_joy_input(code) || !reserved_key(code)) && std::find(in, in + s, code) == in + s) in[s++] = code;
         if (comma == std::string::npos) break;
         at = comma + 1;
       }
@@ -263,10 +362,14 @@ void expire()
   if (g_l.done_at >= 0 ? now - g_l.done_at >= (g_l.note.empty() ? SHOW_DONE : SHOW_NOTE) : now - g_l.since >= LISTEN_FOR) g_l = Listen{};
 }
 
+void take(int input);   /* the input heard becomes the action's */
+
 }  // namespace
 
 std::string bind_key_name(int sc)
 {
+  if (is_joy_input(sc))
+    return size_t((sc - JOY_INPUT) / JOY_BUTTONS) < g_joy_devs.size() ? "BUTTON " + std::to_string(joy_button(sc)) + " @ " + joy_device(sc) : "";
   if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) return std::string(1, char('A' + sc - SDL_SCANCODE_A));
   if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) return std::string(1, char('1' + sc - SDL_SCANCODE_1));
   if (sc == SDL_SCANCODE_0) return "0";
@@ -282,6 +385,13 @@ std::string bind_key_name(int sc)
 int bind_key_from_name(const std::string &name)
 {
   const std::string s = trimmed(name);
+  if (const size_t at = s.find('@'); at != std::string::npos)   /* BUTTON 9 @ GUN4IR Pro Micro */
+  {
+    const std::string b = trimmed(s.substr(0, at)), dev = trimmed(s.substr(at + 1));
+    char *end = nullptr;
+    const long n = lower(b).rfind("button ", 0) == 0 ? strtol(b.c_str() + 7, &end, 10) : -1;
+    return n >= 0 && end && *end == 0 && !dev.empty() ? joy_input(dev, int(n)) : -1;
+  }
   if (s.rfind("SCANCODE ", 0) == 0 || s.rfind("scancode ", 0) == 0)
   {
     const int sc = atoi(s.c_str() + 9);
@@ -306,7 +416,10 @@ std::string bind_text()
       "; service), F3, F9, F11, Tab and + / -. Mice, light guns and gamepads keep their\n"
       "; own buttons. Names: A..Z, 0..9, NUM 0..NUM 9, F1..F24, LEFT, RIGHT, UP, DOWN,\n"
       "; SPACE, ENTER, BACKSPACE, LEFT / RIGHT SHIFT, CTRL and ALT, INSERT, DELETE,\n"
-      "; HOME, END, PAGE UP, PAGE DOWN, NUM * + - . / ENTER, OEM 1..OEM 7 (the signs)\n"
+      "; HOME, END, PAGE UP, PAGE DOWN, NUM * + - . / ENTER, OEM 1..OEM 7 (the signs).\n"
+      "; A joystick's button too (a light gun's in gamepad mode, a GUN4IR's START):\n"
+      "; BUTTON 9 @ name, the name being part of the device's, or its VID:PID, with\n"
+      "; #2 after it for the second of two alike; for example p1_start = BUTTON 9 @ GUN4IR\n"
       "\n[keyboard]\n";
   for (int a = 0; a < ACT_COUNT; a++)
   {
@@ -340,8 +453,31 @@ bool bind_held(int act, const bool *keys)
   if (g_l.on && g_l.done_at < 0) return false;   /* listening: the keys are the menu's */
   if (fixed_key(act) >= 0 && keys[fixed_key(act)]) return true;
   for (int s = 0; s < BIND_SLOTS; s++)
-    if (const int sc = lay().key[act][s]; sc >= 0 && keys[sc]) return true;
+    if (const int sc = lay().key[act][s]; sc >= 0 && (is_joy_input(sc) ? joy_held(sc) : keys[sc])) return true;
   return false;
+}
+
+void bind_joystick_event(const SDL_Event &e)
+{
+  if (e.type == SDL_EVENT_JOYSTICK_ADDED)
+  {
+    for (SDL_Joystick *j : g_joys)
+      if (SDL_GetJoystickID(j) == e.jdevice.which) return;
+    if (SDL_Joystick *j = SDL_OpenJoystick(e.jdevice.which))
+    {
+      g_joys.push_back(j);
+      printf("[controls] joystick: %s\n", joy_device_name(e.jdevice.which).c_str());
+    }
+  }
+  if (e.type == SDL_EVENT_JOYSTICK_REMOVED)
+    for (size_t i = 0; i < g_joys.size(); i++)
+      if (SDL_GetJoystickID(g_joys[i]) == e.jdevice.which) { SDL_CloseJoystick(g_joys[i]); g_joys.erase(g_joys.begin() + long(i)); break; }
+}
+
+void bind_close_joysticks()
+{
+  for (SDL_Joystick *j : g_joys) SDL_CloseJoystick(j);
+  g_joys.clear();
 }
 
 std::vector<BindRow> bind_rows()
@@ -364,8 +500,8 @@ std::vector<BindRow> bind_rows()
     else
       r.hint = widen(bind_key_name(fixed_key(a))) + (a0 == P1_COIN ? L" always puts " : L" always starts ") + (p ? L"player 2's" : L"player 1's") +
                (a0 == P1_COIN ? L" coin in" : L" game") + L" (light guns and J-PAC send it): a key chosen here works besides it";
-    r.hint += any ? L".  Choose it and press another key to change it; Delete or R clears it"
-                  : L".  Choose it and press the key you want for it";
+    r.hint += any ? L".  Choose it and press another key or button to change it; Delete or R clears it"
+                  : L".  Choose it and press the key, or a light gun's or joystick's button, you want for it";
     r.hint += L".  A key taken from another action leaves it there; if that one is left with nothing they swap";
     rows.push_back(r);
   }
@@ -408,7 +544,7 @@ std::wstring bind_listen_text()
   if (!g_l.on) return L"";
   if (g_l.done_at >= 0) return g_l.done;
   const int left = int(LISTEN_FOR - (now_s() - g_l.since) + 0.999);
-  return L"PRESS A KEY...  " + std::to_wstring(std::max(left, 1));
+  return L"PRESS A KEY OR BUTTON...  " + std::to_wstring(std::max(left, 1));
 }
 
 std::wstring bind_listen_hint()
@@ -416,7 +552,7 @@ std::wstring bind_listen_hint()
   expire();
   if (!g_l.on) return L"";
   if (g_l.done_at >= 0) return g_l.note.empty() ? L"Saved in controls.ini, beside the game" : g_l.note;
-  return (g_l.reject.empty() ? L"" : g_l.reject + L".  ") + L"Press the key for " + act_name(g_l.act) +
+  return (g_l.reject.empty() ? L"" : g_l.reject + L".  ") + L"Press the key or button for " + act_name(g_l.act) +
          L".  Esc cancels.  Esc, 1, 2, 5, 6, 9, F2, F3, F9, F11, Tab and + / - stay the game's";
 }
 
@@ -430,6 +566,18 @@ void bind_take_key(int sc)
     g_l.reject = key_label(sc) + (sc == fixed_key(g_l.act) ? L" is already this one's" : L" is kept for the game: choose another");
     return;
   }
+  take(sc);
+}
+
+void bind_take_joy(unsigned joystick_id, int button)
+{
+  if (!g_l.on || g_l.done_at >= 0 || now_s() - g_l.since < SETTLE) return;
+  if (const int in = joy_input(joy_device_name(SDL_JoystickID(joystick_id)), button); in >= 0) take(in);
+}
+
+namespace {
+void take(int sc)
+{
   const std::wstring note = assign(g_l.act, sc);
   save();
   g_l.done = std::wstring(ACT[g_l.act % ACTS_PER_PLAYER].label) + L": " + key_label(sc);
@@ -437,6 +585,7 @@ void bind_take_key(int sc)
   g_l.done_at = now_s();
   printf("[controls] %s = %s\n", ini_key(g_l.act).c_str(), names(lay().key[g_l.act], ", ").c_str());
 }
+}  // namespace
 
 void bind_clear(int act)
 {

@@ -7,8 +7,14 @@
  * Kept for the game whatever controls.ini says: Esc (the pause), 5 / 1 and 6 / 2 (coin and start:
  * the light guns and J-PAC send them), F2 / 9 (test, service), F3, F9, F11, Tab and + / -. COIN and
  * START take keys besides those, never in their place. Mice, light guns and gamepads keep their
- * own buttons: the keys only add to them */
+ * own buttons: the keys only add to them.
+ *
+ * An action can also take a joystick's button (issue #77: a GUN4IR in gamepad or hybrid mode
+ * sends its START and SELECT so, and MAME keeps them per gun). As Sega Rally 2's wheel.ini names
+ * them: "BUTTON 9 @ GUN4IR Pro Micro", the device being part of its name, its VID:PID, or "#2"
+ * after the name for the second of two alike */
 #pragma once
+#include <SDL3/SDL_events.h>
 #include <string>
 #include <vector>
 
@@ -25,10 +31,20 @@ inline int bind_act(int player, int act0) { return player * ACTS_PER_PLAYER + ac
 /* controls.ini's path, read now (a missing file is written with the defaults: today's keys, to be
  * edited by hand too). Without it (tests, no menu) the defaults, nothing written */
 void bind_init(const std::string &path);
-/* The keys of an action (BIND_SLOTS SDL scancodes, -1 = none); COIN and START's fixed key aside */
+/* A joystick's button as an action's input: JOY_INPUT and up (the device and the button) */
+constexpr int JOY_INPUT = 0x10000;
+inline bool is_joy_input(int input) { return input >= JOY_INPUT; }
+
+/* The keys of an action (BIND_SLOTS SDL scancodes or joystick buttons, -1 = none); COIN and
+ * START's fixed key aside */
 const int *bind_keys(int act);
-/* Any key of the action held in `keys` (SDL_GetKeyboardState); COIN and START's fixed key too */
+/* Any key of the action held in `keys` (SDL_GetKeyboardState), or its joystick button; COIN and
+ * START's fixed key too */
 bool bind_held(int act, const bool *keys);
+/* Joysticks plugged in and out (SDL_EVENT_JOYSTICK_ADDED / REMOVED): every one is opened, gamepads
+ * too, so that its buttons can be read and chosen */
+void bind_joystick_event(const SDL_Event &e);
+void bind_close_joysticks();
 
 /* OPTIONS > CONTROLS > PLAYER 1 KEYS and PLAYER 2 KEYS: a page each, one row per action (ACT_COUNT
  * rows here, player 1's then player 2's), and RESET KEYS on each */
@@ -43,13 +59,14 @@ bool bind_listening();              /* waiting for a key (8 seconds, then it giv
 int bind_listen_act();              /* which action (-1: none) */
 std::wstring bind_listen_text();    /* the row's value meanwhile: PRESS A KEY, or what was taken or refused */
 std::wstring bind_listen_hint();    /* and the panel's description */
-void bind_listen_cancel();          /* Esc, a click, a gamepad's button */
+void bind_listen_cancel();          /* Esc, a click */
 void bind_take_key(int scancode);   /* a key pressed while listening */
+void bind_take_joy(unsigned joystick_id, int button);   /* a joystick's button (a gamepad's too) pressed while listening */
 void bind_clear(int act);           /* Delete / R / the pad's Y on a row: the action has no key (COIN, START: only theirs) */
 void bind_reset(int player = -1);    /* RESET KEYS: a player's keys as they came (-1: both) */
 
 /* controls.ini's name of a key, as Sega Rally 2 writes it (A, 7, NUM 0, F5, LEFT CTRL, OEM 1...),
- * and back (-1: not a key) */
+ * or of a joystick's button (BUTTON 9 @ GUN4IR Pro Micro), and back (-1: not a key) */
 std::string bind_key_name(int scancode);
 int bind_key_from_name(const std::string &name);
 /* controls.ini as bind_init reads it (for the tests): the text in, the layout out */
