@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[15] 2026-12-05
+- Light gun and joystick buttons can be set in Options > Controls
+
 [14] 2026-12-04
 - No longer a preview: the PREVIEW tape is gone from the menu
 
