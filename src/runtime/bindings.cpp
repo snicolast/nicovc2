@@ -184,11 +184,14 @@ std::wstring widen(const std::string &s) { return std::wstring(s.begin(), s.end(
 /* The row's name of a key: the keyboard's own for the signs (a Spanish one's Ñ...) */
 std::wstring key_label(int sc)
 {
-  if (is_joy_input(sc))   /* the device's name cut short: the row is narrow */
+  if (is_joy_input(sc))   /* the device's name cut short (the row is narrow), its #2 kept */
   {
-    std::string dev = joy_device(sc);
-    if (dev.size() > 18) dev = dev.substr(0, 17) + ".";
-    return widen(dev + " BUTTON " + std::to_string(joy_button(sc)));
+    std::string dev = joy_device(sc), nth;
+    if (const size_t hash = dev.rfind(" #"); hash != std::string::npos) nth = dev.substr(hash), dev.resize(hash);
+    if (dev.size() > 16) dev.resize(16);
+    while (!dev.empty() && dev.back() == ' ') dev.pop_back();
+    for (char &c : dev) c = char(toupper((unsigned char)c));
+    return widen(dev + nth + " BUTTON " + std::to_string(joy_button(sc)));
   }
   if (is_sign(sc) || sc == SDL_SCANCODE_NONUSBACKSLASH)
     if (const SDL_Keycode k = SDL_GetKeyFromScancode(SDL_Scancode(sc), SDL_KMOD_NONE, false); k > 32 && k < 0x2000)
