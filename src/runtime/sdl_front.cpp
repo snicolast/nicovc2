@@ -503,6 +503,7 @@ void SdlFront::events()
   {
     if (e.type == SDL_EVENT_QUIT) quit = true;
     if (const int i = guns.pad_event(e); i >= 0) slots.pad_owner[i] = -1;
+    bind_joystick_event(e);                        /* every joystick opened: its buttons can be the players' (issue #77) */
     if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED)
     {
       fe.gamepads = guns.gamepad_names();
@@ -520,8 +521,12 @@ void SdlFront::events()
         if (!e.key.repeat) { if (e.key.scancode == SDL_SCANCODE_ESCAPE) bind_listen_cancel(); else bind_take_key(int(e.key.scancode)); }
         continue;
       }
-      if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) { bind_listen_cancel(); continue; }
+      /* a joystick's button, a light gun's or a gamepad's: SDL sends it before the gamepad's own */
+      if (e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN) { bind_take_joy(unsigned(e.jbutton.which), int(e.jbutton.button)); continue; }
+      if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) { bind_listen_cancel(); continue; }
     }
+    /* the gamepad's press that a row just took is not the menu's too */
+    if (fe.active() && bind_listen_act() >= 0 && (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN)) continue;
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat)
     {
       if (e.key.key == SDLK_PLUS || e.key.key == SDLK_KP_PLUS || e.key.key == SDLK_EQUALS) set_volume(fe.settings.volume + 1);
@@ -1334,6 +1339,7 @@ void SdlFront::stop()
   if (skipped || slow_lines) printf("window: %llu pictures skipped to keep time, %d slow frames in out/slow_frames.log\n", (unsigned long long)skipped, slow_lines);
   if (slow_log) { fclose(slow_log); slow_log = nullptr; }
   guns.close();
+  bind_close_joysticks();
   if (audio) SDL_DestroyAudioStream(audio);
   win.close();
   SDL_Quit();
