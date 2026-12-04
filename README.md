@@ -94,6 +94,8 @@ Every key above can be changed, for each player, in **OPTIONS > CONTROLS > PLAYE
 in `controls.ini` next to the game, which can be edited by hand too (an arcade cabinet's J-PAC, for
 example). 5 / 1 and 6 / 2 always put the coins in and start, as light guns send them; Esc, F2, 9,
 F3, F9, F11, Tab and + / - stay the game's.
+A row takes a joystick's button too: a light gun's in gamepad mode (a GUN4IR's START and SELECT,
+for example, set per gun as in MAME) or a gamepad's. Press it on the row instead of a key.
 
 Want your own crosshair? In **OPTIONS > CONTROLS**, **PLAYER 1 PICTURE** picks a PNG (with
 transparency), copied next to the game as `crosshair.png`; **PLAYER 2 PICTURE** gives player 2 their

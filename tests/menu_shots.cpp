@@ -199,6 +199,16 @@ int main(int argc, char** argv) {
         fe.key(MenuKey::Enter);
         for (int k = 0; k < 4; k++) fe.key(MenuKey::Down);
         shot(fe, "controls_keys_p2_shoot");
+        {   // COIN and START on a light gun's buttons in gamepad mode (issue #77)
+            const std::string was = bind_text();
+            bind_load_text(was + "p2_coin = BUTTON 8 @ GUN4IR Pro Micro #2\np2_start = BUTTON 9 @ GUN4IR Pro Micro #2\n");
+            sync_keys(fe);
+            for (int k = 0; k < 3; k++) fe.key(MenuKey::Down);
+            shot(fe, "controls_keys_p2_gun_buttons");
+            for (int k = 0; k < 3; k++) fe.key(MenuKey::Up);
+            bind_load_text(was);
+            sync_keys(fe);
+        }
         for (int k = 0; k < 4; k++) fe.key(MenuKey::Down);
         shot(fe, "controls_keys_reset");
         fe.key(MenuKey::Enter);
