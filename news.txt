@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[16] 2026-12-06
+- Light gun mouse buttons (middle, 4 and 5) can be set in Options > Controls
+
 [15] 2026-12-05
 - Light gun and joystick buttons can be set in Options > Controls
 
