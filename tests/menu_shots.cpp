@@ -90,6 +90,11 @@ int main(int argc, char** argv) {
     shot(fe, "main_options");
     fe.key(MenuKey::Enter);
     shot(fe, "experience");
+    fe.key(MenuKey::Down);
+    shot(fe, "experience_new_renderer");      // EXPERIMENTAL: NEW RENDERER, off
+    fe.key(MenuKey::Right);
+    shot(fe, "experience_new_renderer_on");
+    fe.key(MenuKey::Left);
     fe.key(MenuKey::TabNext);
     shot(fe, "display");
     fe.key(MenuKey::Down);

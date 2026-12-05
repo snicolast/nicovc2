@@ -51,7 +51,7 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
   else fe.settings.look[0] = FrontendSettings::Look::arcade(), fe.settings.look[0].scale_3d = 0;   /* the cabinet's picture, as the tests expect */
   if (one_mouse) fe.settings.mice = false;
   fe.show_debug = debug_menu || fe.settings.debug_menu;          /* DEBUG: hidden for players */
-  if (const char *mode = getenv("VC2_SCENE")) scene_test = !strcmp(mode, "world") ? SCENE_WORLD : !strcmp(mode, "draw") ? SCENE_NEW : !strcmp(mode, "plain") ? SCENE_PLAIN : SCENE_USUAL;
+  if (const char *mode = getenv("VC2_SCENE")) scene_test = !strcmp(mode, "world") ? SCENE_WORLD : !strcmp(mode, "draw") ? SCENE_NEW : !strcmp(mode, "plain") ? SCENE_PLAIN : SCENE_USUAL, scene_forced = true;
   world_map = fe.settings.world_map || getenv("VC2_WORLD_MAP") != nullptr;      /* WORLD MAP (tests, wide_scenery.cpp) */
   rt_world_map = world_map || scene_test == SCENE_WORLD;
   if (const char *r = getenv("VC2_WORLD_REACH")) rt_world_reach = atoi(r);
@@ -140,6 +140,13 @@ void SdlFront::apply_settings()
   guns.sight_speed = GunInputs::SIGHT_SPEED * float(std::clamp(s.pad_speed, 1, 10)) / 5.f;
   if (s.crosshair_style != crosshair_style) load_crosshairs();   /* CROSSHAIR STYLE */
   sun = g.sun || getenv("VC2_SUN") != nullptr;                 /* SUN (VC2_SUN: on whatever the settings say) */
+  /* NEW RENDERER (EXPERIMENTAL): PC EDITION's, with the 3D drawn by the graphics card. Its row changing
+   * wins over F7's choice; the tests' VC2_SCENE over both */
+  if (const int asked = s.new_renderer && !s.running && win.use_gpu ? SCENE_WORLD : SCENE_USUAL; asked != scene_asked)
+  {
+    scene_asked = asked;
+    if (!scene_forced) scene_test = asked, rt_world_map = world_map || scene_test == SCENE_WORLD;
+  }
   if (win.use_gpu)
   {
     VkRenderer &vk = win.vk;
