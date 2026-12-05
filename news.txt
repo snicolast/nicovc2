@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[18] 2026-12-06
+- Fixed a crash with the new renderer
+
 [17] 2026-12-06
 - New renderer to try in Options > Experience (experimental)
 

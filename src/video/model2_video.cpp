@@ -3552,7 +3552,11 @@ void Model2Video::add_world_side(geo_state &geo, int stretch)
       probe.model = words[3], probe.texture_points = words[1], probe.texture_headers = words[2], probe.links = 0xfffff;
       SceneMore look;
       scene_faces_for(probe, look);
-      depth = scene::depth_after(m_gpu_faces.data() + welded(i, look.first_face), look.faces, to, depth);
+      /* (before m_gpu_faces is asked where it is: a world's first welded() makes the faces of
+       * the whole stage and moves them all; read after the old place was freed, the game closed
+       * as its first list of a stage came, whenever that memory was no longer there) */
+      const u32 first_face = welded(i, look.first_face);
+      depth = scene::depth_after(m_gpu_faces.data() + first_face, look.faces, to, depth);
     }
     if (last[size_t(i)] != at_order) continue;   /* (it comes again) */
     /* as keep_if_aside begins: one refused or dressed out stays out, but one the game's own list

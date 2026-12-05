@@ -564,7 +564,7 @@ private:
   struct WorldWeld { std::vector<u32> from, to; uint64_t corners = 0, moved = 0, pieces = 0; };
   std::map<uint64_t, WorldWeld> m_world_welds;
   const WorldWeld &world_weld();
-  u32 welded(int piece, u32 first_face);
+  u32 welded(int piece, u32 first_face);   /* (may add to m_gpu_faces: no pointer into it kept across) */
   /* a piece's number in the maps the side scenery is followed by (m_extra_shown and the others):
    * apart from the ones the game sends itself (screen::EXTRA_ID) */
   static constexpr uint32_t WORLD_PIECE = 0x40000000;
