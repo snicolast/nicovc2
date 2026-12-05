@@ -56,6 +56,7 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
   rt_world_map = world_map || scene_test == SCENE_WORLD;
   if (const char *r = getenv("VC2_WORLD_REACH")) rt_world_reach = atoi(r);
   if (const char *r = getenv("VC2_WORLD_FAR")) rt_world_far = atoi(r);
+  if (const char *r = getenv("VC2_PROPS_AHEAD")) rt_props_ahead = atoi(r);
   if (scale_3d >= 0) fe.settings.cur().scale_3d = scale_3d;
   if (aspect >= 0) fe.settings.cur().aspect = aspect;
   if (hd_hud >= 0) fe.settings.cur().hd_hud = hd_hud != 0;

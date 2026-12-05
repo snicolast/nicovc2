@@ -3450,6 +3450,14 @@ bool Model2Video::scenery_camera(Camera &out, int window) const
   return out.ok;
 }
 
+/* SUN shadows: whether a piece of the stretch to come casts before the game has it
+ * (add_world_side, judge_world_side) */
+static bool to_come_casts()
+{
+  static const bool casts = getenv("VC2_WORLD_NO_CAST") == nullptr;   /* (tests: the old way) */
+  return casts;
+}
+
 /* WORLD MAP drawn by the renderer (SCENE DRAWN; screen::WORLD_SIDE, `stretch`: the one the game's
  * own list is of). The game has just sent its own scenery; here the wide screen's sides get the
  * rest of the world: each piece within m_world_reach stretches that the camera sees, but those
@@ -3554,25 +3562,33 @@ void Model2Video::add_world_side(geo_state &geo, int stretch)
      * a one is left behind by the game's list) */
     const bool near = piece.distance(stretch) <= m_world_near;
     const bool was_own = near && m_side_before >= 0 && piece.at(m_side_before);
+    /* (to come: a stretch next to this one and ahead has it) */
+    const bool to_come = near && std::any_of(piece.keys.begin(), piece.keys.end(), [&](int k) { return k > stretch && k - stretch <= m_world_near; });
+    /* SUN shadows: one the game's own list had and left behind goes on casting, out of the
+     * camera's sight too (keep_casters_aside: the ground went from shade to sun at once as a
+     * stretch ended); and so does one of the stretch to come, in the picture or not (FILE 1's
+     * last yard: the ground went from sun to shade at once as the warehouse's stretch began, its
+     * roof seen from below), for the game has the whole stretch cast from its first list on. Not
+     * one of another room at the same place (the world's clashes), which would shade what it
+     * never does in the game. Those in sight: judge_world_side. */
+    const bool coming = to_come && sun && m_keep_casters && to_come_casts() && !w->clashes_at(i, stretch);
+    bool refused = false;
     if (was_own) m_extra_refused.erase(key);
     else if (const auto r = m_extra_refused.find(key); r != m_extra_refused.end())
     {
       r->second = m_extra_list;
       m_world_side_out++;
-      continue;
+      if (!coming) continue;
+      refused = true;   /* (its shadow only) */
     }
-    if (!was_own && m_dressing && m_extra_dressed_out.count(key)) { m_world_side_out++; continue; }
-    /* SUN shadows: one the game's own list had and left behind goes on casting, out of the
-     * camera's sight too (keep_casters_aside: the ground went from shade to sun at once as a
-     * stretch ended); not one of a stretch to come or of another room at the same place, which
-     * would shade what it never does in the game. Those in sight: judge_world_side. */
-    const bool seen = view.sees(piece.box);
-    if (!seen)
+    if (!was_own && m_dressing && m_extra_dressed_out.count(key)) { if (!refused) m_world_side_out++; continue; }
+    const bool seen = !refused && view.sees(piece.box);
+    if (!seen && !refused)
     {
       const auto behind = m_left_behind.find(key);
       const bool left = near && (was_own || (behind != m_left_behind.end() && m_extra_list - behind->second <= LEFT_BEHIND_GONE));
       if (left) m_left_behind[key] = m_extra_list;
-      if (!(left && sun && m_keep_casters)) continue;
+      if (!((left && sun && m_keep_casters) || coming)) continue;
     }
     scene_instance(geo, 1, words[1], words[2], words[3], 0xfffff, to, 1.f, geo.lod, screen::EXTRA_ID | (u32(i + 1) & screen::EXTRA_ID_MASK)).depth_before = depth_before;
     SceneMore &more = m_scene_more.back();
@@ -3584,8 +3600,51 @@ void Model2Video::add_world_side(geo_state &geo, int stretch)
     more.object = m_motion->object();
     m_motion->whole(more.object, more.faces, more.box);
     m_motion->mark_world(more.object);
-    if (seen) m_world_sides.push_back({m_scene_more.size() - 1, i, was_own, near});
+    if (seen) m_world_sides.push_back({m_scene_more.size() - 1, i, was_own, near, false, to_come});
     else m_world_side_cast++;
+  }
+  /* PROPS TO COME (rt_props_to_come): what the game is about to make where the camera may already
+   * see its place, each as a piece more after the scenery's, whole wherever it is on the screen:
+   * it stands there, only the game has no slot for it yet. Its shadow too. Once the game draws it
+   * by itself the world's is left out (judge_world_side) */
+  if (!m_props_to_come || !m_props_to_come_shown) return;
+  for (size_t i = 0; i < m_props_to_come->size() && i < m_props_to_come_shown->size(); i++)
+  {
+    if (!(*m_props_to_come_shown)[i]) continue;
+    const world::Prop &prop = (*m_props_to_come)[i];
+    const world::Placement &place = prop.place;
+    const size_t at = MODELS + 16 * size_t(place.model);
+    if (place.model > LAST_MODEL || at + 16 > m_data_rom_size) continue;
+    u32 words[4];
+    std::memcpy(words, m_data_rom + at, 16);
+    float to[12];
+    {
+      const float t[3] = {place.pose.t.x, place.pose.t.y, place.pose.t.z};
+      for (int k = 0; k < 3; k++)
+      {
+        for (int c = 0; c < 3; c++) to[3 * c + k] = m[k] * place.pose.r[0][c] + m[3 + k] * place.pose.r[1][c] + m[6 + k] * place.pose.r[2][c];
+        to[9 + k] = m[9 + k] + m[k] * t[0] + m[3 + k] * t[1] + m[6 + k] * t[2];
+      }
+    }
+    const float depth_before = depth;
+    {
+      scene::Instance probe;
+      probe.model = words[3], probe.texture_points = words[1], probe.texture_headers = words[2], probe.links = 0xfffff;
+      SceneMore look;
+      scene_faces_for(probe, look);
+      depth = scene::depth_after(m_gpu_faces.data() + look.first_face, look.faces, to, depth);
+    }
+    if (!view.sees(prop.box)) continue;
+    scene_instance(geo, 1, words[1], words[2], words[3], 0xfffff, to, 1.f, geo.lod, screen::EXTRA_ID | (u32(w->instances.size() + i + 1) & screen::EXTRA_ID_MASK)).depth_before = depth_before;
+    SceneMore &more = m_scene_more.back();
+    more.aside = SceneMore::WHOLE;
+    more.casts = sun;
+    if (flash) more.flash[0] = geo.light.x, more.flash[1] = geo.light.y, more.flash[2] = geo.light.pz, more.flash[3] = 1.f;
+    m_motion->begin_object(uint64_t(words[3]) << 24 ^ uint64_t(words[2]) << 4 ^ words[1], words[3], true, to, geo.focus);   /* MOTION SMOOTH */
+    more.object = m_motion->object();
+    m_motion->whole(more.object, more.faces, more.box);
+    m_motion->mark_world(more.object);
+    m_world_sides.push_back({m_scene_more.size() - 1, int(i), false, true, true, true});
   }
 }
 
@@ -3704,9 +3763,30 @@ void Model2Video::judge_world_side()
     SceneMore &more = m_scene_more[j.instance];
     const scene::Window &w = m_scene.windows[in.window];
     const float left43 = float(w.viewport[0] + m_wide), right43 = float(w.viewport[2] - m_wide);
+    if (j.prop)
+    {
+      /* A PROP TO COME: the game has made it when an object of its own of that model stands at
+       * its very place in this list; that one goes on from here, with the shadow this one cast
+       * (fade_objects) */
+      constexpr float SAME = 0.05f;
+      bool made = false;
+      for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size() && !made; i++)
+      {
+        const scene::Instance &own = m_scene.instances[i];
+        if (own.tag != 0 || own.model != in.model || own.texture_points != in.texture_points || own.texture_headers != in.texture_headers || own.window != in.window) continue;
+        made = true;
+        for (int k = 9; k < 12 && made; k++) made = std::fabs((own.scale != 1.f ? own.matrix[k] * own.scale : own.matrix[k]) - in.matrix[k]) < SAME;
+        if (made) m_props_made.push_back({more.object, m_scene_more[i].object});
+      }
+      if (made) more.aside = SceneMore::LEFT_OUT, more.casts = false;
+      else m_props_to_come_drawn++;
+      continue;
+    }
     const u32 key = WORLD_PIECE | u32(j.piece + 1);
     place(in, more);
-    /* SUN shadows (keep_casters_aside): only one the game's own list had, kept */
+    /* SUN shadows (keep_casters_aside): one the game's own list had, kept; and one of the stretch
+     * to come, whatever the picture shows of it (add_world_side) */
+    const bool coming = j.to_come && m_keep_casters && to_come_casts() && !m_world->clashes_at(j.piece, m_side_stretch);
     const auto casters = [&](bool kept) {
       bool cast = false;
       if (kept)
@@ -3714,7 +3794,7 @@ void Model2Video::judge_world_side()
         const auto it = m_left_behind.find(key);
         if (j.was_own || (j.beside && it != m_left_behind.end() && m_extra_list - it->second <= LEFT_BEHIND_GONE)) m_left_behind[key] = m_extra_list, cast = true;
       }
-      if (!cast) more.casts = false;
+      if (!cast && !coming) more.casts = false;
     };
     bool inside = false, across = false;   /* on the 4:3 screen; a face of it at both sides */
     float in0 = 1e30f, in1 = -1e30f;
@@ -4221,8 +4301,19 @@ void Model2Video::fade_objects()
   const float step = 1.f / CASTER_FADE;
   std::unordered_map<uint64_t, ObjectCast> was;
   was.swap(m_object_cast);
-  if (!m_scene_listed) { m_objects_gone.clear(); return; }
+  if (!m_scene_listed) { m_objects_gone.clear(); m_props_made.clear(); return; }
   const bool at_once = m_cam_cut || !m_cam.ok || !m_cam_was.ok || was.empty();
+  /* (a PROP TO COME the game has just made: the game's own goes on with the shadow the world's cast) */
+  for (const auto &[ours, own] : m_props_made)
+  {
+    const uint64_t from = m_motion->object_key(ours), to = m_motion->object_key(own);
+    const auto it = was.find(from);
+    if (it == was.end() || from == to || was.count(to)) continue;
+    ObjectCast cast = std::move(it->second);
+    was.erase(it);
+    was.emplace(to, std::move(cast));
+  }
+  m_props_made.clear();
   for (size_t i = 0; i < m_scene.instances.size() && i < m_scene_more.size(); i++)
   {
     const scene::Instance &in = m_scene.instances[i];

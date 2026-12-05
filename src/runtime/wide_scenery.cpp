@@ -48,7 +48,8 @@
  * Still left out: what the game takes away or puts in at a time of its own (a prop when a
  * stretch begins, a character when it comes on), which can appear or go at the far side, and
  * the scenery of another stretch on the 4:3 screen itself, which the game's picture keeps out
- * until its stretch begins. */
+ * until its stretch begins. With the WORLD MAP drawn by the renderer the props that stand still
+ * are shown before the game makes them (PROPS TO COME, below). */
 #include "i960_rt.h"
 #include "../common/screen.h"
 #include "../world/world.h"
@@ -67,6 +68,7 @@ bool rt_world_known = false;
 bool rt_world_host = false;
 int rt_world_reach = 6;
 int rt_world_far = 0;
+int rt_props_ahead = 2;
 const uint32_t *rt_polygon_rom = nullptr;
 size_t rt_polygon_words = 0;
 
@@ -248,6 +250,13 @@ struct Ride
   world::World map;
   std::vector<Entry> entry;   /* each instance's */
   std::vector<uint8_t> prop;  /* each instance's: the game made a prop of it (rt_world_props) */
+  /* PROPS TO COME (below): each still thing's part, the stretches the game has it in (thing_in,
+   * `stretches` for each), and whether the world shows it now (rt_props_to_come_shown) */
+  std::vector<world::Prop> to_come;
+  std::vector<uint8_t> to_come_in, to_come_shown;
+  uint32_t stretches = 0;
+  uint32_t stretch = ~0u;     /* the last one, and how many lists it has had */
+  uint32_t lists = 0;
 };
 Ride ride;
 
@@ -257,6 +266,25 @@ Ride ride;
  *   about x: y' = y cos + z sin, z' = -y sin + z cos
  *   about y: x' = x cos - z sin, z' = x sin + z cos
  *   about z: x' = x cos + y sin, y' = -x sin + y cos */
+void turned(uint32_t x, uint32_t y, uint32_t z, float r[3][3])
+{
+  const auto turn = [](uint32_t angle, double &c, double &s) { const double a = (angle & 0xffff) * (2.0 * PI / 65536.0); c = std::cos(a), s = std::sin(a); };
+  double cx, sx, cy, sy, cz, sz;
+  turn(x, cx, sx), turn(y, cy, sy), turn(z, cz, sz);
+  const double rx[3][3] = {{1, 0, 0}, {0, cx, sx}, {0, -sx, cx}}, ry[3][3] = {{cy, 0, -sy}, {0, 1, 0}, {sy, 0, cy}}, rz[3][3] = {{cz, sz, 0}, {-sz, cz, 0}, {0, 0, 1}};
+  double zy[3][3] = {};
+  for (int i = 0; i < 3; i++)
+    for (int j = 0; j < 3; j++)
+      for (int k = 0; k < 3; k++) zy[i][j] += rz[i][k] * ry[k][j];
+  for (int i = 0; i < 3; i++)
+    for (int j = 0; j < 3; j++)
+    {
+      double v = 0;
+      for (int k = 0; k < 3; k++) v += zy[i][k] * rx[k][j];
+      r[i][j] = float(v);
+    }
+}
+
 world::Placement placement(const Entry &e, world::Box &box)
 {
   world::Placement p;
@@ -268,23 +296,189 @@ world::Placement placement(const Entry &e, world::Box &box)
   const uint32_t oba = rd32(MODELS_ROM + 16 * e.w[0] + 12);   /* (the ROM's: the RAM's copy is not there yet at a stage's start) */
   if (!(oba & 0x00800000)) return p;                                   /* (polygon RAM: none in the lists) */
   box = world::model2_box(rt_polygon_rom, rt_polygon_words, oba & 0x7fffff);
-  const auto turn = [](uint32_t angle, double &c, double &s) { const double a = (angle & 0xffff) * (2.0 * PI / 65536.0); c = std::cos(a), s = std::sin(a); };
-  double cx, sx, cy, sy, cz, sz;
-  turn(e.w[1], cx, sx), turn(e.w[1] >> 16, cy, sy), turn(e.w[2], cz, sz);
-  const double rx[3][3] = {{1, 0, 0}, {0, cx, sx}, {0, -sx, cx}}, ry[3][3] = {{cy, 0, -sy}, {0, 1, 0}, {sy, 0, cy}}, rz[3][3] = {{cz, sz, 0}, {-sz, cz, 0}, {0, 0, 1}};
-  double zy[3][3] = {};
-  for (int i = 0; i < 3; i++)
-    for (int j = 0; j < 3; j++)
-      for (int k = 0; k < 3; k++) zy[i][j] += rz[i][k] * ry[k][j];
-  for (int i = 0; i < 3; i++)
-    for (int j = 0; j < 3; j++)
-    {
-      double v = 0;
-      for (int k = 0; k < 3; k++) v += zy[i][k] * rx[k][j];
-      p.pose.r[i][j] = float(v);
-    }
+  turned(e.w[1], e.w[1] >> 16, e.w[2], p.pose.r);
   p.pose.t = {float(as_f(e.w[3])), float(as_f(e.w[4])), float(as_f(e.w[5]))};
   return p;
+}
+
+/* ---- PROPS TO COME --------------------------------------------------------------------------
+ * A prop is in no scenery list: the game has a few slots for them (PROP_SLOTS), and each stretch
+ * a table with an entry for each slot (0x1d7b8, as the stretch begins): the slot is left as it
+ * is, emptied, or given the prop of the entry (0x1d874). The slots are few, so a prop is made
+ * late, often where the camera already sees its place, and it is there at once (FILE 1's last
+ * yard: a crate and a pile of pallets as stretch 34 begins, and the camera has been turning
+ * that way since stretch 33).
+ *
+ * Many props just stand where their entry puts them until they are shot (STILL: their
+ * handlers). The world knows those from the tables alone, before the game makes them, and with
+ * the WORLD MAP drawn by the renderer it shows each from rt_props_ahead stretches before its own
+ * (rt_props_to_come: Model2Video::add_world_side) until the game draws it by itself.
+ *
+ * An entry (56 bytes): the prop's type, where it stands, its turns about x, y and z, the slot it
+ * hangs on (none: -1) at 0x20, its handler at 0x34. A type (PROP_TYPES): the models of its
+ * parts (a list ended by a negative word), where each part after the first stands on the first
+ * (12 bytes each) and how it is turned there (12 bytes each). The first part is moved to the
+ * entry's place and turned (0x1dff4), each other one moved and turned from there (0x1e1b4). A
+ * handler begins by saying which parts are drawn (a bit each, at 0xb98 of the slot), or all are. */
+
+constexpr uint32_t PROP_TABLES = 0x8c87c, PROP_TYPES = 0x96b54;
+constexpr uint32_t PROP_STAGES = 7, PROP_ROUTES = 2;   /* (PROP_TABLES': a pointer for each stage to one for each route) */
+constexpr uint32_t PROP_KEEP = 0x270f, PROP_CLEAR = 0x2710;
+constexpr uint32_t PROP_ENTRY = 56, PROP_HANGS = 0x20, PROP_ENTRY_HANDLER = 0x34;
+constexpr uint32_t MAX_PARTS = 32;
+constexpr uint32_t PROP_MADE = 3;   /* lists the game may take to draw one it has just made */
+
+/* The handlers of the props that stand still as their entry puts them, parts and all: found
+ * riding the three stages (2 and 40 frames after the game made each prop, every part's matrix
+ * in its slot as worked out from the tables, in all the times each handler was seen). The others
+ * move at once, are put elsewhere by their handler, hang on another prop, or were never seen;
+ * 0x26dd4's stands still under the ground until the game wants it: not one to show */
+constexpr uint32_t STILL[] = {
+  0x9cf0, 0x1e7f4, 0x2066c, 0x20ee4, 0x20fd8, 0x210bc, 0x2191c, 0x22030, 0x22194, 0x231b0,
+  0x231c8, 0x231e0, 0x2336c, 0x23c98, 0x23d9c, 0x2408c, 0x241ac, 0x244a4, 0x24738, 0x24c84,
+  0x250f8, 0x252c0, 0x2c820, 0x2ca84, 0x2ca90, 0x3f3a8, 0x3f428, 0x3f474, 0x3f488,
+  0x3f49c, 0x3f4b0, 0x3f4cc, 0x3f4e8, 0x3f52c, 0x3fac4, 0x3fe48, 0x3ffac, 0x40164, 0x401d0,
+  0x402b0, 0x404f4, 0x408a8, 0x40a8c, 0x40c3c, 0x40db4, 0x40e7c, 0x40f54, 0x41124, 0x418d4,
+  0x419bc, 0x422d0, 0x425d0, 0x427a0, 0x42fa8, 0x4390c, 0x469c0, 0x469c8, 0x46a24, 0x46a64,
+  0x46a80, 0x46a9c, 0x47bf8, 0x47e84, 0x47f0c, 0x4819c, 0x4ec68, 0x4eccc, 0x4ed30, 0x4ed94,
+  0x4edf8, 0x4ee5c, 0x4eec0, 0x4ef24, 0x4ef88, 0x4efec, 0x4f050, 0x4f0b4, 0x4f118, 0x4f17c,
+  0x4f1e0, 0x4f244, 0x4f2a8, 0x4f928, 0x4fa60, 0x4fb9c, 0x4fcd8,
+};
+
+/* A stretch's table. The stretches' tables of a stage and route (a pointer each) lie one after
+ * another with nothing between them, and not every one has as many stretches as its scenery has
+ * (the demo's): none past where the next one begins */
+uint32_t prop_table(uint32_t stage, uint32_t route, uint32_t stretch)
+{
+  if (stage >= PROP_STAGES || route >= PROP_ROUTES) return 0;
+  const auto stretches = [](uint32_t s, uint32_t r) { const uint32_t t = rd32(PROP_TABLES + 4 * s); return in_rom(t) ? rd32(t + 4 * r) : 0; };
+  const uint32_t mine = stretches(stage, route), at = mine + 4 * stretch;
+  if (!in_rom(mine)) return 0;
+  for (uint32_t s = 0; s < PROP_STAGES; s++)
+    for (uint32_t r = 0; r < PROP_ROUTES; r++)
+      if (const uint32_t other = stretches(s, r); other > mine && other <= at) return 0;
+  const uint32_t l = rd32(at);
+  return in_rom(l) ? l : 0;
+}
+
+/* The parts of an entry's prop as the game shows them once made, each a placement with its box,
+ * when it is one of the still ones; none otherwise. A turn about more than one axis is left out
+ * (none of the still ones seen has one: the order of the three is not known for sure) */
+std::vector<world::Prop> prop_parts(uint32_t entry)
+{
+  std::vector<world::Prop> out;
+  const uint32_t type = rd32(entry), handler = rd32(entry + PROP_ENTRY_HANDLER);
+  if (std::find(std::begin(STILL), std::end(STILL), handler) == std::end(STILL) || rd32(entry + PROP_HANGS) != 0xffffffffu) return out;
+  if (type > 0x400 || !rt_polygon_rom) return out;
+  const uint32_t t = rd32(PROP_TYPES + 4 * type);
+  if (!in_rom(t)) return out;
+  const uint32_t models = rd32(t), places = rd32(t + 4), turns = rd32(t + 8);
+  if (!in_rom(models)) return out;
+  uint32_t parts = 0;
+  while (parts < MAX_PARTS && in_rom(models + 4 * parts) && int32_t(rd32(models + 4 * parts)) >= 0) parts++;
+  /* which of them: "mov n, r15; st r15, 0xb98(g13)" at the handler's start */
+  uint32_t drawn = parts >= 32 ? ~0u : (1u << parts) - 1;
+  if (in_rom(handler) && rd32(handler + 4) == 0x927f6b98)
+  {
+    const uint32_t w = rd32(handler);
+    if ((w & 0xffffffe0) == 0x5c781e00) drawn &= w & 0x1f;
+    else if ((w & 0xfffff000) == 0x8c780000) drawn &= w & 0xfff;
+    else return out;
+  }
+  const auto one_axis = [](uint32_t a) { return ((rd32(a) & 0xffff) != 0) + ((rd32(a + 4) & 0xffff) != 0) + ((rd32(a + 8) & 0xffff) != 0) <= 1; };
+  if (!one_axis(entry + 16)) return out;
+  world::Pose first;
+  turned(rd32(entry + 16), rd32(entry + 20), rd32(entry + 24), first.r);
+  first.t = {float(as_f(rd32(entry + 4))), float(as_f(rd32(entry + 8))), float(as_f(rd32(entry + 12)))};
+  for (uint32_t i = 0; i < parts; i++)
+  {
+    if (!(drawn >> i & 1)) continue;
+    world::Prop part;
+    part.place.model = rd32(models + 4 * i);
+    part.place.pose = first;
+    if (i > 0)
+    {
+      if (!in_rom(places) || (in_rom(turns) && !one_axis(turns + 12 * i))) return {};
+      const world::Vec3 at{float(as_f(rd32(places + 12 * i))), float(as_f(rd32(places + 12 * i + 4))), float(as_f(rd32(places + 12 * i + 8)))};
+      part.place.pose.t = first.apply(at);
+      if (in_rom(turns))
+      {
+        float r[3][3];
+        turned(rd32(turns + 12 * i), rd32(turns + 12 * i + 4), rd32(turns + 12 * i + 8), r);
+        for (int a = 0; a < 3; a++)
+          for (int b = 0; b < 3; b++) part.place.pose.r[a][b] = first.r[a][0] * r[0][b] + first.r[a][1] * r[1][b] + first.r[a][2] * r[2][b];
+      }
+    }
+    if (part.place.model > LAST_MODEL) return {};
+    const uint32_t oba = rd32(MODELS_ROM + 16 * part.place.model + 12);
+    if (!(oba & 0x00800000)) return {};
+    const world::Box box = world::model2_box(rt_polygon_rom, rt_polygon_words, oba & 0x7fffff);
+    if (box.empty()) continue;   /* (a part with nothing to draw) */
+    part.box = world::placed(box, part.place.pose);
+    part.place.tag = 1469598103934665603ull;
+    const auto mix = [&](uint32_t w) { part.place.tag = (part.place.tag ^ w) * 1099511628211ull; };
+    mix(part.place.model);
+    for (int a = 0; a < 3; a++)
+      for (int b = 0; b < 3; b++) mix(f_bits(part.place.pose.r[a][b]));
+    mix(f_bits(part.place.pose.t.x)), mix(f_bits(part.place.pose.t.y)), mix(f_bits(part.place.pose.t.z));
+    out.push_back(part);
+  }
+  return out;
+}
+
+/* The still props of the ride: each stretch's table as 0x1d7b8 goes through it, slot by slot */
+void build_props(uint32_t stage, uint32_t route, const std::vector<Entry> &scenery)
+{
+  const uint32_t n = ride.stretches;
+  std::vector<std::vector<size_t>> slot(MAX_PROPS);   /* what each slot has: its prop's parts */
+  for (uint32_t k = 0; k < n; k++)
+  {
+    if (const uint32_t table = prop_table(stage, route, k))
+      for (uint32_t i = 0; i < MAX_PROPS; i++)
+      {
+        const uint32_t entry = table + PROP_ENTRY * i, type = rd32(entry);
+        if (!in_rom(entry) || int32_t(type) < 0) break;
+        if (type == PROP_KEEP) continue;
+        slot[i].clear();
+        if (type == PROP_CLEAR) continue;
+        for (const world::Prop &part : prop_parts(entry))
+        {
+          /* (one the lists have too is the world's already: find_prop_entries) */
+          const world::Vec3 &t = part.place.pose.t;
+          if (std::any_of(scenery.begin(), scenery.end(), [&](const Entry &e) {
+                return e.w[0] == part.place.model && std::fabs(as_f(e.w[3]) - t.x) < PROP_SAME_XZ && std::fabs(as_f(e.w[5]) - t.z) < PROP_SAME_XZ && std::fabs(as_f(e.w[4]) - t.y) < PROP_SAME_Y; }))
+            continue;
+          size_t at = 0;
+          while (at < ride.to_come.size() && ride.to_come[at].place.tag != part.place.tag) at++;
+          if (at == ride.to_come.size()) ride.to_come.push_back(part), ride.to_come_in.resize(ride.to_come.size() * n, 0);
+          slot[i].push_back(at);
+        }
+      }
+    for (const std::vector<size_t> &has : slot)
+      for (size_t at : has) ride.to_come_in[at * n + k] = 1;
+  }
+  ride.to_come_shown.assign(ride.to_come.size(), 0);
+}
+
+/* Which of them the world shows at this list of `stretch`: those to come within rt_props_ahead
+ * stretches, and for a few lists those the game has just made (it draws some from its second
+ * list on: until then, and never together with the game's, Model2Video::judge_world_side) */
+void show_props(uint32_t stretch)
+{
+  if (stretch != ride.stretch) ride.stretch = stretch, ride.lists = 0;
+  else ride.lists++;
+  const uint32_t n = ride.stretches;
+  if (rt_props_ahead <= 0) { std::fill(ride.to_come_shown.begin(), ride.to_come_shown.end(), 0); return; }
+  for (size_t i = 0; i < ride.to_come.size(); i++)
+  {
+    const uint8_t *in = ride.to_come_in.data() + i * n;
+    bool shown = false;
+    if (stretch >= n) shown = false;
+    else if (in[stretch]) shown = ride.lists < PROP_MADE && (stretch == 0 || !in[stretch - 1]);
+    else
+      for (uint32_t d = 1; d <= uint32_t(rt_props_ahead) && stretch + d < n && !shown; d++) shown = in[stretch + d] != 0;
+    ride.to_come_shown[i] = shown;
+  }
 }
 
 void build_ride(uint32_t stage, uint32_t route)
@@ -303,6 +497,7 @@ void build_ride(uint32_t stage, uint32_t route)
         b.add(int(k), p, box);
         tagged.push_back({p.tag, e});
       }
+    ride.stretches = k + 1;
     if (!has_next(stage, route, k)) break;
   }
   ride.map = b.build();
@@ -310,6 +505,9 @@ void build_ride(uint32_t stage, uint32_t route)
     for (const auto &t : tagged)
       if (t.first == in.place.tag) { ride.entry.push_back(t.second); break; }
   ride.prop.assign(ride.map.instances.size(), 0);
+  std::vector<Entry> scenery;
+  for (const auto &t : tagged) scenery.push_back(t.second);
+  build_props(stage, route, scenery);
 }
 
 /* The entries the world adds at this stretch, seen by the camera of the RAM */
@@ -338,6 +536,8 @@ std::vector<Entry> world_extras(uint32_t stage, uint32_t route, uint32_t stretch
 
 /* WORLD MAP: see i960_rt.h */
 const std::vector<uint8_t> *rt_world_props() { return &ride.prop; }
+const std::vector<world::Prop> *rt_props_to_come() { return &ride.to_come; }
+const std::vector<uint8_t> *rt_props_to_come_shown() { return &ride.to_come_shown; }
 int rt_world_near() { return neighbours(); }
 int rt_world_side_reach() { return rt_world_far > 0 ? rt_world_far : neighbours(); }
 
@@ -416,6 +616,7 @@ void rt_wide_scenery(Ctx &c)
       if (ride.map.instances[i].distance(int(stretch)) <= rt_world_side_reach()) extra.push_back(ride.entry[i]);
     find_prop_entries(stage, route, stretch, extra);
     for (size_t i = 0; i < ride.entry.size() && i < ride.prop.size(); i++) ride.prop[i] = prop_entries.count(entry_id(ride.entry[i])) != 0;
+    show_props(stretch);
     last_own = mine;
     send_matrix(c);   /* the TGP's matrix now: the camera's, the world into its space */
     wr32(c.r[G10], screen::WORLD_SIDE | (stretch & screen::WORLD_SIDE_KEY));
