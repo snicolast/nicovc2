@@ -12,7 +12,12 @@
  * An action can also take a joystick's button (issue #77: a GUN4IR in gamepad or hybrid mode
  * sends its START and SELECT so, and MAME keeps them per gun). As Sega Rally 2's wheel.ini names
  * them: "BUTTON 9 @ GUN4IR Pro Micro", the device being part of its name, its VID:PID, or "#2"
- * after the name for the second of two alike */
+ * after the name for the second of two alike.
+ *
+ * And a mouse's button other than the trigger and reload (the middle one, 4 and 5): a light gun
+ * can send its START and SELECT so. "MOUSE 4 @ GUN4IR Pro Micro P2" is that gun's (Windows' raw
+ * input tells the guns apart), "MOUSE 4" any mouse's. The middle button reloads (issue #58) until
+ * an action takes it */
 #pragma once
 #include <SDL3/SDL_events.h>
 #include <string>
@@ -34,6 +39,9 @@ void bind_init(const std::string &path);
 /* A joystick's button as an action's input: JOY_INPUT and up (the device and the button) */
 constexpr int JOY_INPUT = 0x10000;
 inline bool is_joy_input(int input) { return input >= JOY_INPUT; }
+/* A mouse's button: MOUSE_INPUT .. JOY_INPUT - 1 (the device and SDL's button number) */
+constexpr int MOUSE_INPUT = 0x8000;
+inline bool is_mouse_input(int input) { return input >= MOUSE_INPUT && input < JOY_INPUT; }
 
 /* The keys of an action (BIND_SLOTS SDL scancodes or joystick buttons, -1 = none); COIN and
  * START's fixed key aside */
@@ -45,6 +53,11 @@ bool bind_held(int act, const bool *keys);
  * too, so that its buttons can be read and chosen */
 void bind_joystick_event(const SDL_Event &e);
 void bind_close_joysticks();
+/* Who reads a mouse's button on the device controls.ini names ("" any mouse): GunInputs, which
+ * has the raw mice */
+void bind_set_mouse_reader(bool (*held)(const std::string &device, int sdl_button, void *ctx), void *ctx);
+/* Some action has this mouse button (SDL_BUTTON_MIDDLE...), of any device */
+bool bind_takes_mouse_button(int sdl_button);
 
 /* OPTIONS > CONTROLS > PLAYER 1 KEYS and PLAYER 2 KEYS: a page each, one row per action (ACT_COUNT
  * rows here, player 1's then player 2's), and RESET KEYS on each */
@@ -62,6 +75,9 @@ std::wstring bind_listen_hint();    /* and the panel's description */
 void bind_listen_cancel();          /* Esc, a click */
 void bind_take_key(int scancode);   /* a key pressed while listening */
 void bind_take_joy(unsigned joystick_id, int button);   /* a joystick's button (a gamepad's too) pressed while listening */
+/* a mouse's button pressed while listening: the middle one, 4 and 5 are taken (`device`: which
+ * mouse, "" unknown); the trigger and the right button stay the gun's, and it says so */
+void bind_take_mouse(int sdl_button, const std::string &device);
 void bind_clear(int act);           /* Delete / R / the pad's Y on a row: the action has no key (COIN, START: only theirs) */
 void bind_reset(int player = -1);    /* RESET KEYS: a player's keys as they came (-1: both) */
 

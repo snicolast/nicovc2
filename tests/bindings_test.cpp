@@ -160,6 +160,40 @@ int main()
   }
   else check(false, "SDL's joysticks");
 
+  /* a mouse's or light gun's middle, 4 and 5 buttons (issue #77): named, heard from a given gun,
+   * read through the window's reader; the trigger and the right button said and refused */
+  bind_load_text("[keyboard]\np1_coin = mouse middle\np2_start = MOUSE 4 @ GUN4IR Pro Micro P2\np2_coin = MOUSE 7, MOUSE 5 @\n");
+  check(is_mouse_input(bind_keys(P1_COIN)[0]) && bind_key_name(bind_keys(P1_COIN)[0]) == "MOUSE MIDDLE", "any mouse's middle button");
+  check(bind_key_name(bind_keys(P2_START)[0]) == "MOUSE 4 @ GUN4IR Pro Micro P2", "a gun's button 4");
+  check(keys_are(P2_COIN, -1), "not mouse buttons the game reads");
+  check(bind_text().find("p2_start = MOUSE 4 @ GUN4IR Pro Micro P2\n") != std::string::npos, "written back");
+  check(bind_takes_mouse_button(SDL_BUTTON_MIDDLE) && bind_takes_mouse_button(SDL_BUTTON_X1) && !bind_takes_mouse_button(SDL_BUTTON_X2),
+        "the buttons the actions have (the middle one stops reloading)");
+  struct Reader { std::string dev; int button = -1; } held_now;
+  bind_set_mouse_reader([](const std::string &d, int b, void *ctx) {
+    const Reader &r = *static_cast<Reader *>(ctx);
+    return r.button == b && (d.empty() || d == r.dev);
+  }, &held_now);
+  const bool no_keys[SDL_SCANCODE_COUNT] = {};
+  held_now = {"GUN4IR Pro Micro P2", SDL_BUTTON_X1};
+  check(bind_held(P2_START, no_keys) && !bind_held(P1_COIN, no_keys), "player 2's gun's button 4: player 2's START");
+  held_now = {"GUN4IR Pro Micro P1", SDL_BUTTON_MIDDLE};
+  check(bind_held(P1_COIN, no_keys) && !bind_held(P2_START, no_keys), "any mouse's middle button: player 1's COIN");
+  bind_load_text("");
+  check(!bind_takes_mouse_button(SDL_BUTTON_MIDDLE), "by default the middle button reloads");
+  bind_listen(P2_START);
+  SDL_Delay(200);
+  bind_take_mouse(SDL_BUTTON_LEFT, "GUN4IR Pro Micro P2");
+  check(bind_listening() && bind_listen_hint().find(L"left button (GUN4IR Pro Micro P2): the gun's trigger") != std::wstring::npos,
+        "the trigger: said, still listening");
+  bind_take_key(SDL_SCANCODE_1);
+  check(bind_listening() && bind_listen_hint().find(L"key 1: always PLAYER 1 START") != std::wstring::npos, "1: said whose it is");
+  bind_take_mouse(SDL_BUTTON_X2, "GUN4IR Pro Micro P2");
+  check(bind_key_name(bind_keys(P2_START)[0]) == "MOUSE 5 @ GUN4IR Pro Micro P2", "the gun's button 5 taken");
+  bind_listen_cancel();
+  bind_set_mouse_reader(nullptr, nullptr);
+  bind_load_text("");
+
   printf(failures ? "bindings: %d FAILED\n" : "bindings: all passed\n", failures);
   return failures ? 1 : 0;
 }
