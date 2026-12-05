@@ -111,6 +111,16 @@ struct World
   bool clashes_at(int i, int key) const;
 };
 
+/* A prop: a thing of a game's that is no scenery (it can be shot, pushed, taken away), for as
+ * long as it stands still where the game's data puts it; a world can show it before the game
+ * has made it. No list has it and it is no instance of a World: nothing of the scenery depends
+ * on it */
+struct Prop
+{
+  Placement place;
+  Box box;                          /* in the world */
+};
+
 struct BuildOptions
 {
   /* two instances are alternatives when they share this much of the bigger box (shared()) and

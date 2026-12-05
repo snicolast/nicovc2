@@ -25,7 +25,7 @@
 #include "../scene/mesh.h"
 #include "hud_pack.h"
 
-namespace world { struct World; }
+namespace world { struct World; struct Prop; }
 
 struct FrameMotion;
 
@@ -549,7 +549,7 @@ private:
   /* the pieces add_world_side put in this list where the camera sees them, judged once the list is
    * whole (judge_world_side): its scene instance, which of the world's it is, and whether the
    * game's own list had it in the list before (its stretch ended) */
-  struct WorldSide { size_t instance; int piece; bool was_own, beside; };
+  struct WorldSide { size_t instance; int piece; bool was_own, beside, prop, to_come; };   /* (prop: `piece` is one of m_props_to_come) */
   std::vector<WorldSide> m_world_sides;
   void judge_world_side();
   /* the stretch of the last list add_world_side was called in (m_side_stretch_list: m_extra_list's
@@ -572,6 +572,13 @@ public:
   /* WORLD MAP drawn by the renderer: for each of m_world's instances, not 0 when the game made a
    * prop of it (rt_world_props), and how many stretches away a piece may be (rt_world_reach) */
   const std::vector<uint8_t> *m_world_props = nullptr;
+  /* PROPS TO COME (rt_props_to_come): what the game is about to make, shown before it does
+   * (add_world_side), those the adapter says (m_props_to_come_shown); and those the game has made
+   * in this list, each with the object of the game's own that takes over (m_props_made) */
+  const std::vector<world::Prop> *m_props_to_come = nullptr;
+  const std::vector<uint8_t> *m_props_to_come_shown = nullptr;
+  std::vector<std::pair<u32, u32>> m_props_made;
+  uint64_t m_props_to_come_drawn = 0;   /* (tests) */
   int m_world_reach = 1, m_world_near = 1;
   uint64_t m_world_side = 0, m_world_side_cast = 0, m_world_side_out = 0, m_world_side_whole = 0;   /* pieces added, for their shadow only; pieces judged out, drawn whole (tests) */
 private:

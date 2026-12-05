@@ -87,7 +87,7 @@ extern float rt_wide_side;
 extern bool rt_world_map;
 extern int rt_world_reach;
 extern bool rt_world_known;   /* each object of a list known against the world even with rt_world_map off (tests: wide_scan.h) */
-namespace world { struct World; }
+namespace world { struct World; struct Prop; }
 /* the world of the stage and route the work RAM has now (built again when they change), or null
  * (not in a stage); the video's too, in a replay (the ROM's lists, the RAM's stage) */
 const world::World *rt_world_now();
@@ -97,6 +97,12 @@ extern bool rt_world_host;
 /* for each instance of rt_world_now()'s world, not 0: the game made a prop of it in this ride (it
  * shows it itself, or not, shot down), so it is not the scenery's to draw */
 const std::vector<uint8_t> *rt_world_props();
+/* PROPS TO COME (wide_scenery.cpp): the props of the ride that stand still where the game's
+ * tables put them, known before the game makes them, and for each whether the renderer shows it
+ * now (to come within rt_props_ahead stretches, or just made and not drawn by the game yet) */
+const std::vector<world::Prop> *rt_props_to_come();
+const std::vector<uint8_t> *rt_props_to_come_shown();
+extern int rt_props_ahead;   /* (tests: VC2_PROPS_AHEAD; 0: none) */
 /* how many stretches away a piece the renderer adds may be: as the usual wide picture's extra
  * scenery, the stretches next to this one (rt_world_near: 1, or 2 for a very wide picture);
  * rt_world_far, when not 0, instead (tests: VC2_WORLD_FAR) */

@@ -86,6 +86,10 @@ struct SdlFront
   enum { SCENE_USUAL, SCENE_PLAIN, SCENE_NEW, SCENE_WORLD };
   bool world_map = false;          /* WORLD MAP asked for by the settings (whatever scene_test) */
   int scene_test = SCENE_USUAL;
+  /* NEW RENDERER, the menu's row (EXPERIENCE > EXPERIMENTAL): SCENE_WORLD while it is on. scene_asked
+   * is what the settings asked for last (apply_settings), scene_forced the tests' VC2_SCENE given */
+  int scene_asked = -1;
+  bool scene_forced = false;
   int sun_light = -1, sun_shadows = -1;
   int hdr = -1, bloom = -1;               /* --hdr on|off, --bloom off|low|medium|high: HDR LIGHTING and BLOOM, whatever the settings say */   /* --sun / --sun-shadows on|off: SUN and SUN SHADOWS, whatever the settings say */
   int alpha_blending = -1;         /* --alpha-blending on|off: ALPHA BLENDING, whatever the settings say */
