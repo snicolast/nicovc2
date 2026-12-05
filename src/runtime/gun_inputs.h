@@ -73,4 +73,6 @@ struct GunInputs
   /* skip: bit p, player p's sight is drawn elsewhere (the GPU's crosshair picture) */
   void draw_sights(uint32_t *px, int stride, int margin = 0, unsigned skip = 0) const;
   void close();
+  /* bindings.h's reader of a mouse's button: on the raw mouse controls.ini names, or any mouse's */
+  static bool mouse_button_held(const std::string &device, int sdl_button, void *self);
 };

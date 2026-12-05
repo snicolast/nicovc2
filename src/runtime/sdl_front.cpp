@@ -46,6 +46,7 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
     settings_path = std::string(base ? base : "") + "settings.ini";
     fe.settings.load(settings_path.c_str());
     bind_init(std::string(base ? base : "") + "controls.ini");   /* the players' keys (bindings.h) */
+    bind_set_mouse_reader(GunInputs::mouse_button_held, &guns);
     fe.settings.running = fe.settings.experience;
   }
   else fe.settings.look[0] = FrontendSettings::Look::arcade(), fe.settings.look[0].scale_3d = 0;   /* the cabinet's picture, as the tests expect */
@@ -528,7 +529,10 @@ void SdlFront::events()
       }
       /* a joystick's button, a light gun's or a gamepad's: SDL sends it before the gamepad's own */
       if (e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN) { bind_take_joy(unsigned(e.jbutton.which), int(e.jbutton.button)); continue; }
-      if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) { bind_listen_cancel(); continue; }
+      /* a mouse's or light gun's button: the middle one, 4 and 5 are taken, and the prompt says
+       * what the others were (issue #77); Esc cancels */
+      if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) { bind_take_mouse(int(e.button.button), guns.mice.pressed_by(int(e.button.button))); continue; }
+      if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) continue;
     }
     /* the gamepad's press that a row just took is not the menu's too */
     if (fe.active() && bind_listen_act() >= 0 && (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN)) continue;

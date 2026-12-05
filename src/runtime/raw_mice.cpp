@@ -7,6 +7,8 @@ extern "C" {                 /* (some MinGW headers leave it out) */
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <cwchar>
 
 static double seconds() { return double(SDL_GetTicksNS()) / 1e9; }
@@ -188,6 +190,16 @@ void RawMice::input(HRAWINPUT handle)
    * button as the middle one (issue #58) */
   if (b & RI_MOUSE_MIDDLE_BUTTON_DOWN) m.middle = true;
   if (b & RI_MOUSE_MIDDLE_BUTTON_UP) m.middle = false;
+  if (b & RI_MOUSE_BUTTON_4_DOWN) m.x1 = true;
+  if (b & RI_MOUSE_BUTTON_4_UP) m.x1 = false;
+  if (b & RI_MOUSE_BUTTON_5_DOWN) m.x2 = true;
+  if (b & RI_MOUSE_BUTTON_5_UP) m.x2 = false;
+  if (b & (RI_MOUSE_MIDDLE_BUTTON_DOWN | RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN))   /* (issue #77: whose it was) */
+  {
+    last_button = b & RI_MOUSE_MIDDLE_BUTTON_DOWN ? SDL_BUTTON_MIDDLE : b & RI_MOUSE_BUTTON_4_DOWN ? SDL_BUTTON_X1 : SDL_BUTTON_X2;
+    last_button_mouse = i;
+    last_button_at = m.last_input;
+  }
   if (!(b & RI_MOUSE_LEFT_BUTTON_DOWN)) return;         /* only the trigger joins, as in Lost World */
   const int first = owner[0] >= 0 ? owner[0] : last_clicked;   /* player 1's gun picked in GUN TEST, or the one it played with */
   if (owner[1] < 0 && join_allowed && first >= 0 && i != first)
@@ -218,9 +230,46 @@ RawMice::Gun RawMice::gun(int player)
   const RECT a = area();
   g.x = float(m.x - a.left) / float(std::max(a.right - a.left, 1L));
   g.y = float(m.y - a.top) / float(std::max(a.bottom - a.top, 1L));
-  g.trigger = m.left; g.reload = m.right || m.middle; g.clicked = m.clicked;
+  g.trigger = m.left; g.reload = m.right || (m.middle && middle_reloads); g.clicked = m.clicked;
   m.clicked = false;
   return g;
+}
+
+std::string RawMice::label(int i) const
+{
+  std::string name;
+  for (wchar_t c : mice[size_t(i)].name) name += c >= 32 && c < 127 && c != ',' && c != ';' && c != '@' ? char(c) : ' ';
+  int alike = 0, nth = 0;
+  for (size_t j = 0; j < mice.size(); j++)
+    if (mice[j].name == mice[size_t(i)].name) { alike++; if (int(j) <= i) nth++; }
+  return alike > 1 ? name + " #" + std::to_string(nth) : name;
+}
+
+std::string RawMice::pressed_by(int button)
+{
+  if (!on || button != last_button || last_button_mouse < 0 || seconds() - last_button_at > 0.5) return "";
+  return label(last_button_mouse);
+}
+
+bool RawMice::button_held(const std::string &device, int button)
+{
+  if (!on) return false;
+  auto lower = [](std::string s) { for (char &c : s) c = char(tolower((unsigned char)c)); return s; };
+  std::string want = device;
+  int nth = 0;
+  if (const size_t hash = want.rfind(" #"); hash != std::string::npos) nth = atoi(want.c_str() + hash + 2), want.resize(hash);
+  want = lower(want);
+  int seen = 0;
+  for (size_t i = 0; i < mice.size(); i++)
+  {
+    std::string name = label(int(i));
+    if (const size_t hash = name.rfind(" #"); hash != std::string::npos) name.resize(hash);
+    if (lower(name).find(want) == std::string::npos) continue;
+    if (nth > 0 && ++seen != nth) continue;
+    const Mouse &m = mice[i];
+    if (button == SDL_BUTTON_MIDDLE ? m.middle : button == SDL_BUTTON_X1 ? m.x1 : button == SDL_BUTTON_X2 && m.x2) return true;
+  }
+  return false;
 }
 
 void RawMice::stop()

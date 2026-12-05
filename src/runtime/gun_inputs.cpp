@@ -107,6 +107,9 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
   const float dt = input_tick ? std::min(float(tick - input_tick) / float(SDL_GetPerformanceFrequency()), 0.1f) : 0.f;
   input_tick = tick;
   bool trigger[2] = {false, false}, reload[2] = {false, false};
+  /* the middle button reloads unless a player's COIN, START... has it (issue #77) */
+  const bool middle_reloads = !bind_takes_mouse_button(SDL_BUTTON_MIDDLE);
+  mice.middle_reloads = middle_reloads;
   /* the players' keys (OPTIONS > CONTROLS, bindings.h): they add to the guns, mice and gamepads */
   bool key_shoot[2], key_reload[2];
   float key_x[2], key_y[2];
@@ -161,7 +164,8 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
       pad_aims = false;
     }
     last_mouse[0] = mx; last_mouse[1] = my;
-    trigger[mp] = buttons & SDL_BUTTON_LMASK; reload[mp] = buttons & (SDL_BUTTON_RMASK | SDL_BUTTON_MMASK);   /* middle too (issue #58) */
+    /* middle too (issue #58), unless a player's COIN, START... has it (issue #77) */
+    trigger[mp] = buttons & SDL_BUTTON_LMASK; reload[mp] = buttons & (SDL_BUTTON_RMASK | (middle_reloads ? SDL_BUTTON_MMASK : 0));
     /* the mouse as player 2's gun: a click while player 1 plays alone joins player 2 */
     if (mp == 1 && trigger[1] && !hold_fire && playing[0] && !playing[1]) slots.join(1);
     /* the players' keys (player 2's: the arrows, Right Ctrl and Right Shift unless changed); the
@@ -288,4 +292,12 @@ void GunInputs::draw_sights(uint32_t *px, int stride, int margin, unsigned skip)
 void GunInputs::close()
 {
   if (mice.on) printf("mice: %s, %llu raw reports\n", mice.two() ? "two guns" : "one gun", mice.events);
+}
+
+bool GunInputs::mouse_button_held(const std::string &device, int sdl_button, void *self)
+{
+  GunInputs &g = *static_cast<GunInputs *>(self);
+  if (!device.empty()) return g.mice.button_held(device, sdl_button);
+  float x, y;
+  return SDL_GetGlobalMouseState(&x, &y) & SDL_BUTTON_MASK(sdl_button);
 }

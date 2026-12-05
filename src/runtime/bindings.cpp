@@ -2,6 +2,7 @@
 #include "bindings.h"
 #include <SDL3/SDL_joystick.h>
 #include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_scancode.h>
 #include <algorithm>
 #include <chrono>
@@ -143,6 +144,34 @@ int joy_input(const std::string &device, int button)
 const std::string &joy_device(int input) { return g_joy_devs[size_t((input - JOY_INPUT) / JOY_BUTTONS)]; }
 int joy_button(int input) { return (input - JOY_INPUT) % JOY_BUTTONS; }
 
+/* ---- Mice's buttons (issue #77) ---- */
+
+constexpr int MOUSE_BUTTONS = 8;              /* an input: MOUSE_INPUT + device * MOUSE_BUTTONS + SDL's button */
+std::vector<std::string> g_mouse_devs = {""}; /* the mice named, as controls.ini writes them ("": any) */
+bool (*g_mouse_held)(const std::string &, int, void *) = nullptr;
+void *g_mouse_ctx = nullptr;
+
+int mouse_input(const std::string &device, int button)
+{
+  if (button != SDL_BUTTON_MIDDLE && button != SDL_BUTTON_X1 && button != SDL_BUTTON_X2) return -1;
+  size_t d = 0;
+  while (d < g_mouse_devs.size() && g_mouse_devs[d] != device) d++;
+  if (d == g_mouse_devs.size()) g_mouse_devs.push_back(device);
+  if (MOUSE_INPUT + int(d + 1) * MOUSE_BUTTONS > JOY_INPUT) return -1;
+  return MOUSE_INPUT + int(d) * MOUSE_BUTTONS + button;
+}
+const std::string &mouse_device(int input) { return g_mouse_devs[size_t((input - MOUSE_INPUT) / MOUSE_BUTTONS)]; }
+int mouse_button(int input) { return (input - MOUSE_INPUT) % MOUSE_BUTTONS; }
+std::string mouse_button_name(int b) { return b == SDL_BUTTON_MIDDLE ? "MIDDLE" : b == SDL_BUTTON_X1 ? "4" : b == SDL_BUTTON_X2 ? "5" : std::to_string(b); }
+
+bool mouse_held(int input)
+{
+  if (!is_mouse_input(input) || size_t((input - MOUSE_INPUT) / MOUSE_BUTTONS) >= g_mouse_devs.size()) return false;
+  if (g_mouse_held) return g_mouse_held(mouse_device(input), mouse_button(input), g_mouse_ctx);
+  float x, y;
+  return mouse_device(input).empty() && (SDL_GetGlobalMouseState(&x, &y) & SDL_BUTTON_MASK(mouse_button(input)));
+}
+
 bool joy_held(int input)
 {
   if (!is_joy_input(input) || size_t((input - JOY_INPUT) / JOY_BUTTONS) >= g_joy_devs.size()) return false;
@@ -184,11 +213,20 @@ std::wstring widen(const std::string &s) { return std::wstring(s.begin(), s.end(
 /* The row's name of a key: the keyboard's own for the signs (a Spanish one's Ñ...) */
 std::wstring key_label(int sc)
 {
-  if (is_joy_input(sc))   /* the device's name cut short (the row is narrow), its #2 kept */
+  if (is_mouse_input(sc))   /* as a joystick's below */
+  {
+    std::string dev = mouse_device(sc), nth;
+    if (const size_t hash = dev.rfind(" #"); hash != std::string::npos) nth = dev.substr(hash), dev.resize(hash);
+    if (dev.size() > 20) dev.resize(20);
+    while (!dev.empty() && dev.back() == ' ') dev.pop_back();
+    for (char &c : dev) c = char(toupper((unsigned char)c));
+    return widen((dev.empty() ? "" : dev + nth + " ") + "MOUSE " + mouse_button_name(mouse_button(sc)));
+  }
+  if (is_joy_input(sc))   /* the device's name cut short (the row is narrow: 20 letters), its #2 kept */
   {
     std::string dev = joy_device(sc), nth;
     if (const size_t hash = dev.rfind(" #"); hash != std::string::npos) nth = dev.substr(hash), dev.resize(hash);
-    if (dev.size() > 16) dev.resize(16);
+    if (dev.size() > 20) dev.resize(20);
     while (!dev.empty() && dev.back() == ' ') dev.pop_back();
     for (char &c : dev) c = char(toupper((unsigned char)c));
     return widen(dev + nth + " BUTTON " + std::to_string(joy_button(sc)));
@@ -280,7 +318,7 @@ void parse(const std::string &text)
         const size_t comma = v.find(',', at);
         const std::string name = trimmed(v.substr(at, comma == std::string::npos ? std::string::npos : comma - at));
         const int code = name.empty() ? -1 : bind_key_from_name(name);
-        if (code >= 0 && (is_joy_input(code) || !reserved_key(code)) && std::find(in, in + s, code) == in + s) in[s++] = code;
+        if (code >= 0 && (code >= MOUSE_INPUT || !reserved_key(code)) && std::find(in, in + s, code) == in + s) in[s++] = code;
         if (comma == std::string::npos) break;
         at = comma + 1;
       }
@@ -368,6 +406,10 @@ void take(int input);   /* the input heard becomes the action's */
 
 std::string bind_key_name(int sc)
 {
+  if (is_mouse_input(sc))
+    return size_t((sc - MOUSE_INPUT) / MOUSE_BUTTONS) < g_mouse_devs.size()
+               ? "MOUSE " + mouse_button_name(mouse_button(sc)) + (mouse_device(sc).empty() ? "" : " @ " + mouse_device(sc))
+               : "";
   if (is_joy_input(sc))
     return size_t((sc - JOY_INPUT) / JOY_BUTTONS) < g_joy_devs.size() ? "BUTTON " + std::to_string(joy_button(sc)) + " @ " + joy_device(sc) : "";
   if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) return std::string(1, char('A' + sc - SDL_SCANCODE_A));
@@ -385,6 +427,14 @@ std::string bind_key_name(int sc)
 int bind_key_from_name(const std::string &name)
 {
   const std::string s = trimmed(name);
+  if (lower(s).rfind("mouse ", 0) == 0)   /* MOUSE 4 @ GUN4IR Pro Micro P2, MOUSE MIDDLE */
+  {
+    const size_t at = s.find('@');
+    const std::string b = lower(trimmed(s.substr(6, at == std::string::npos ? std::string::npos : at - 6)));
+    const std::string dev = at == std::string::npos ? "" : trimmed(s.substr(at + 1));
+    const int button = b == "middle" ? SDL_BUTTON_MIDDLE : b == "4" ? SDL_BUTTON_X1 : b == "5" ? SDL_BUTTON_X2 : -1;
+    return at != std::string::npos && dev.empty() ? -1 : mouse_input(dev, button);
+  }
   if (const size_t at = s.find('@'); at != std::string::npos)   /* BUTTON 9 @ GUN4IR Pro Micro */
   {
     const std::string b = trimmed(s.substr(0, at)), dev = trimmed(s.substr(at + 1));
@@ -420,6 +470,8 @@ std::string bind_text()
       "; A joystick's button too (a light gun's in gamepad mode, a GUN4IR's START):\n"
       "; BUTTON 9 @ name, the name being part of the device's, or its VID:PID, with\n"
       "; #2 after it for the second of two alike; for example p1_start = BUTTON 9 @ GUN4IR\n"
+      "; And a mouse's or light gun's MOUSE MIDDLE, MOUSE 4, MOUSE 5, of any mouse or, with\n"
+      "; @ name, of that one; for example p2_start = MOUSE 4 @ GUN4IR Pro Micro P2\n"
       "\n[keyboard]\n";
   for (int a = 0; a < ACT_COUNT; a++)
   {
@@ -453,7 +505,7 @@ bool bind_held(int act, const bool *keys)
   if (g_l.on && g_l.done_at < 0) return false;   /* listening: the keys are the menu's */
   if (fixed_key(act) >= 0 && keys[fixed_key(act)]) return true;
   for (int s = 0; s < BIND_SLOTS; s++)
-    if (const int sc = lay().key[act][s]; sc >= 0 && (is_joy_input(sc) ? joy_held(sc) : keys[sc])) return true;
+    if (const int sc = lay().key[act][s]; sc >= 0 && (is_joy_input(sc) ? joy_held(sc) : is_mouse_input(sc) ? mouse_held(sc) : keys[sc])) return true;
   return false;
 }
 
@@ -472,6 +524,20 @@ void bind_joystick_event(const SDL_Event &e)
   if (e.type == SDL_EVENT_JOYSTICK_REMOVED)
     for (size_t i = 0; i < g_joys.size(); i++)
       if (SDL_GetJoystickID(g_joys[i]) == e.jdevice.which) { SDL_CloseJoystick(g_joys[i]); g_joys.erase(g_joys.begin() + long(i)); break; }
+}
+
+void bind_set_mouse_reader(bool (*held)(const std::string &, int, void *), void *ctx)
+{
+  g_mouse_held = held;
+  g_mouse_ctx = ctx;
+}
+
+bool bind_takes_mouse_button(int sdl_button)
+{
+  for (int a = 0; a < ACT_COUNT; a++)
+    for (int s = 0; s < BIND_SLOTS; s++)
+      if (const int in = lay().key[a][s]; is_mouse_input(in) && mouse_button(in) == sdl_button) return true;
+  return false;
 }
 
 void bind_close_joysticks()
@@ -553,7 +619,7 @@ std::wstring bind_listen_hint()
   if (!g_l.on) return L"";
   if (g_l.done_at >= 0) return g_l.note.empty() ? L"Saved in controls.ini, beside the game" : g_l.note;
   return (g_l.reject.empty() ? L"" : g_l.reject + L".  ") + L"Press the key or button for " + act_name(g_l.act) +
-         L".  Esc cancels.  Esc, 1, 2, 5, 6, 9, F2, F3, F9, F11, Tab and + / - stay the game's";
+         L": a key, a gamepad's or joystick's button, or a mouse's or light gun's middle, 4 or 5 button.  Esc cancels.  Esc, 1, 2, 5, 6, 9, F2, F3, F9, F11, Tab and + / - stay the game's";
 }
 
 void bind_listen_cancel() { g_l = Listen{}; }
@@ -563,10 +629,30 @@ void bind_take_key(int sc)
   if (!g_l.on || g_l.done_at >= 0 || now_s() - g_l.since < SETTLE || sc <= 0 || sc >= SDL_SCANCODE_COUNT) return;
   if (reserved_key(sc) || sc == fixed_key(g_l.act))
   {
-    g_l.reject = key_label(sc) + (sc == fixed_key(g_l.act) ? L" is already this one's" : L" is kept for the game: choose another");
+    int owner = -1;   /* 1, 2, 5, 6: another action's own key */
+    for (int a = 0; a < ACT_COUNT; a++)
+      if (fixed_key(a) == sc) owner = a;
+    g_l.reject = L"That was the key " + key_label(sc) +
+                 (sc == fixed_key(g_l.act) ? L": already this one's"
+                  : owner >= 0             ? L": always " + act_name(owner) + L", choose another"
+                                           : L": kept for the game, choose another");
     return;
   }
   take(sc);
+}
+
+void bind_take_mouse(int sdl_button, const std::string &device)
+{
+  if (!g_l.on || g_l.done_at >= 0 || now_s() - g_l.since < SETTLE) return;
+  const std::wstring from = device.empty() ? L"" : L" (" + widen(device) + L")";
+  if (sdl_button == SDL_BUTTON_LEFT || sdl_button == SDL_BUTTON_RIGHT)   /* said, still listening */
+  {
+    g_l.reject = (sdl_button == SDL_BUTTON_LEFT ? L"That was the mouse's left button" : L"That was the mouse's right button") + from +
+                 (sdl_button == SDL_BUTTON_LEFT ? L": the gun's trigger, kept" : L": it reloads, kept") + L".  Press another";
+    return;
+  }
+  if (const int in = mouse_input(device, sdl_button); in >= 0) take(in);
+  else g_l.reject = L"That was the mouse's button " + std::to_wstring(sdl_button) + from + L": not one the game can read.  Press another";
 }
 
 void bind_take_joy(unsigned joystick_id, int button)

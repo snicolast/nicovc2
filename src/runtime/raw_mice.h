@@ -36,6 +36,7 @@ struct RawMice
   unsigned long long events = 0;       /* raw mouse reports seen, for the report at the end */
   bool on = false;
   bool join_allowed = false;           /* set by the window each frame: a second device may join now */
+  bool middle_reloads = true;          /* false: the middle button is a player's COIN, START... (bindings.h) */
   bool joined_now = false;             /* a second device has just joined (the window takes it) */
 
   /* GUN TEST: a device Windows lists as a mouse and what it is doing */
@@ -59,6 +60,7 @@ struct RawMice
     HANDLE device;
     LONG x = 0, y = 0;                 /* screen pixels */
     bool have_pos = false, left = false, right = false, middle = false, clicked = false;   /* right or middle: reload */
+    bool x1 = false, x2 = false;       /* the side buttons, 4 and 5 (a light gun's START or SELECT, issue #77) */
     std::string path;                  /* lower case */
     std::wstring name;
     bool absolute = false;
@@ -97,6 +99,16 @@ struct RawMice
   /* a player's gun once two play, in fractions of the client area */
   Gun gun(int player);
 
+  /* Issue #77: the buttons other than the trigger and reload (SDL_BUTTON_MIDDLE, X1, X2) as the
+   * players' COIN, START... (bindings.h). Which device pressed `button` within the last half
+   * second, as controls.ini names it (its name, #2 for the second of two alike; "" none) */
+  std::string pressed_by(int button);
+  /* the button held on the device controls.ini names (part of its name, #N) */
+  bool button_held(const std::string &device, int button);
+  int last_button = -1, last_button_mouse = -1;   /* the last middle / side button pressed, and on which device */
+  double last_button_at = -100;
+  std::string label(int i) const;      /* mice[i] as controls.ini names it */
+
   /* back to one pointer for player 1 */
   void stop();
 
@@ -110,6 +122,8 @@ struct RawMice
   bool two() const { return false; }
   void update(bool) {}
   Gun gun(int) { return {}; }
+  std::string pressed_by(int) { return ""; }
+  bool button_held(const std::string &, int) { return false; }
   void stop() { on = false; }
   void set_saved(const std::string &, const std::string &) {}
   std::vector<Device> devices() { return {}; }
