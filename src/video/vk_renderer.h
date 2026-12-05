@@ -30,6 +30,7 @@ struct VkRenderer
   static constexpr VkFormat DEPTH_FORMAT = VK_FORMAT_D32_SFLOAT;
   static constexpr VkFormat GLOW_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;   /* BLOOM: light past white */
   static constexpr VkFormat EXPOSURE_FORMAT = VK_FORMAT_R32_SFLOAT;
+  static constexpr VkFormat GROUP_FORMAT = VK_FORMAT_R32_UINT;   /* REAL DEPTH between pieces: a face's group */
 
   struct Image
   {
@@ -140,6 +141,10 @@ struct VkRenderer
   bool real_depth = true;
   static constexpr float REAL_SLOPE = 8.f, REAL_CONSTANT = 8000.f;
   Image near_depth;
+  /* REAL DEPTH between pieces (SCENE DRAWN, poly.frag): the same nearest depth as it is, not
+   * pushed back, and the group of the face that has it, to leave out a face just behind
+   * another piece's */
+  Image exact_depth, exact_group;
   size_t near_from = 0, near_to = 0;               /* the vertices it is drawn from (copies of the scene's) */
   bool near_now = false;
   /* SUN shadows (prototype): the polygons lit by Model2Video's sun darkened where another one is
@@ -258,7 +263,7 @@ struct VkRenderer
   VkDescriptorSet scene_set = VK_NULL_HANDLE;
   VkPipelineLayout scene_layout = VK_NULL_HANDLE;
   std::vector<uint32_t> scene_far_first;           /* SMOOTH CUTOUTS: the list's objects with see-through textures, farthest first */
-  enum { SCENE_PICTURE, SCENE_CHECKER_DEPTH, SCENE_CHECKER_BLEND, SCENE_EDGES, SCENE_NEAR, SCENE_CASTERS, SCENE_PIPELINES };   /* SCENE_CASTERS: SUN shadows, the objects that cast one seen from the sun */
+  enum { SCENE_PICTURE, SCENE_CHECKER_DEPTH, SCENE_CHECKER_BLEND, SCENE_EDGES, SCENE_NEAR, SCENE_EXACT, SCENE_CASTERS, SCENE_PIPELINES };   /* SCENE_CASTERS: SUN shadows, the objects that cast one seen from the sun */
   VkPipeline scene_pipeline[SCENE_PIPELINES] = {};
   bool make_scene_layout();
   bool make_scene_pipelines();

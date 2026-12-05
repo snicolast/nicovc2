@@ -135,8 +135,10 @@ foreach(name poly.vert poly.frag shadow.vert shadow.frag join.vert join.frag ove
         COMMENT "Shader ${name}")
     list(APPEND SHADER_HEADERS ${out})
 endforeach()
-# SCENE DRAWN: its vertex shader, and poly.frag again for it (SCENE_DRAWN 1) and for its nearest depth (SCENE_DRAWN 2)
+# SCENE DRAWN: its vertex shader, and poly.frag again for it (SCENE_DRAWN 1), for its nearest depth (SCENE_DRAWN 2)
+# and for that depth with the group of the face that has it (SCENE_DRAWN 3)
 foreach(variant "scene.vert;scene.vert;-DSCENE_DRAWN=1" "scene.frag;poly.frag;-DSCENE_DRAWN=1" "scene_near.frag;poly.frag;-DSCENE_DRAWN=2"
+                "scene_exact.frag;poly.frag;-DSCENE_DRAWN=3"
                 "scene_shadow.frag;shadow.frag;-DSCENE_DRAWN=1")
     list(GET variant 0 name)
     list(GET variant 1 source)

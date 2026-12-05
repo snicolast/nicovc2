@@ -62,7 +62,10 @@ struct GpuInstance   /* 320 bytes */
   float view_focus[2];   /* the lens for what is measured in the camera's space */
   int32_t band[2];       /* VC2 wide screen: no pixel of it from this x to this one (band[1] < band[0]: none) */
   int32_t face_cast;     /* VC2 SUN shadows: 1 + where in the frame's numbers each of its faces' share of its shadow is (0: every face casts it whole) */
-  int32_t pad1;
+  /* REAL DEPTH between pieces: the depth group (see scene.vert) of the last polygon before this
+   * object, which its first faces are in if they have its depth ("as the polygon before"); 0: none */
+  int32_t group_before;
+  static constexpr int32_t GROUPS = 16384;   /* (scene.vert's) a group: (the object's place in the list + 1) * GROUPS + its face's depth_from + 1 */
   /* the four planes through the eye the board cuts a polygon by, its window's left, right, top
    * and bottom: each one's normal, x (the first two) or y, and z (the corners through the lens) */
   float side[4];

@@ -4959,6 +4959,7 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
   std::memcpy(out.tables.data() + ScenePicture::COLORS, raster->log_ram, sizeof raster->log_ram);
   const size_t hud_at = out.tables.size();
   u32 in_window = 0;
+  int32_t last_group = 0;
   out.most_in_window = 0;
   const bool lamps = m_sun_shadows && m_sun_share < LAMPS_BELOW && m_cam.ok;   /* SUN indoors: the ceiling's lamps (fade_objects) */
 
@@ -5000,7 +5001,13 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
     g.view_focus[0] = vf[0], g.view_focus[1] = vf[1];
     g.band[0] = 0, g.band[1] = -1;
     if (more.aside == SceneMore::ITS_SIDES) g.band[0] = w.viewport[0] + m_xoffs + 2 * wide, g.band[1] = w.viewport[2] + m_xoffs;
-    g.face_cast = g.pad1 = 0;
+    g.face_cast = 0;
+    /* REAL DEPTH between pieces: the group its first faces are in if they have the depth of the
+     * polygon before; then the group of its own last face, for the next object */
+    g.group_before = last_group;
+    if (!shadow_only)
+      if (const int32_t from = m_gpu_faces[more.first_face + more.faces - 1].depth_from; from >= 0)
+        last_group = int32_t(out.instances.size()) * GpuInstance::GROUPS + std::min(from + 1, GpuInstance::GROUPS - 1);
     bool shadow_was_own = false;
     {   /* its motion since the previous list (FrameMotion::between) */
       const FrameMotion::Between m = m_motion->between(more.object, turns);
