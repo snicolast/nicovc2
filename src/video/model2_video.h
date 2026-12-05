@@ -497,6 +497,7 @@ private:
   /* SCENE DRAWN: what export_scene needs of each object beside its instance (m_scene.instances'
    * order): its faces in m_gpu_faces, STEADY LIGHT's second light, and what the wide screen's
    * side scenery came to (keep_if_aside, judge_aside) */
+  void inside_to_come(geo_state &geo, u32 oba, bool sun);
   struct SceneMore
   {
     u32 first_face = 0, faces = 0;

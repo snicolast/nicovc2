@@ -2176,6 +2176,7 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 		for (int i = 0; i < 32; i++) geo.texture_parameters[i].ambient = ambient[i];
 	}
 	if (m_side_scenery) keep_if_aside(first);
+	if (whole) inside_to_come(geo, oba, sun);
 	if (pulled)
 	{
 		std::copy(game_matrix, game_matrix + 12, geo.matrix);
@@ -2185,6 +2186,36 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 
 	/* move by 4 parameters */
 	return input;
+}
+
+/* INSIDES TO COME (SCENE DRAWN on its own): what the game shows from outside only, whose inside
+ * it makes at the very list the camera goes in. FILE 3's train: from the platform its car is a
+ * shell with the far wall's inner side and no ceiling (a roof seen from above only), so through
+ * the open door the station showed where the ceiling is, until the camera was inside. The inside
+ * model stands in the same place as the shell (the game puts it there with the same matrix the
+ * list after the shell's last), so it is drawn along with the shell from the first, after it,
+ * and its shadow with it */
+void Model2Video::inside_to_come(geo_state &geo, u32 oba, bool sun)
+{
+	static constexpr struct { u32 outside, inside; } INSIDES[] = {{0x980, 0x97f}};   /* FILE 3: the subway car */
+	for (const auto &[outside, inside] : INSIDES)
+	{
+		if (MODELS + 16 * size_t(std::max(outside, inside)) + 16 > m_data_rom_size) continue;
+		u32 shell[4], words[4];
+		std::memcpy(shell, m_data_rom + MODELS + 16 * size_t(outside), 16);
+		if (shell[3] != oba) continue;
+		std::memcpy(words, m_data_rom + MODELS + 16 * size_t(inside), 16);
+		const size_t at = m_scene.instances.size();
+		scene_instance(geo, 1, words[1], words[2], words[3], 0xfffff, geo.matrix, 1.f, geo.lod, 0);
+		SceneMore &more = m_scene_more[at];
+		if (!more.faces) continue;
+		more.casts = sun;
+		m_motion->begin_object(uint64_t(words[3]) << 24 ^ uint64_t(words[2]) << 4 ^ words[1], words[3], true, geo.matrix, geo.focus);   /* MOTION SMOOTH */
+		more.object = m_motion->object();
+		m_motion->whole(more.object, more.faces, more.box);
+		geo.raster->polygon_z = scene::depth_after(m_gpu_faces.data() + more.first_face, more.faces, geo.matrix, geo.raster->polygon_z);
+		m_scene_left += more.faces;
+	}
 }
 
 /* VC2 wide screen: an object of the extra scenery (screen::EXTRA_BEGIN) whose polygons, from
