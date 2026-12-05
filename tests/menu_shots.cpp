@@ -210,6 +210,15 @@ int main(int argc, char** argv) {
             sync_keys(fe);
             for (int k = 0; k < 3; k++) fe.key(MenuKey::Down);
             shot(fe, "controls_keys_p2_gun_buttons");
+            bind_load_text(was + "p2_coin = MOUSE 5 @ GUN4IR Pro Micro P2\np2_start = MOUSE 4 @ GUN4IR Pro Micro P2\n");
+            sync_keys(fe);
+            shot(fe, "controls_keys_p2_gun_mouse");
+            bind_listen(P2_START);   // the prompt says what came: the gun's trigger, kept
+            SDL_Delay(200);
+            bind_take_mouse(SDL_BUTTON_LEFT, "GUN4IR Pro Micro P2");
+            sync_keys(fe);
+            shot(fe, "controls_keys_listen_said");
+            bind_listen_cancel();
             for (int k = 0; k < 3; k++) fe.key(MenuKey::Up);
             bind_load_text(was);
             sync_keys(fe);
