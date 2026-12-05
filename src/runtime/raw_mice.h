@@ -100,12 +100,12 @@ struct RawMice
   Gun gun(int player);
 
   /* Issue #77: the buttons other than the trigger and reload (SDL_BUTTON_MIDDLE, X1, X2) as the
-   * players' COIN, START... (bindings.h). Which device pressed `button` within the last half
-   * second, as controls.ini names it (its name, #2 for the second of two alike; "" none) */
+   * players' COIN, START... (bindings.h). Which device pressed `button` (any, the trigger too:
+   * the prompt says whose it was) within the last half second, as controls.ini names it (its name, #2 for the second of two alike; "" none) */
   std::string pressed_by(int button);
   /* the button held on the device controls.ini names (part of its name, #N) */
   bool button_held(const std::string &device, int button);
-  int last_button = -1, last_button_mouse = -1;   /* the last middle / side button pressed, and on which device */
+  int last_button = -1, last_button_mouse = -1;   /* the last button pressed (SDL's number), and on which device */
   double last_button_at = -100;
   std::string label(int i) const;      /* mice[i] as controls.ini names it */
 

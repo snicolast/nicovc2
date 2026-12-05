@@ -194,9 +194,10 @@ void RawMice::input(HRAWINPUT handle)
   if (b & RI_MOUSE_BUTTON_4_UP) m.x1 = false;
   if (b & RI_MOUSE_BUTTON_5_DOWN) m.x2 = true;
   if (b & RI_MOUSE_BUTTON_5_UP) m.x2 = false;
-  if (b & (RI_MOUSE_MIDDLE_BUTTON_DOWN | RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN))   /* (issue #77: whose it was) */
-  {
-    last_button = b & RI_MOUSE_MIDDLE_BUTTON_DOWN ? SDL_BUTTON_MIDDLE : b & RI_MOUSE_BUTTON_4_DOWN ? SDL_BUTTON_X1 : SDL_BUTTON_X2;
+  if (b & (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN | RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN))
+  {   /* (issue #77: whose it was, for the prompt of OPTIONS > CONTROLS) */
+    last_button = b & RI_MOUSE_MIDDLE_BUTTON_DOWN ? SDL_BUTTON_MIDDLE : b & RI_MOUSE_BUTTON_4_DOWN ? SDL_BUTTON_X1
+                : b & RI_MOUSE_BUTTON_5_DOWN      ? SDL_BUTTON_X2     : b & RI_MOUSE_RIGHT_BUTTON_DOWN ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
     last_button_mouse = i;
     last_button_at = m.last_input;
   }
