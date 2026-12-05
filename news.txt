@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[17] 2026-12-06
+- New renderer to try in Options > Experience (experimental)
+
 [16] 2026-12-06
 - Light gun mouse buttons (middle, 4 and 5) can be set in Options > Controls
 
