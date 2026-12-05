@@ -194,13 +194,11 @@ void RawMice::input(HRAWINPUT handle)
   if (b & RI_MOUSE_BUTTON_4_UP) m.x1 = false;
   if (b & RI_MOUSE_BUTTON_5_DOWN) m.x2 = true;
   if (b & RI_MOUSE_BUTTON_5_UP) m.x2 = false;
-  if (b & (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN | RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN))
-  {   /* (issue #77: whose it was, for the prompt of OPTIONS > CONTROLS) */
-    last_button = b & RI_MOUSE_MIDDLE_BUTTON_DOWN ? SDL_BUTTON_MIDDLE : b & RI_MOUSE_BUTTON_4_DOWN ? SDL_BUTTON_X1
-                : b & RI_MOUSE_BUTTON_5_DOWN      ? SDL_BUTTON_X2     : b & RI_MOUSE_RIGHT_BUTTON_DOWN ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
-    last_button_mouse = i;
-    last_button_at = m.last_input;
-  }
+  /* (issue #77: the presses, with whose they were, for the prompt of OPTIONS > CONTROLS) */
+  const struct { USHORT flag; int button; } downs[] = {{RI_MOUSE_LEFT_BUTTON_DOWN, SDL_BUTTON_LEFT}, {RI_MOUSE_RIGHT_BUTTON_DOWN, SDL_BUTTON_RIGHT},
+      {RI_MOUSE_MIDDLE_BUTTON_DOWN, SDL_BUTTON_MIDDLE}, {RI_MOUSE_BUTTON_4_DOWN, SDL_BUTTON_X1}, {RI_MOUSE_BUTTON_5_DOWN, SDL_BUTTON_X2}};
+  for (const auto &d : downs)
+    if ((b & d.flag) && presses_q.size() < 16) presses_q.push_back({d.button, i});
   if (!(b & RI_MOUSE_LEFT_BUTTON_DOWN)) return;         /* only the trigger joins, as in Lost World */
   const int first = owner[0] >= 0 ? owner[0] : last_clicked;   /* player 1's gun picked in GUN TEST, or the one it played with */
   if (owner[1] < 0 && join_allowed && first >= 0 && i != first)
@@ -246,10 +244,12 @@ std::string RawMice::label(int i) const
   return alike > 1 ? name + " #" + std::to_string(nth) : name;
 }
 
-std::string RawMice::pressed_by(int button)
+std::vector<RawMice::Press> RawMice::take_presses()
 {
-  if (!on || button != last_button || last_button_mouse < 0 || seconds() - last_button_at > 0.5) return "";
-  return label(last_button_mouse);
+  std::vector<Press> out;
+  for (const RawPress &p : presses_q) out.push_back({p.button, label(p.mouse)});
+  presses_q.clear();
+  return out;
 }
 
 bool RawMice::button_held(const std::string &device, int button)

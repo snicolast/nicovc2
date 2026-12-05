@@ -100,13 +100,16 @@ struct RawMice
   Gun gun(int player);
 
   /* Issue #77: the buttons other than the trigger and reload (SDL_BUTTON_MIDDLE, X1, X2) as the
-   * players' COIN, START... (bindings.h). Which device pressed `button` (any, the trigger too:
-   * the prompt says whose it was) within the last half second, as controls.ini names it (its name, #2 for the second of two alike; "" none) */
-  std::string pressed_by(int button);
+   * players' COIN, START... (bindings.h). The buttons pressed since the last call, each with its
+   * device as controls.ini names it (its name, #2 for the second of two alike), read from raw
+   * input as Kerubu's hotd3-recomp does, so a gun's press counts even when it points off the
+   * window (the trigger too: the prompt says whose it was) */
+  struct Press { int button; std::string device; };   /* button: SDL's number */
+  std::vector<Press> take_presses();
   /* the button held on the device controls.ini names (part of its name, #N) */
   bool button_held(const std::string &device, int button);
-  int last_button = -1, last_button_mouse = -1;   /* the last button pressed (SDL's number), and on which device */
-  double last_button_at = -100;
+  struct RawPress { int button, mouse; };
+  std::vector<RawPress> presses_q;     /* since take_presses() (at most 16) */
   std::string label(int i) const;      /* mice[i] as controls.ini names it */
 
   /* back to one pointer for player 1 */
@@ -122,7 +125,8 @@ struct RawMice
   bool two() const { return false; }
   void update(bool) {}
   Gun gun(int) { return {}; }
-  std::string pressed_by(int) { return ""; }
+  struct Press { int button; std::string device; };
+  std::vector<Press> take_presses() { return {}; }
   bool button_held(const std::string &, int) { return false; }
   void stop() { on = false; }
   void set_saved(const std::string &, const std::string &) {}
