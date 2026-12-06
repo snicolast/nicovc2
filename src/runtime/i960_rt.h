@@ -177,11 +177,16 @@ inline double round_to_int(const Ctx &c, double v)
  * is in g2, and 0x3b6c4 divides each weight by that sum to find the point it pushes from. Corners
  * that touch in opposite pairs weigh +w and -w: the sum is 0, the division gives infinities, and
  * from then on the object's place is NaN, so every shot "hits" it first and the enemy behind it
- * can no longer be shot. Run before 0x3b6ac: with a sum of 0 every touching corner weighs the same,
- * so the point is their middle one */
+ * can no longer be shot. Four touching corners can also add up to 0 but for the rounding of floats
+ * (issue #87: -3e-8 for weights of about 0.5): the point is then millions of units away and the
+ * place NaN a frame later. Run before 0x3b6ac: when the sum is 0 or that small next to the weights
+ * themselves, the corners weigh the same (their middle point, as the weights of opposite corners mean) */
 inline void rt_contacts_even(Ctx &c)
 {
-  if (as_f(c.r[18]) != 0.0) return;
+  double size = 0.0;
+  for (int i = 0; i < 8; i++)
+    if (c.r[11] >> i & 1) size += std::fabs(as_f(rd32(0x50e000 + 4 * uint32_t(i))));
+  if (std::fabs(as_f(c.r[18])) > 1e-5 * size) return;
   int n = 0;
   for (int i = 0; i < 8; i++)
     if (c.r[11] >> i & 1) { wr32(0x50e000 + 4 * uint32_t(i), f_bits(1.0)); n++; }
