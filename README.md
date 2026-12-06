@@ -142,9 +142,10 @@ Entirely optional: it supports the work on this project, not the game, which bel
 
 The code in this repository is under the [MIT License, with additional terms](LICENSE). The
 libraries and fonts in `third_party/` keep their own licenses, and so do the parts taken from MAME
-(BSD-3-Clause, named in each file). The gamepad button pictures in `res/pad/` are
-[Controller Input Icons](https://opengameart.org/content/controller-input-icons) by ElDuderino (CC0).
-The menu music (`res/menu/music.mp3`) was made with Suno for this port.
+(BSD-3-Clause, named in each file). The port's own art (the HD HUD, the menus' pictures and music, the
+gamepad button pictures) is in [Nico HD Packs](https://github.com/snicolast/nicohdpacks), downloaded when the game is built;
+the button pictures are [Controller Input Icons](https://opengameart.org/content/controller-input-icons) by ElDuderino (CC0), and
+the menu music was made with Suno for this port.
 The game itself (ROM, code, data, music and voices) is not included and stays the property of its
 owners: you need your own copy of `vcop2.zip`.
 

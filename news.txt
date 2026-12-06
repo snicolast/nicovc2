@@ -11,6 +11,10 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[21] 2026-12-07
+- The HD HUD, menu pictures and music now come from Nico HD Packs, downloaded when the game is built (no change in play)
+- Your own HUD sheets in textures/hud with names of their own are kept
+
 [20] 2026-12-07
 - The thug on the ship's bridge refused to die. Again. Not anymore
 
