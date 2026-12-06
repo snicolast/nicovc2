@@ -5,13 +5,15 @@ layout(location = 0) flat in ivec4 f_hdr; layout(location = 1) flat in ivec4 f_v
 layout(location = 3) flat in int f_hud;     // HD HUD: the pack's entry for this texture (hud_pack.h), 0 none
 layout(location = 5) flat in int f_sun;     // SUN shadows (poly.vert)
 #ifdef SCENE_DRAWN
-// SCENE DRAWN (scene.vert; this file compiled with SCENE_DRAWN 1, or 2 for REAL DEPTH's nearest depth):
+// SCENE DRAWN (scene.vert; this file compiled with SCENE_DRAWN 1, or 2 for REAL DEPTH's nearest depth,
+// or 3 for that depth as it is and the group of the face that has it):
 // the corners come with their depth and the card cuts the polygon to the picture, so what
 // poly.vert gives over z (f_par, f_view) is the card's own 1/w times what it carried along
 layout(location = 2) in vec2 s_uv; layout(location = 4) in vec3 s_view;
 // the board's order as a depth (SCENE_DRAWN 1), and the 4:3 screen's columns a side piece of the wide screen keeps out of
 layout(location = 6) flat in float f_key; layout(location = 7) flat in ivec2 f_band;
 layout(location = 8) flat in int f_tie;
+layout(location = 9) flat in int f_group;
 vec3 f_par, f_view;
 #else
 layout(location = 2) noperspective in vec3 f_par;
@@ -30,10 +32,18 @@ layout(set = 0, binding = 8) uniform sampler2D u_exposure0;
 layout(set = 0, binding = 9) uniform sampler2D u_exposure1;
 // REAL DEPTH: the scene's nearest depth on each pixel, a little behind it (vk_renderer.h)
 layout(set = 0, binding = 10) uniform sampler2D u_near;
+// REAL DEPTH between pieces (SCENE DRAWN): the nearest depth as it is, not pushed back, and of
+// the face that has it the group (scene.vert, in r) and which way it faces (facing(), three floats' bits in g, b, a)
+layout(set = 0, binding = 11) uniform sampler2D u_exact;
+layout(set = 0, binding = 12) uniform usampler2D u_group;
 const int REAL = 1 << 24;
 const int U_EVEN = 1 << 25, V_EVEN = 1 << 26;   // EVEN TEXTURE (GpuVertex): the texture's u / v the same at every corner
 const float REAL_SCALE = 1.0 / 1048576.0;   // (poly.vert's)
 const float TIE_NEARER = 1.001;             // REAL DEPTH's ties: how much nearer than what stands
+const float BEHIND = 0.9999;                // REAL DEPTH between pieces: how far behind the nearest to be left out
+const float ALONG = 0.9995, INLAID = 0.7;   // and the cosine between two faces from which one lies along the other, and is set into it (one object's)
+const float SET_IN = 0.98;                  // how far behind its own object's face what is set into it may be
+const int GROUPS = 16384;                   // (scene.vert's: an object's groups)
 // scale: of the picture over the board's 496x384; hud_k: HD HUD's pixels per atlas pixel (0 off), hud_w: the atlas's width;
 // smooth_checker: ALPHA BLENDING, the checkerboard polygons drawn whole (blended half over what is behind, vk_renderer)
 // shadow: SUN shadows on, shadow_k their strength, texel: a texel of the map, pad: how far they reach; m0-m2: the view to the map
@@ -42,12 +52,21 @@ const float TIE_NEARER = 1.001;             // REAL DEPTH's ties: how much neare
 //     z SMOOTH CUTOUTS (1 the picture: only what is wholly solid of them, 2 their edges, blended), w its edge's width in pixels
 layout(push_constant) uniform Push { float scale; float hud_k; float hud_w; float smooth_checker;
                                      float shadow; float shadow_k; float texel; float pad; vec4 m0, m1, m2; vec4 fx; vec4 rd; } u;
+#if defined(SCENE_DRAWN) && SCENE_DRAWN == 3
+layout(location = 0) out uvec4 o_group;
+vec4 o_color;
+#else
 layout(location = 0) out vec4 o_color;
+#endif
 // ANTI-ALIASING: the 3D picture's samples per pixel (vk_renderer sets it when it makes the pipeline)
 layout(constant_id = 0) const int SAMPLES = 1;
 // BLOOM: what of the scene glows (its light past the picture's white, and what shines bright on
 // its own), alpha 1 where a polygon outside the scene (the HUD's: sights, revolvers) is drawn
+#if defined(SCENE_DRAWN) && SCENE_DRAWN == 3
+vec4 o_glow;
+#else
 layout(location = 1) out vec4 o_glow;
+#endif
 
 // ---- HDR LIGHTING and BLOOM (GpuVertex::sun) ----
 const int SCENE = 0x400, UNLIT = 0x800;
@@ -258,13 +277,25 @@ float hud_wrap(float x, float size, bool wrap, bool mirror)
   return wrap ? mod(x, size) : clamp(x, 0.0, size);
 }
 
+#ifdef SCENE_DRAWN
+// REAL DEPTH between pieces: which way the face looks, in the view (towards the camera)
+vec3 facing()
+{
+  vec3 n = normalize(cross(dFdx(s_view), dFdy(s_view)));
+  return dot(n, s_view) > 0.0 ? -n : n;
+}
+#endif
+
 void main()
 {
   gl_SampleMask[0] = -1;                           // every sample the polygon covers (a shader that writes it must always write it)
 #ifdef SCENE_DRAWN
   f_par = vec3(gl_FragCoord.w, s_uv * gl_FragCoord.w); f_view = s_view * gl_FragCoord.w;
+  vec3 faces = facing();                           // (asked here: before anything is discarded)
 #if SCENE_DRAWN == 1
   gl_FragDepth = f_key;
+#elif SCENE_DRAWN == 3
+  o_group = uvec4(uint(f_group), floatBitsToUint(faces));
 #endif
 #endif
   // HD HUD: how many texels a pixel spans, before anything is discarded
@@ -291,9 +322,50 @@ void main()
     near = min(near, texelFetch(u_near, clamp(at - ivec2(1, 0), ivec2(0), last), 0).r);
     near = min(near, texelFetch(u_near, clamp(at + ivec2(0, 1), ivec2(0), last), 0).r);
     near = min(near, texelFetch(u_near, clamp(at - ivec2(0, 1), ivec2(0), last), 0).r);
+#if defined(SCENE_DRAWN) && SCENE_DRAWN == 1
+    // (SCENE DRAWN) not what a model sets into its own face with no hole made for it: FILE 3's
+    // train has its lit lights so, shallow cones a hundredth behind its front, and only their
+    // rims showed. One object's, looking nearly the same way, no further behind than SET_IN: it
+    // is the order that says, as on the board
+    uvec4 nearest = texelFetch(u_group, at, 0);
+    if (nearest.r / uint(GROUPS) == uint(f_group) / uint(GROUPS) && dot(faces, uintBitsToFloat(nearest.gba)) >= INLAID &&
+        f_par.x * REAL_SCALE >= texelFetch(u_exact, at, 0).r * SET_IN) near = 0.0;
+#endif
     if (f_par.x * REAL_SCALE < near) discard;
   }
 #if defined(SCENE_DRAWN) && SCENE_DRAWN == 1
+  // REAL DEPTH between pieces (rd.x 1, SCENE DRAWN). The test above is a lenient one: the nearest
+  // depth it has is pushed back by eight of the board's pixels of its slope, and a face just
+  // behind another passes it. Which of the two shows was then the board's order, one depth a
+  // polygon, and that order turns over as the camera moves: a door ajar and the strip of its
+  // frame behind the hinge, both sorted by the corners at the hinge, took turns over each other
+  // (FILE 3's platform), and a luggage rack's mesh showed through the box it goes into (FILE 3's
+  // train). Between two pieces it is the depth on the pixel that tells, as in any engine: a face
+  // behind the nearest one is left out. Not when the two are of one group, what the model lays
+  // on a face (a sign, a mark: one sort depth for both, and the later one on top, whatever
+  // their depths), nor where they are as good as in one plane. Nor where the face lies along the
+  // nearest one, looking the same way: another object's sign or mark laid on a wall, which the
+  // game may put a hair inside it and count on the order (FILE 1's SALE banners on the store's
+  // canopy, the blue frame of a door by FILE 2's pool; a turnstile's two side panels, a hair
+  // apart, stay the board's too). Nor, in one object, where it looks nearly the same way: what
+  // a model sets into its own face with no hole made for it (the lights' shallow cones in the
+  // front of FILE 3's train). And it is kept on a pixel next to one where its own group is the
+  // nearest (the edge of what is in front stays the board's, as above)
+  if (u.rd.x > 0.5 && u.rd.x < 1.5 && (f_sun & REAL) != 0)
+  {
+    ivec2 at = ivec2(gl_FragCoord.xy), last = textureSize(u_exact, 0) - 1;
+    if (f_par.x * REAL_SCALE < texelFetch(u_exact, at, 0).r * BEHIND)
+    {
+      uint mine = uint(f_group);
+      uvec4 nearest = texelFetch(u_group, at, 0);
+      float alike = dot(faces, uintBitsToFloat(nearest.gba));
+      if (nearest.r != mine && alike < (nearest.r / uint(GROUPS) == mine / uint(GROUPS) ? INLAID : ALONG) &&
+          texelFetch(u_group, clamp(at + ivec2(1, 0), ivec2(0), last), 0).r != mine &&
+          texelFetch(u_group, clamp(at - ivec2(1, 0), ivec2(0), last), 0).r != mine &&
+          texelFetch(u_group, clamp(at + ivec2(0, 1), ivec2(0), last), 0).r != mine &&
+          texelFetch(u_group, clamp(at - ivec2(0, 1), ivec2(0), last), 0).r != mine) discard;
+    }
+  }
   // REAL DEPTH's ties (rd.x 1, SCENE DRAWN): the board sorts by 16 bits of one depth a polygon, and
   // of two polygons that meet at their sort corners (a ceiling's far end and the wall there) which
   // comes first changes with the last bits from one frame to the next: where the wall goes on

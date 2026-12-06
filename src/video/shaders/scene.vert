@@ -39,8 +39,12 @@ layout(location = 3) flat out int f_hud;
 layout(location = 4) out vec3 s_view; layout(location = 5) flat out int f_sun;
 layout(location = 6) flat out float f_key; layout(location = 7) flat out ivec2 f_band;
 layout(location = 8) flat out int f_tie;           // REAL DEPTH's ties (poly.frag): how much nearer in the board's order, 0 never
+// REAL DEPTH between pieces (poly.frag): the faces that share one depth for the board's sort (a
+// face and those "as the polygon before" after it: what the model lays on it) are one group
+layout(location = 9) flat out int f_group;
 
 const int FACE_VERTICES = 18;                                     // (vk_renderer.h)
+const int GROUPS = 16384;                                         // (scene::GpuInstance::GROUPS)
 const float TINY = 1.17549435e-38;                                // (the rasterizer adds it to a depth it divides by)
 const int FRAME_HEAD = 8, SETUP = 40, COLORS = 1024, DETAIL = 0x2000;
 const int SCENE_WINDOW = 1, HUD_WINDOW = 2, SUN_WINDOW = 4, GONE = 16;   // Instance flags
@@ -104,7 +108,7 @@ void main()
   int th0 = f.th.x, th2 = f.th.z;
   bool quad = (attr & 1) != 0, checker = (th0 & 0x8000) != 0;
   int corners = quad ? 4 : 3;
-  f_hdr = ivec4(0); f_vp = o.vp; s_uv = vec2(0.0); f_hud = 0; s_view = vec3(0.0); f_sun = 0; f_key = 0.0; f_band = o.band.xy; f_tie = 0;
+  f_hdr = ivec4(0); f_vp = o.vp; s_uv = vec2(0.0); f_hud = 0; s_view = vec3(0.0); f_sun = 0; f_key = 0.0; f_band = o.band.xy; f_tie = 0; f_group = 0;
 
   // ---- the geometrizer (scene/board.cpp) ----
   vec2 focus = vec2(o.m[0].w, o.m[1].w);
@@ -275,6 +279,7 @@ void main()
   uint at = detail & 0x7fffu;
   int texlod = int((detail >> 8) & 0x7f80u) - 0x3f80 + int((tables[COLORS + int(at >> 2)] >> ((at & 3u) * 8u)) & 0xffu);
   int depth_from = f.k.y;
+  f_group = depth_from < 0 && o.band.w != 0 ? o.band.w : (gl_InstanceIndex + 1) * GROUPS + min(depth_from + 1, GROUPS - 1);
   float z = depth_from < 0 ? o.light.w : depth_from == fi - o.a.x ? sort_depth(f, o) : sort_depth(faces[o.a.x + depth_from], o);
   // the board draws a window from its nearest sort depth on, and a pixel is the first polygon's
   // that takes it; in one depth, the last polygon sent first. Here that order is the depth the

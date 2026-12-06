@@ -27,6 +27,7 @@ namespace vk_spirv
 #include "scene.vert.h"
 #include "scene.frag.h"
 #include "scene_near.frag.h"
+#include "scene_exact.frag.h"
 #include "scene_shadow.frag.h"
 }
 
@@ -490,8 +491,9 @@ bool VkRenderer::make_scene_pipelines()
   using namespace vk_spirv;
   VkShaderModule vs = shader(spv_scene_vert, sizeof spv_scene_vert), fs = shader(spv_scene_frag, sizeof spv_scene_frag);
   VkShaderModule near_fs = shader(spv_scene_near_frag, sizeof spv_scene_near_frag);
+  VkShaderModule exact_fs = shader(spv_scene_exact_frag, sizeof spv_scene_exact_frag);
   VkShaderModule cast_fs = shader(spv_scene_shadow_frag, sizeof spv_scene_shadow_frag);
-  if (!vs || !fs || !near_fs || !cast_fs) return false;
+  if (!vs || !fs || !near_fs || !exact_fs || !cast_fs) return false;
   const int32_t poly_samples = this->samples;
   const VkSpecializationMapEntry samples_entry{0, 0, sizeof(int32_t)};
   const VkSpecializationInfo samples_info{1, &samples_entry, sizeof poly_samples, &poly_samples};
@@ -558,13 +560,26 @@ bool VkRenderer::make_scene_pipelines()
   dynamic.dynamicStateCount = 3;
   ci.pNext = &depth_only; ci.pMultisampleState = &one; ci.pColorBlendState = &none;
   made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_NEAR]), "vkCreateGraphicsPipelines");
+  /* REAL DEPTH between pieces: the same depth, and the group and the facing of the face that has it */
+  {
+    stages[1].module = exact_fs;
+    VkPipelineRenderingCreateInfo with_group = depth_only;
+    with_group.colorAttachmentCount = 1; with_group.pColorAttachmentFormats = &GROUP_FORMAT;
+    VkPipelineColorBlendAttachmentState group{};
+    group.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo one_group{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    one_group.attachmentCount = 1; one_group.pAttachments = &group;
+    ci.pNext = &with_group; ci.pColorBlendState = &one_group;
+    made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_EXACT]), "vkCreateGraphicsPipelines");
+    ci.pNext = &depth_only; ci.pColorBlendState = &none;
+  }
   /* SUN shadows: the depth alone of what casts one, seen from the sun (make_pipeline's `shadow`) */
   stages[1].module = cast_fs; stages[1].pSpecializationInfo = nullptr;
   raster.depthBiasConstantFactor = 2.f; raster.depthBiasSlopeFactor = 2.5f;
   depth_state.depthCompareOp = VK_COMPARE_OP_LESS;
   dynamic.dynamicStateCount = 2;
   made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_CASTERS]), "vkCreateGraphicsPipelines");
-  for (VkShaderModule m : {vs, fs, near_fs, cast_fs}) vkDestroyShaderModule(device, m, nullptr);
+  for (VkShaderModule m : {vs, fs, near_fs, exact_fs, cast_fs}) vkDestroyShaderModule(device, m, nullptr);
   return made;
 }
 
@@ -600,12 +615,14 @@ bool VkRenderer::make_resources()
   if (!ok(vkCreateSampler(device, &si, nullptr, &shadow_sampler), "vkCreateSampler")) return false;
   /* REAL DEPTH: its nearest depth, 1x1 until resize() */
   if (!make_image(near_depth, 1, 1, DEPTH_FORMAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT)) return false;
+  if (!make_image(exact_depth, 1, 1, DEPTH_FORMAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT) ||
+      !make_image(exact_group, 1, 1, GROUP_FORMAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) return false;
   /* HDR LIGHTING: the two exposures, 1 to start with; BLOOM: its images, 1x1 until resize() */
   const VkImageUsageFlags to_draw = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   for (Image &im : exposure) if (!make_image(im, 1, 1, EXPOSURE_FORMAT, to_draw | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) return false;
   if (!make_image(glow, 1, 1, GLOW_FORMAT, to_draw)) return false;
   for (Image &im : bloom_image) if (!make_image(im, 1, 1, GLOW_FORMAT, to_draw)) return false;
-  if (!make_layout(11, passes[POLYGONS]) || !make_layout(13, passes[JOIN]) || !make_layout(1, passes[OVERLAY]) ||
+  if (!make_layout(13, passes[POLYGONS]) || !make_layout(13, passes[JOIN]) || !make_layout(1, passes[OVERLAY]) ||
       !make_layout(2, passes[BACKDROP]) || !make_layout(4, passes[BLOOM]) || !make_layout(3, passes[MEASURE]) ||
       !make_layout(1, passes[SIGHT]) || !make_scene_layout()) return false;
   {
@@ -621,7 +638,7 @@ bool VkRenderer::make_resources()
   bind_glow();
   bind_image(passes[POLYGONS].set, 0, sheet[0], nearest); bind_image(passes[POLYGONS].set, 1, sheet[1], nearest);
   bind_image(passes[POLYGONS].set, 7, shadow_map, shadow_sampler);
-  bind_image(passes[POLYGONS].set, 10, near_depth, nearest);
+  bind_image(passes[POLYGONS].set, 10, near_depth, nearest); bind_image(passes[POLYGONS].set, 11, exact_depth, nearest); bind_image(passes[POLYGONS].set, 12, exact_group, nearest);
   bind_image(passes[POLYGONS].set, 2, luma_image, nearest); bind_image(passes[POLYGONS].set, 3, color_image, nearest);
   bind_image(passes[JOIN].set, 0, back_image, stretch()); bind_image(passes[JOIN].set, 2, front_image, stretch());
   bind_image(passes[JOIN].set, 3, ref_image, nearest); bind_image(passes[JOIN].set, 4, palette_image, nearest);
@@ -633,7 +650,7 @@ bool VkRenderer::make_resources()
   }
   /* the HUD's images ready for the shaders before anything is put in them */
   begin();
-  for (Image *im : {&ref_image, &palette_image, &hud_pens_image, &hud_rest_image, &hud_table_image, &shadow_map, &near_depth, &glow, &bloom_image[0], &bloom_image[1], &bloom_image[2]})
+  for (Image *im : {&ref_image, &palette_image, &hud_pens_image, &hud_rest_image, &hud_table_image, &shadow_map, &near_depth, &exact_depth, &exact_group, &glow, &bloom_image[0], &bloom_image[1], &bloom_image[2]})
     to_layout(*im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false);
   for (Image &im : exposure)
   {
@@ -901,7 +918,7 @@ bool VkRenderer::resize(int s, int sides)
   wide = sides;
   const int across = W + 2 * wide;                 /* wide screen: the sides too */
   vkDeviceWaitIdle(device);
-  free_image(target); free_image(depth); free_image(target_ms); free_image(near_depth);
+  free_image(target); free_image(depth); free_image(target_ms); free_image(near_depth); free_image(exact_depth); free_image(exact_group);
   free_image(glow); free_image(glow_ms);
   for (Image &im : bloom_image) free_image(im);
   glow_sized = false; glow_now = false;
@@ -915,7 +932,9 @@ bool VkRenderer::resize(int s, int sides)
       !make_image(depth, across * s, H * s, DEPTH_FORMAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, samples) ||
       (samples > 1 && !make_image(target_ms, across * s, H * s, COLOR_FORMAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT, samples))) return false;
   if (!make_image(near_depth, across * s, H * s, DEPTH_FORMAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT)) return false;
-  bind_image(passes[POLYGONS].set, 10, near_depth, nearest);
+  if (!make_image(exact_depth, across * s, H * s, DEPTH_FORMAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT) ||
+      !make_image(exact_group, across * s, H * s, GROUP_FORMAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) return false;
+  bind_image(passes[POLYGONS].set, 10, near_depth, nearest); bind_image(passes[POLYGONS].set, 11, exact_depth, nearest); bind_image(passes[POLYGONS].set, 12, exact_group, nearest);
   bind_image(passes[JOIN].set, 1, target, stretch());
   bind_image(passes[MEASURE].set, 0, target, linear);
   /* BLOOM: the glow as the polygons write it, and the half size images it is blurred in */
@@ -1308,6 +1327,23 @@ void VkRenderer::record_3d()
     }
     vkCmdEndRendering(cmd);
     to_layout(near_depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (scene_now)                                 /* REAL DEPTH between pieces: the same once more, not pushed back, and whose it is */
+    {
+      to_layout(exact_depth, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, false);
+      to_layout(exact_group, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, false);
+      nz.imageView = exact_depth.view;
+      VkRenderingAttachmentInfo ng{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+      ng.imageView = exact_group.view; ng.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+      ng.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; ng.storeOp = VK_ATTACHMENT_STORE_OP_STORE;   /* (cleared to 0: no group) */
+      ni.colorAttachmentCount = 1; ni.pColorAttachments = &ng;
+      vkCmdBeginRendering(cmd, &ni);
+      set_area(0, 0, exact_depth.w, exact_depth.h, exact_depth.w, exact_depth.h);
+      vkCmdSetDepthBias(cmd, 0.f, 0.f, 0.f);
+      record_scene(SCENE_EXACT, push, 0, scene.gone_from);
+      vkCmdEndRendering(cmd);
+      to_layout(exact_depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      to_layout(exact_group, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
     push[24] = 1.f;                                /* then the picture, tested against it */
   }
   to_layout(target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, false);
@@ -1638,7 +1674,7 @@ void VkRenderer::stop()
     vkDeviceWaitIdle(device);
     free_swapchain();
     for (Image *im : {&sheet[0], &sheet[1], &luma_image, &color_image, &back_image, &front_image, &target, &depth, &target_ms, &overlay_image, &backdrop_image, &backdrop_small, &sight_image[0], &sight_image[1],
-                      &hud_pens_image, &hud_rest_image, &hud_table_image, &ref_image, &palette_image, &shadow_map,
+                      &hud_pens_image, &hud_rest_image, &hud_table_image, &ref_image, &palette_image, &shadow_map, &near_depth, &exact_depth, &exact_group,
                       &exposure[0], &exposure[1], &glow, &glow_ms, &bloom_image[0], &bloom_image[1], &bloom_image[2]}) free_image(*im);
     for (Buffer *b : {&staging, &vertex_buffer, &readback, &overlay_staging, &backdrop_staging, &sight_staging[0], &sight_staging[1]}) free_buffer(*b);
     for (Buffer &b : scene_buffer) free_buffer(b);
