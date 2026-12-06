@@ -31,9 +31,9 @@ to = "third_party/downloads/SDL3-3.4.18.tar.gz"
 # URL and SHA256 as third_party/deps.txt (tools/pin_pack.py writes both)
 [[fetch]]
 name = "HD pack"
-url = "https://x"
-sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-to = "third_party/downloads/nicovc2-x.zip"
+url = "https://github.com/snicolast/nicohdpacks/releases/download/nicovc2-63894e1/nicovc2.zip"
+sha256 = "df2c8cbfc92208e3dbf24c503da91900ebd6556bc6c440fa0d88458d579c754f"
+to = "third_party/downloads/nicovc2-63894e1.zip"
 
 [[step]]
 name = "Extracting the ROM"

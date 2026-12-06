@@ -5,4 +5,4 @@
 # Download fails? Save the file from the URL in third_party\downloads\ with
 # the same name and run build.bat again.
 SDL3  SDL3-3.4.18.tar.gz  https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz  9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3
-HDPack nicovc2-x.zip https://x 0000000000000000000000000000000000000000000000000000000000000000
+HDPack nicovc2-63894e1.zip https://github.com/snicolast/nicohdpacks/releases/download/nicovc2-63894e1/nicovc2.zip df2c8cbfc92208e3dbf24c503da91900ebd6556bc6c440fa0d88458d579c754f
