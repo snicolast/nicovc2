@@ -15,6 +15,7 @@ on:
       - tests/**
       - third_party/**
       - tools/*.py
+      - hub.toml
       - .github/workflows/clang-windows.yml
   workflow_dispatch:
 
@@ -30,6 +31,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: The HD pack in hub.toml and in deps.txt
+        shell: pwsh
+        run: python tools/pin_pack.py --check
       - name: llvm-mingw
         shell: pwsh
         run: |

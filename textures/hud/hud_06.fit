@@ -1,7 +1,0 @@
-# where the pieces of hud_06.png were found (the game makes this file again when the picture or its .txt changes)
-key 310d7ab79ff33785
-count 13 38
-piece 0 3f770a3d 40000000 40800000
-shape 0 3f7fb933 00000000 00000000
-shape 32 3f7d70a4 00000000 bf800000
-shape 33 3f7d70a4 00000000 bf800000

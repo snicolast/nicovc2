@@ -192,6 +192,9 @@ FetchContent_Declare(SDL3
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(SDL3)
 
+# The art: Nico HD Packs, nicovc2/, copied into the game's folder (cmake/hd_pack.cmake)
+include(cmake/hd_pack.cmake)
+
 # The sound board (68000 and SCSP), compiled once for the game and for the
 # tests that use it alone (sound_jukebox)
 add_library(sound OBJECT

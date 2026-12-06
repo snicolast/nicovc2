@@ -9,6 +9,10 @@ VirtuaCop2.exe
 *.exe
 *.dll
 third_party/downloads/
+# The art: Nico HD Packs' nicovc2/, copied here by the build (cmake/hd_pack.cmake)
+/textures/
+/res/menu/
+/res/pad/
 # written by the game: code it reached that is not recompiled yet, and saved settings
 missing_code.txt
 *.nv
