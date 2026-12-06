@@ -560,13 +560,13 @@ bool VkRenderer::make_scene_pipelines()
   dynamic.dynamicStateCount = 3;
   ci.pNext = &depth_only; ci.pMultisampleState = &one; ci.pColorBlendState = &none;
   made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_NEAR]), "vkCreateGraphicsPipelines");
-  /* REAL DEPTH between pieces: the same depth, and the group of the face that has it */
+  /* REAL DEPTH between pieces: the same depth, and the group and the facing of the face that has it */
   {
     stages[1].module = exact_fs;
     VkPipelineRenderingCreateInfo with_group = depth_only;
     with_group.colorAttachmentCount = 1; with_group.pColorAttachmentFormats = &GROUP_FORMAT;
     VkPipelineColorBlendAttachmentState group{};
-    group.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
+    group.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     VkPipelineColorBlendStateCreateInfo one_group{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     one_group.attachmentCount = 1; one_group.pAttachments = &group;
     ci.pNext = &with_group; ci.pColorBlendState = &one_group;

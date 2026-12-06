@@ -30,7 +30,7 @@ struct VkRenderer
   static constexpr VkFormat DEPTH_FORMAT = VK_FORMAT_D32_SFLOAT;
   static constexpr VkFormat GLOW_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;   /* BLOOM: light past white */
   static constexpr VkFormat EXPOSURE_FORMAT = VK_FORMAT_R32_SFLOAT;
-  static constexpr VkFormat GROUP_FORMAT = VK_FORMAT_R32_UINT;   /* REAL DEPTH between pieces: a face's group */
+  static constexpr VkFormat GROUP_FORMAT = VK_FORMAT_R32G32B32A32_UINT;   /* REAL DEPTH between pieces: a face's group, and which way it looks (three floats' bits) */
 
   struct Image
   {
@@ -142,8 +142,8 @@ struct VkRenderer
   static constexpr float REAL_SLOPE = 8.f, REAL_CONSTANT = 8000.f;
   Image near_depth;
   /* REAL DEPTH between pieces (SCENE DRAWN, poly.frag): the same nearest depth as it is, not
-   * pushed back, and the group of the face that has it, to leave out a face just behind
-   * another piece's */
+   * pushed back, and the group and the facing of the face that has it, to leave out a face just
+   * behind another piece's */
   Image exact_depth, exact_group;
   size_t near_from = 0, near_to = 0;               /* the vertices it is drawn from (copies of the scene's) */
   bool near_now = false;
