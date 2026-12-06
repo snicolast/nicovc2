@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[20] 2026-12-07
+- The thug on the ship's bridge refused to die. Again. Not anymore
+
 [19] 2026-12-06
 - New renderer: less flickering and fewer missing polygons
 
