@@ -575,6 +575,10 @@ void SdlFront::events()
       }
     }
     if (fe.active()) { menu_event(e); continue; }
+    /* COIN and START from the presses too: a light gun's can be over between two frames (issue #77) */
+    if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) bind_press_key(int(e.key.scancode));
+    if (e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN) bind_press_joy(unsigned(e.jbutton.which), int(e.jbutton.button));
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !guns.mice.on) bind_press_mouse(int(e.button.button), "");
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_ESCAPE)
     { if (launching()) cancel_play(); else if (menu) open_pause(); else quit = true; }
     if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
@@ -594,10 +598,11 @@ void SdlFront::events()
       }
     }
   }
-  /* the raw mice's presses, each with its device: the prompt of PLAYER 1 / 2 KEYS takes them
-   * (issue #77); otherwise they are let go */
+  /* the raw mice's presses, each with its device: the prompt of PLAYER 1 / 2 KEYS takes them,
+   * and in the game they are COIN and START's when theirs (issue #77) */
   for (const RawMice::Press &p : guns.mice.take_presses())
-    if (fe.active() && bind_listening()) bind_take_mouse(p.button, p.device);
+    if (fe.active()) { if (bind_listening()) bind_take_mouse(p.button, p.device); }
+    else bind_press_mouse(p.button, p.device);
   menu_stick();
   menu_actions();
 }
@@ -617,8 +622,9 @@ void SdlFront::inputs(Model2Board &b)
   bool coin[2] = {false, false}, start_button[2] = {false, false};
   /* a credit, and start a moment later (PLAY, the gamepad's Start) */
   slots.credits(vc2::takes_credits(), coin, start_button);
-  if (fe.active()) { guns.still(b); return; }    /* the menu has the keys and the pointer */
+  if (fe.active()) { guns.still(b); bind_press_frame(false); return; }    /* the menu has the keys and the pointer */
   if (guns.read(b, slots, aim_area(), win.window, menu, coin, start_button)) pointer();
+  bind_press_frame(true);                        /* a press of COIN or START counts a few frames (issue #77) */
   if (launching()) b.in0 |= Model2Board::TEST | Model2Board::SERVICE;   /* LOADING: not the game's test menu (pressed low) */
 }
 

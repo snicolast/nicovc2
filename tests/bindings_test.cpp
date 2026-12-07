@@ -154,6 +154,13 @@ int main()
     SDL_UpdateJoysticks();
     check(bind_held(P2_START, none) && bind_held(P2_START, none), "the second gun's is");
     check(!bind_held(P1_START, none), "player 1's START is not");
+    SDL_SetJoystickVirtualButton(gun[0], 9, false); SDL_SetJoystickVirtualButton(gun[1], 9, false);
+    SDL_UpdateJoysticks();
+    bind_press_joy(unsigned(SDL_GetJoystickID(gun[0])), 9);
+    check(!bind_held(P2_START, none), "a tap of the first gun's button: not it");
+    bind_press_joy(unsigned(SDL_GetJoystickID(gun[1])), 9);
+    check(bind_held(P2_START, none), "a tap of the second gun's: player 2's START, let go already (issue #77)");
+    bind_press_frame(false);
     bind_close_joysticks();
     for (SDL_Joystick *g : gun) SDL_CloseJoystick(g);
     SDL_Quit();
@@ -192,6 +199,28 @@ int main()
   check(bind_key_name(bind_keys(P2_START)[0]) == "MOUSE 5 @ GUN4IR Pro Micro P2", "the gun's button 5 taken");
   bind_listen_cancel();
   bind_set_mouse_reader(nullptr, nullptr);
+  bind_load_text("");
+
+  /* a gun's press over between two frames still puts a coin in / starts (issue #77): held for
+   * BIND_PRESS_FRAMES game frames; the menu and the prompt forget it */
+  bind_press_key(SDL_SCANCODE_5);
+  int frames = 0;
+  while (bind_held(P1_COIN, no_keys) && frames < 20) { frames++; bind_press_frame(true); }
+  check(frames == BIND_PRESS_FRAMES && !bind_held(P2_COIN, no_keys) && !bind_held(P1_START, no_keys), "a tap of 5: player 1's coin, a few frames");
+  bind_press_key(SDL_SCANCODE_A);
+  check(!bind_held(P1_COIN, no_keys) && !bind_held(P1_START, no_keys), "a key of nobody's COIN or START: nothing");
+  bind_load_text("[keyboard]\np2_start = MOUSE MIDDLE @ GUN4IR Pro Micro #2\np1_coin = MOUSE 4\n");
+  bind_press_mouse(SDL_BUTTON_MIDDLE, "GUN4IR Pro Micro #1");
+  check(!bind_held(P2_START, no_keys), "the other gun's middle button: not player 2's START");
+  bind_press_mouse(SDL_BUTTON_MIDDLE, "GUN4IR Pro Micro #2");
+  bind_press_mouse(SDL_BUTTON_X1, "");
+  check(bind_held(P2_START, no_keys) && bind_held(P1_COIN, no_keys), "a tap of the gun's middle button, of any mouse's button 4");
+  bind_press_frame(false);
+  check(!bind_held(P2_START, no_keys) && !bind_held(P1_COIN, no_keys), "the menu forgets them");
+  bind_listen(P1_START);
+  bind_press_key(SDL_SCANCODE_1);
+  bind_listen_cancel();
+  check(!bind_held(P1_START, no_keys), "a press the prompt heard: not a start");
   bind_load_text("");
 
   printf(failures ? "bindings: %d FAILED\n" : "bindings: all passed\n", failures);

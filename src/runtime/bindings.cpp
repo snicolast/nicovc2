@@ -499,10 +499,49 @@ void bind_init(const std::string &path)
 
 const int *bind_keys(int act) { return lay().key[std::clamp(act, 0, ACT_COUNT - 1)]; }
 
+/* ---- COIN and START from the presses (issue #77) ---- */
+
+int g_pressed[ACT_COUNT] = {};   /* game frames left of a press of the action's keys or buttons */
+const int PRESS_ACTS[] = {P1_COIN, P1_START, P2_COIN, P2_START};
+
+template <class Match> void press(Match match)
+{
+  if (g_l.on) return;   /* listening: the press is the row's */
+  for (int act : PRESS_ACTS)
+  {
+    bool hit = match(fixed_key(act));
+    for (int s = 0; s < BIND_SLOTS && !hit; s++)
+      if (const int in = lay().key[act][s]; in >= 0) hit = match(in);
+    if (hit) g_pressed[act] = BIND_PRESS_FRAMES;
+  }
+}
+
+void bind_press_key(int sc) { press([&](int in) { return in >= 0 && in == sc; }); }
+
+void bind_press_joy(unsigned joystick_id, int button)
+{
+  press([&](int in) { return is_joy_input(in) && joy_button(in) == button && joy_matches(SDL_JoystickID(joystick_id), joy_device(in)); });
+}
+
+void bind_press_mouse(int sdl_button, const std::string &device)
+{
+  /* the device as controls.ini names it ("" any mouse), in the name the press came with */
+  press([&](int in) {
+    return is_mouse_input(in) && mouse_button(in) == sdl_button &&
+           (mouse_device(in).empty() || (!device.empty() && lower(device).find(lower(mouse_device(in))) != std::string::npos));
+  });
+}
+
+void bind_press_frame(bool in_game)
+{
+  for (int &f : g_pressed) f = in_game && f > 0 ? f - 1 : 0;
+}
+
 bool bind_held(int act, const bool *keys)
 {
   if (!keys || act < 0 || act >= ACT_COUNT) return false;
   if (g_l.on && g_l.done_at < 0) return false;   /* listening: the keys are the menu's */
+  if (g_pressed[act] > 0) return true;           /* pressed since the last frame, maybe let go already */
   if (fixed_key(act) >= 0 && keys[fixed_key(act)]) return true;
   for (int s = 0; s < BIND_SLOTS; s++)
     if (const int sc = lay().key[act][s]; sc >= 0 && (is_joy_input(sc) ? joy_held(sc) : is_mouse_input(sc) ? mouse_held(sc) : keys[sc])) return true;

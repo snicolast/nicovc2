@@ -58,6 +58,15 @@ void bind_close_joysticks();
 void bind_set_mouse_reader(bool (*held)(const std::string &device, int sdl_button, void *ctx), void *ctx);
 /* Some action has this mouse button (SDL_BUTTON_MIDDLE...), of any device */
 bool bind_takes_mouse_button(int sdl_button);
+/* COIN and START from the presses themselves (issue #77): a light gun can press and let go
+ * between two game frames, too fast for bind_held's look at what is held, so each press of
+ * their keys or buttons counts as held for BIND_PRESS_FRAMES game frames. The game's events
+ * (not the menu's, not while listening) */
+constexpr int BIND_PRESS_FRAMES = 6;            /* as long as PLAY's own coin (player_slots.cpp) */
+void bind_press_key(int scancode);
+void bind_press_joy(unsigned joystick_id, int button);
+void bind_press_mouse(int sdl_button, const std::string &device);   /* "" unknown: SDL's, of any mouse */
+void bind_press_frame(bool in_game);            /* after each game frame's read; the menu forgets them */
 
 /* OPTIONS > CONTROLS > PLAYER 1 KEYS and PLAYER 2 KEYS: a page each, one row per action (ACT_COUNT
  * rows here, player 1's then player 2's), and RESET KEYS on each */
