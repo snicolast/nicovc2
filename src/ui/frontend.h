@@ -1,4 +1,4 @@
-// PC front end: the main menu (Play, Options, Quit) shown at launch over the
+// PC front end: the main menu (Play, Options, Records, Quit) shown at launch over the
 // arcade attract loop, and the pause menu Esc opens during the game.
 //
 // From Sega Rally 2's (SegaRally2Native, src/ui/frontend.*): the same pages,
@@ -19,6 +19,8 @@
 #include <string>
 #include <vector>
 #include "splash_video.h"
+#include "../runtime/stats.h"
+#include "toast_motion.h"
 
 struct FrontendSettings {
     // MODE's choices (display_mode)
@@ -114,7 +116,7 @@ struct MenuFont;   // a font file and its measures (frontend.cpp)
 
 class Frontend {
 public:
-    enum class Screen { None, Splash, Main, Options, Pause, GunTest, Debug };
+    enum class Screen { None, Splash, Main, Options, Pause, GunTest, Debug, Records };
     // DisplayChanged: MODE / RESOLUTION, for the window to apply at once
     // Restart: the machine from its reset (the other EXPERIENCE)
     // StartDebug: DEBUG's START, a game on to settings.debug_* (runtime/debug_jump.h)
@@ -140,7 +142,7 @@ public:
     // The menu is over the frozen game (pause and its settings)
     // the main menu's background (res/menu/background.jpg) in place of the game: -1 none (the
     // game shows), 0 the picture, 1 blurred behind the options
-    int backdrop() const { return backdrop_.w <= 0 || !active() || splash() || over_game() ? -1 : screen_ == Screen::Options ? 1 : 0; }
+    int backdrop() const { return backdrop_.w <= 0 || !active() || splash() || over_game() ? -1 : page() ? 1 : 0; }
     const std::vector<uint32_t>& backdrop_pixels(int& w, int& h) const { w = backdrop_.w; h = backdrop_.h; return backdrop_.px; }
     bool over_game() const { return screen_ == Screen::Pause || ((screen_ == Screen::Options || screen_ == Screen::GunTest) && options_from_pause_); }
 
@@ -198,6 +200,14 @@ public:
     // none), shown under the description of the crosshair rows at its size on a 1080-line screen;
     // own: the player's own file (player 2 without one: player 1's picture)
     void set_crosshair(int player, bool own, const std::vector<uint32_t>& px, int w, int h);
+    // RECORDS (runtime/stats.h): the achievements and the totals; the window keeps this copy up to
+    // date while the main menu or the records are open
+    StatsView records;
+    bool records_open() const { return screen_ == Screen::Records; }
+    // The notice of a new achievement (toast_motion.h), as the other recomps show it: its panel
+    // drawn once into `out` (premultiplied) for a window win_w x win_h, and where it goes
+    toast_motion::Box draw_toast(const std::wstring& name, const std::wstring& what, int win_w, int win_h,
+                                 std::vector<uint32_t>& out);
     bool gpu = true;            // the GPU draws the 3D (else the CPU, at the board's resolution: no 3D RESOLUTION)
     bool can_quit_to_menu = true;
     // DEBUG (testing, red): in the main menu, a game started further on in a stage. Hidden unless
@@ -237,6 +247,7 @@ public:
 private:
     enum Id {
         PLAY, OPTIONS, QUIT, BACK, RESUME, SETTINGS, QUIT_TO_MENU, PAUSE_QUIT, PAUSE_RESTORE, PC_EDITION, TABS,
+        RECORDS, REC_ROW,   // REC_ROW: a row of RECORDS (nothing to change)
         DEBUG, DEBUG_STAGE, DEBUG_AREA, DEBUG_WAVE, DEBUG_INVINCIBLE, DEBUG_START,
         OPT_FIRST,   // (no row: the ids after it are options)
         OPT_EXPERIENCE, OPT_NEW_RENDERER,
@@ -416,7 +427,18 @@ private:
     static const wchar_t* group_of(Id id);   // the heading the option starts, if any
     static const OptionTab OPTION_TABS[];
     void set_tab(int t);
-    int tab_ = 0;              // open section of the settings
+    int tab_ = 0;              // open section of the settings, or of the records
+    // RECORDS (as Sega Rally 2's): its sections, and the rows of the open one in the settings page's look
+    static constexpr int RECORD_TAB_COUNT = 2;
+    static const wchar_t* const RECORD_TAB_NAMES[RECORD_TAB_COUNT];
+    int tab_count() const { return screen_ == Screen::Records ? RECORD_TAB_COUNT : TAB_COUNT; }
+    struct RecordRow {
+        std::wstring label, detail, value;
+        bool lit = true;   // an achievement: unlocked
+        int group = 0;     // RECORD_GROUPS
+    };
+    std::vector<RecordRow> record_rows() const;
+    bool page() const { return screen_ == Screen::Options || screen_ == Screen::Records; }   // drawn by draw_options_page
     int scroll_ = 0;           // first option shown (the page scrolls only when its rows do not fit)
     bool options_scroll_ = false;   // the rows did not fit in the last draw
     // The settings page (Options, also from the pause menu): the sections in a

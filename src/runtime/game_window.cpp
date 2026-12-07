@@ -157,6 +157,7 @@ bool GameWindow::set_overlay_cpu(const std::vector<uint32_t> &px, int w, int h)
   if (!overlay_texture || overlay_w != w || overlay_h != h)
   {
     if (overlay_texture) SDL_DestroyTexture(overlay_texture);
+  if (toast_texture) SDL_DestroyTexture(toast_texture);
     overlay_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
     if (overlay_texture)
     {
@@ -167,6 +168,21 @@ bool GameWindow::set_overlay_cpu(const std::vector<uint32_t> &px, int w, int h)
   }
   if (overlay_texture) SDL_UpdateTexture(overlay_texture, nullptr, px.data(), w * 4);
   return overlay_texture != nullptr;
+}
+
+void GameWindow::set_toast_cpu(const std::vector<uint32_t> &px, const toast_motion::Box &box, double from)
+{
+  if (toast_texture && (px.empty() || toast_box.w != box.w || toast_box.h != box.h)) { SDL_DestroyTexture(toast_texture); toast_texture = nullptr; }
+  if (px.empty() || box.w <= 0 || box.h <= 0 || px.size() < size_t(box.w) * box.h) return;
+  if (!toast_texture)
+  {
+    toast_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, box.w, box.h);
+    if (!toast_texture) return;
+    SDL_SetTextureBlendMode(toast_texture, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+    SDL_SetTextureScaleMode(toast_texture, SDL_SCALEMODE_NEAREST);
+  }
+  SDL_UpdateTexture(toast_texture, nullptr, px.data(), box.w * 4);
+  toast_box = box; toast_from = from;
 }
 
 bool GameWindow::set_backdrop_cpu(const std::vector<uint32_t> &px, int w, int h)
@@ -234,6 +250,18 @@ void GameWindow::present_cpu(const uint32_t *frame, bool show_game, bool menu, i
     SDL_RenderTexture(renderer, texture, nullptr, &to);
   }
   if (menu && overlay_texture) SDL_RenderTexture(renderer, overlay_texture, nullptr, nullptr);
+  if (toast_texture)                               /* the achievement notice, placed and faded (no flash or light here) */
+  {
+    const toast_motion::State st = toast_motion::at(double(SDL_GetTicksNS()) / 1e9 - toast_from);
+    if (!st.done && st.alpha > 0.f)
+    {
+      const toast_motion::Box &b = toast_box;
+      const SDL_FRect to{float(b.rest_x) + st.off * float(b.slide), float(b.rest_y), float(b.w), float(b.h)};
+      SDL_SetTextureAlphaModFloat(toast_texture, st.alpha);
+      SDL_SetTextureColorModFloat(toast_texture, st.alpha, st.alpha, st.alpha);   /* (premultiplied: the colours fade too) */
+      SDL_RenderTexture(renderer, toast_texture, nullptr, &to);
+    }
+  }
   SDL_RenderPresent(renderer);
 }
 
@@ -279,6 +307,7 @@ void GameWindow::close()
 {
   if (use_gpu) vk.stop();
   if (overlay_texture) SDL_DestroyTexture(overlay_texture);
+  if (toast_texture) SDL_DestroyTexture(toast_texture);
   if (backdrop_texture) SDL_DestroyTexture(backdrop_texture);
   if (backdrop_small) SDL_DestroyTexture(backdrop_small);
   if (texture) SDL_DestroyTexture(texture);

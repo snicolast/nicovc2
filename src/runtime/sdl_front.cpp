@@ -11,6 +11,7 @@
 #include "../common/files.h"
 #include "game_state.h"
 #include "game_outputs.h"
+#include "stats.h"
 #include "debug_jump.h"
 #include "bindings.h"
 #include "memory.h"
@@ -48,8 +49,15 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
     bind_init(std::string(base ? base : "") + "controls.ini");   /* the players' keys (bindings.h) */
     bind_set_mouse_reader(GunInputs::mouse_button_held, &guns);
     fe.settings.running = fe.settings.experience;
+    if (menu) stats_init(base ? base : "");                      /* RECORDS: the achievements, counted in a player's games (stats.h) */
   }
   else fe.settings.look[0] = FrontendSettings::Look::arcade(), fe.settings.look[0].scale_3d = 0;   /* the cabinet's picture, as the tests expect */
+  if (!menu && getenv("VC2_STATS_TEST"))                         /* tests: the achievements' notices without the menu (machine.cpp) */
+  {
+    const std::string fonts = find_dir("third_party/fonts");
+    toasts_on = !fonts.empty() && fe.init(fonts, find_dir("res"));
+  }
+  if (menu) toasts_on = true;
   if (one_mouse) fe.settings.mice = false;
   fe.show_debug = debug_menu || fe.settings.debug_menu;          /* DEBUG: hidden for players */
   if (const char *mode = getenv("VC2_SCENE")) scene_test = !strcmp(mode, "world") ? SCENE_WORLD : !strcmp(mode, "draw") ? SCENE_NEW : !strcmp(mode, "plain") ? SCENE_PLAIN : SCENE_USUAL, scene_forced = true;
@@ -468,6 +476,48 @@ void SdlFront::gun_test()
   if (view != fe.guns || hidden != fe.quiet_mice) { fe.guns = view; fe.quiet_mice = hidden; fe.invalidate(); }
 }
 
+void SdlFront::show_toast(bool on)
+{
+  park();                                          /* (the renderer's notice) */
+  toast_motion::Box box;
+  if (on)
+  {
+    win.output_size(toast_ww, toast_wh);
+    const AchievementInfo &a = achievement_table()[size_t(toasts.front())];
+    box = fe.draw_toast(a.name, a.text, toast_ww, toast_wh, toast_px);
+  }
+  else toast_px.clear();
+  if (win.use_gpu) win.vk.set_toast(on ? toast_px.data() : nullptr, box, toast_from);
+  else win.set_toast_cpu(toast_px, box, toast_from);
+}
+
+void SdlFront::achievements()
+{
+  if (!stats_on()) return;
+  for (int i : stats_take_new_achievements())
+    if (toasts_on && !fe.settings.running && i >= 0 && size_t(i) < achievement_table().size()) toasts.push_back(i);   /* (ARCADE ORIGINAL: counted, not shown) */
+  /* the main menu's count and the RECORDS page: up to date while they are open */
+  if (fe.screen() == Frontend::Screen::Main || fe.records_open())
+  {
+    StatsView v = stats_view();
+    if (!(v.stats == fe.records.stats) || v.unlocked != fe.records.unlocked) { fe.records = std::move(v); fe.invalidate(); }
+  }
+  const double now = double(SDL_GetTicksNS()) / 1e9;
+  if (toast_from >= 0)
+  {
+    int ww, wh;
+    win.output_size(ww, wh);
+    if (now - toast_from >= toast_motion::SHOW) { toasts.pop_front(); toast_from = -1; if (toasts.empty()) show_toast(false); }
+    else if (ww != toast_ww || wh != toast_wh) show_toast(true);   /* a new window size: drawn for it, where it was in its movement */
+  }
+  if (toast_from < 0 && !toasts.empty())
+  {
+    toast_from = now;
+    show_toast(true);
+    chime.start(0.3f * std::min(float(fe.settings.volume) / 5.f, 2.f) * float(fe.settings.effects) / 10.f);
+  }
+}
+
 bool SdlFront::menu_draw()
 {
   park();                                          /* (the renderer's overlay) */
@@ -629,6 +679,7 @@ void SdlFront::play(std::vector<int16_t> &samples, bool turbo)
   if (audio && !turbo)
   {
     music.mix(samples, hide_attract ? 0.f : gain, limiter);
+    chime.mix(samples);                            /* a new achievement's */
     SDL_PutAudioStreamData(audio, samples.data(), int(samples.size() * sizeof(int16_t)));
   }
   else if (audio && (music.level() > 0 || (menu && fe.active() && music.ready())))
@@ -986,8 +1037,9 @@ void SdlFront::pause(VideoHost &v, Model2Board &b)
   uint64_t next = SDL_GetPerformanceCounter();
   for (int idle = 0; fe.over_game() && !quit;)
   {
+    achievements();
     const bool changed = menu_draw();
-    if (changed || fresh || ++idle >= 12)          /* and now and then, should the window need it */
+    if (changed || fresh || toast_from >= 0 || ++idle >= 12)   /* and now and then, should the window need it (an achievement's notice moving: always) */
     {
       if (!show(v, b, fresh, SDL_GetPerformanceCounter())) return;
       fresh = false; idle = 0;
@@ -1045,6 +1097,7 @@ void SdlFront::hold(VideoHost &v, Model2Board &b)
   std::vector<int16_t> none;
   while (menu_alone(b))
   {
+    achievements();
     menu_draw();
     if (!show(v, b, false, SDL_GetPerformanceCounter())) return;
     play(none, true);                              /* the tune alone */
@@ -1112,6 +1165,7 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
   if (quit) return;
   watch_attract(b);
   outputs_note();
+  achievements();
   if (menu_alone(b)) { hold(v, b); samples.clear(); t_in = SDL_GetPerformanceCounter(); held = true; if (quit) return; }
   inputs(b);
   if (snap_key)                                    /* F9: the film around this frame, and the window's picture of it */

@@ -24,6 +24,7 @@ namespace vk_spirv
 #include "shadow.frag.h"
 #include "bloom.frag.h"
 #include "measure.frag.h"
+#include "toast.frag.h"
 #include "scene.vert.h"
 #include "scene.frag.h"
 #include "scene_near.frag.h"
@@ -319,7 +320,8 @@ bool VkRenderer::make_pipeline(int kind, VkFormat color_format)
                       : kind == JOIN ? shader(spv_join_frag, sizeof spv_join_frag)
                       : kind == BLOOM ? shader(spv_bloom_frag, sizeof spv_bloom_frag)
                       : kind == MEASURE ? shader(spv_measure_frag, sizeof spv_measure_frag)
-                      : kind == BACKDROP ? shader(spv_backdrop_frag, sizeof spv_backdrop_frag) : shader(spv_overlay_frag, sizeof spv_overlay_frag);
+                      : kind == BACKDROP ? shader(spv_backdrop_frag, sizeof spv_backdrop_frag)
+                      : kind == TOAST ? shader(spv_toast_frag, sizeof spv_toast_frag) : shader(spv_overlay_frag, sizeof spv_overlay_frag);
   if (!vs || !fs) return false;
   VkPipelineShaderStageCreateInfo stages[2]{};
   stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
@@ -354,7 +356,7 @@ bool VkRenderer::make_pipeline(int kind, VkFormat color_format)
   depth_state.depthTestEnable = polygons; depth_state.depthWriteEnable = polygons; depth_state.depthCompareOp = VK_COMPARE_OP_LESS;
   VkPipelineColorBlendAttachmentState blend{};
   blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-  if (kind == OVERLAY || kind == SIGHT)            /* colours already multiplied by their alpha */
+  if (kind == OVERLAY || kind == SIGHT || kind == TOAST)   /* colours already multiplied by their alpha */
   {
     blend.blendEnable = VK_TRUE; blend.colorBlendOp = blend.alphaBlendOp = VK_BLEND_OP_ADD;
     blend.srcColorBlendFactor = blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -624,7 +626,7 @@ bool VkRenderer::make_resources()
   for (Image &im : bloom_image) if (!make_image(im, 1, 1, GLOW_FORMAT, to_draw)) return false;
   if (!make_layout(13, passes[POLYGONS]) || !make_layout(13, passes[JOIN]) || !make_layout(1, passes[OVERLAY]) ||
       !make_layout(2, passes[BACKDROP]) || !make_layout(4, passes[BLOOM]) || !make_layout(3, passes[MEASURE]) ||
-      !make_layout(1, passes[SIGHT]) || !make_scene_layout()) return false;
+      !make_layout(1, passes[SIGHT]) || !make_layout(1, passes[TOAST]) || !make_scene_layout()) return false;
   {
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     ai.descriptorPool = descriptors; ai.descriptorSetCount = 1; ai.pSetLayouts = &passes[SIGHT].set_layout;
@@ -737,6 +739,25 @@ bool VkRenderer::set_sight(int player, const uint32_t *px, int w, int h)
   memcpy(sight_staging[player].data, px, size_t(w) * h * 4);
   sight_new[player] = true;
   return sight_ok[player] = true;
+}
+
+bool VkRenderer::set_toast(const uint32_t *px, const toast_motion::Box &box, double from)
+{
+  toast_ok = false;
+  if (!px || box.w <= 0 || box.h <= 0 || !device) return true;
+  if (toast_image.w != box.w || toast_image.h != box.h)
+  {
+    vkDeviceWaitIdle(device);
+    free_image(toast_image); free_buffer(toast_staging);
+    if (!make_image(toast_image, box.w, box.h, COLOR_FORMAT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+        !make_buffer(toast_staging, VkDeviceSize(box.w) * box.h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) return false;
+    bind_image(passes[TOAST].set, 0, toast_image, nearest);
+  }
+  else wait_gpu();                                 /* (the staging buffer may still be read) */
+  memcpy(toast_staging.data, px, size_t(box.w) * box.h * 4);
+  toast_box = box; toast_from = from;
+  toast_new = true;
+  return toast_ok = true;
 }
 
 bool VkRenderer::set_hud(const hud_pack::Pack &pack)
@@ -903,7 +924,7 @@ bool VkRenderer::make_swapchain()
   }
   if (join_format != swap_format)
   {
-    for (int kind : {JOIN, OVERLAY, BACKDROP, SIGHT})
+    for (int kind : {JOIN, OVERLAY, BACKDROP, SIGHT, TOAST})
       if (!make_pipeline(kind, swap_format)) return false;
     join_format = swap_format;
   }
@@ -1580,6 +1601,7 @@ bool VkRenderer::finish(int x, int y, int w, int h, const std::string *shot)
   const bool backdrop = backdrop_mode >= 0 && backdrop_image.view && passes[BACKDROP].pipeline;
   for (int p = 0; p < 2; p++)
     if (sight_ok[p] && sight_new[p]) { upload(sight_image[p], 0, sight_staging[p].buffer); sight_new[p] = false; }
+  if (toast_ok && toast_new) { upload(toast_image, 0, toast_staging.buffer); toast_new = false; }
   if (backdrop_image.view && backdrop_new)
   {
     upload(backdrop_image, 0, backdrop_staging.buffer);
@@ -1636,6 +1658,25 @@ bool VkRenderer::finish(int x, int y, int w, int h, const std::string *shot)
     use(OVERLAY);
     vkCmdDraw(cmd, 3, 1, 0, 0);
   }
+  if (toast_ok && passes[TOAST].pipeline)          /* the achievement notice, over everything */
+  {
+    const toast_motion::State st = toast_motion::at(double(SDL_GetTicksNS()) / 1e9 - toast_from);
+    const toast_motion::Box &b = toast_box;
+    const int tx = b.rest_x + int(std::lround(st.off * float(b.slide))), ty = b.rest_y;
+    const int x0 = std::max(tx, 0), y0 = std::max(ty, 0);
+    const int x1 = std::min(tx + b.w, int(extent.width)), y1 = std::min(ty + b.h, int(extent.height));
+    if (!st.done && st.alpha > 0.f && x1 > x0 && y1 > y0)
+    {
+      const VkViewport vp{float(tx), float(ty), float(b.w), float(b.h), 0.f, 1.f};
+      const VkRect2D sc{{x0, y0}, {uint32_t(x1 - x0), uint32_t(y1 - y0)}};
+      vkCmdSetViewport(cmd, 0, 1, &vp);
+      vkCmdSetScissor(cmd, 0, 1, &sc);
+      const float push[10] = {float(b.px0), float(b.py0), float(b.px1), float(b.py1), st.alpha, st.flash, st.shine, float(b.bar),
+                              float(b.w), float(b.h)};
+      use(TOAST, push, sizeof push);
+      vkCmdDraw(cmd, 3, 1, 0, 0);
+    }
+  }
   vkCmdEndRendering(cmd);
   const bool copy = shot && swap_readable && need_readback(VkDeviceSize(extent.width) * extent.height * 4);
   if (shot && !copy) printf("vulkan: this window's picture cannot be read back\n");
@@ -1673,10 +1714,10 @@ void VkRenderer::stop()
   {
     vkDeviceWaitIdle(device);
     free_swapchain();
-    for (Image *im : {&sheet[0], &sheet[1], &luma_image, &color_image, &back_image, &front_image, &target, &depth, &target_ms, &overlay_image, &backdrop_image, &backdrop_small, &sight_image[0], &sight_image[1],
+    for (Image *im : {&sheet[0], &sheet[1], &luma_image, &color_image, &back_image, &front_image, &target, &depth, &target_ms, &overlay_image, &backdrop_image, &backdrop_small, &sight_image[0], &sight_image[1], &toast_image,
                       &hud_pens_image, &hud_rest_image, &hud_table_image, &ref_image, &palette_image, &shadow_map, &near_depth, &exact_depth, &exact_group,
                       &exposure[0], &exposure[1], &glow, &glow_ms, &bloom_image[0], &bloom_image[1], &bloom_image[2]}) free_image(*im);
-    for (Buffer *b : {&staging, &vertex_buffer, &readback, &overlay_staging, &backdrop_staging, &sight_staging[0], &sight_staging[1]}) free_buffer(*b);
+    for (Buffer *b : {&staging, &vertex_buffer, &readback, &overlay_staging, &backdrop_staging, &sight_staging[0], &sight_staging[1], &toast_staging}) free_buffer(*b);
     for (Buffer &b : scene_buffer) free_buffer(b);
     for (VkPipeline &made : scene_pipeline) { if (made) vkDestroyPipeline(device, made, nullptr); made = VK_NULL_HANDLE; }
     if (scene_layout) vkDestroyPipelineLayout(device, scene_layout, nullptr);

@@ -22,6 +22,7 @@
 #include "model2_video.h"
 #include "wide_hud.h"
 #include "hud_pack.h"
+#include "../ui/toast_motion.h"
 
 struct VkRenderer
 {
@@ -73,8 +74,8 @@ struct VkRenderer
   /* the passes: the 3D picture (with depth), the join of the layers, the menu blended over
    * them and the main menu's moving background, BLOOM's reducing and blurring and HDR
    * LIGHTING's measure of the exposure, and the players' own crosshair pictures; each with its
-   * images and its pipeline */
-  enum { POLYGONS, JOIN, OVERLAY, BACKDROP, BLOOM, MEASURE, SIGHT, PASSES };
+   * images and its pipeline; and the achievement notice over everything */
+  enum { POLYGONS, JOIN, OVERLAY, BACKDROP, BLOOM, MEASURE, SIGHT, TOAST, PASSES };
   struct Pass
   {
     VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
@@ -203,6 +204,14 @@ struct VkRenderer
   Buffer sight_staging[2];
   bool sight_new[2] = {}, sight_ok[2] = {};
   VkDescriptorSet sight_set2 = VK_NULL_HANDLE;
+  /* the achievement notice (ui/toast_motion.h): its picture, premultiplied, and where it goes;
+   * placed, faded and lit at each picture from the time since toast_from (SDL_GetTicksNS
+   * seconds), over the game and the menu */
+  Image toast_image;
+  Buffer toast_staging;
+  bool toast_new = false, toast_ok = false;
+  toast_motion::Box toast_box;
+  double toast_from = 0;
   /* the main menu's moving background (shaders/backdrop.frag), in place of the game: the picture
    * and a small blurred copy of it (behind the options) */
   Image backdrop_image, backdrop_small;
@@ -355,6 +364,10 @@ struct VkRenderer
   /* Player 0 or 1's own crosshair picture (0xAARRGGBB premultiplied, the size it is shown at);
    * nullptr: none (that player's sight stays drawn in the HUD). Only when it changed */
   bool set_sight(int player, const uint32_t *px, int w, int h);
+
+  /* The achievement notice's picture (0xAARRGGBB premultiplied, box.w x box.h) from the time
+   * `from` on (SDL_GetTicksNS in seconds); nullptr: none. Only when it changed */
+  bool set_toast(const uint32_t *px, const toast_motion::Box &box, double from);
 
   /* HD HUD: the pack's pictures on the GPU, once (the game's frames wait meanwhile). False when
    * they do not fit; the HUD then stays the board's */

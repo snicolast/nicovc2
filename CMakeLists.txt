@@ -125,7 +125,7 @@ else()
     set(GLSLANG_TARGET glslang-standalone)
 endif()
 set(SHADER_HEADERS)
-foreach(name poly.vert poly.frag shadow.vert shadow.frag join.vert join.frag overlay.frag backdrop.frag bloom.frag measure.frag)
+foreach(name poly.vert poly.frag shadow.vert shadow.frag join.vert join.frag overlay.frag backdrop.frag bloom.frag measure.frag toast.frag)
     string(REPLACE "." "_" var ${name})
     set(out ${SHADER_OUT}/${name}.h)
     add_custom_command(OUTPUT ${out}
@@ -244,7 +244,23 @@ endif()
 # Warnings for our own code. The ports of MAME (model2_video.cpp, mb86233.cpp, scsp*.cpp, the
 # i960 interpreter) keep the code as upstream has it, warnings included
 # The machine as both programs run it (machine.h), and the game's window around it
-set(VC2_MACHINE_SOURCES src/runtime/machine.cpp src/runtime/game_outputs.cpp src/audio/sound_host.cpp src/video/video_host.cpp src/video/snapshot.cpp src/video/wide_scan.cpp)
+# RECORDS: the totals and achievements (stats.h), their files written by the disk writer
+set(VC2_STATS_SOURCES src/runtime/stats.cpp src/runtime/achievements_csv.cpp src/runtime/disk_writer.cpp)
+set(VC2_MACHINE_SOURCES src/runtime/machine.cpp src/runtime/game_outputs.cpp src/audio/sound_host.cpp src/video/video_host.cpp src/video/snapshot.cpp src/video/wide_scan.cpp
+    ${VC2_STATS_SOURCES})
+# The achievement icons (res/achievements/*.png) built into the program as byte
+# arrays (achievement_icons.h): the game writes them next to
+# achievements/achievements.csv (src/runtime/achievements_csv.cpp), as Lost World does
+set(ICONS_DIR ${CMAKE_CURRENT_BINARY_DIR}/achievement_icons)
+set(icons_h "")
+foreach(icon unlocked locked)
+    set(png ${CMAKE_CURRENT_SOURCE_DIR}/res/achievements/${icon}.png)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${png})
+    file(READ ${png} hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
+    string(APPEND icons_h "static const unsigned char ICON_${icon}[] = {${hex}};\n")
+endforeach()
+file(CONFIGURE OUTPUT ${ICONS_DIR}/achievement_icons.h CONTENT "${icons_h}")
 set(VC2_WINDOW_SOURCES
     src/runtime/sdl_front.cpp src/runtime/game_window.cpp src/runtime/gun_inputs.cpp src/runtime/bindings.cpp src/runtime/player_slots.cpp
     src/runtime/frame_pacer.cpp src/runtime/gpu_check.cpp src/runtime/raw_mice.cpp src/runtime/crosshairs.cpp src/video/vk_renderer.cpp)
@@ -261,6 +277,7 @@ set(VC2_OWN_SOURCES
     src/ui/frontend.cpp src/ui/splash_video.cpp src/ui/menu_music.cpp
     tests/menu_shots.cpp tests/sound_jukebox.cpp tests/eeprom_test.cpp tests/player_slots_test.cpp tests/i960_ref/harness.cpp
     tests/settings_test.cpp tests/bindings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp tests/scene_test.cpp tests/motion_test.cpp
+    tests/stats_test.cpp tests/achievements_csv_test.cpp
     tests/no_rom/i960_gen.cpp tests/no_rom/tgp_gen.cpp)
 if(NOT MSVC)
     set_source_files_properties(${VC2_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wshadow;-Wno-missing-field-initializers")
@@ -272,7 +289,7 @@ add_executable(VirtuaCop2 WIN32 src/runtime/main_game.cpp ${VC2_MACHINE_SOURCES}
 add_dependencies(VirtuaCop2 shaders)
 target_compile_definitions(VirtuaCop2 PRIVATE VK_NO_PROTOTYPES)
 target_include_directories(VirtuaCop2 PRIVATE $<TARGET_PROPERTY:machine,INTERFACE_INCLUDE_DIRECTORIES>
-    src/ui third_party/stb third_party/minimp3 third_party/volk third_party/vulkan-headers/include ${SHADER_OUT})
+    src/ui third_party/stb third_party/minimp3 third_party/volk third_party/vulkan-headers/include ${SHADER_OUT} ${ICONS_DIR})
 # volk loads the system's Vulkan library when the game starts: no SDK to link
 target_link_libraries(VirtuaCop2 PRIVATE SDL3::SDL3-static Threads::Threads ${CMAKE_DL_LIBS})
 # The logo's video at launch, played by Windows' media engine (src/ui/splash_video.cpp);
@@ -310,6 +327,7 @@ if(VC2_TESTS)
     add_executable(vcop2_headless src/runtime/main_headless.cpp ${VC2_MACHINE_SOURCES} $<TARGET_OBJECTS:machine> $<TARGET_OBJECTS:sound>)
     target_include_directories(vcop2_headless PRIVATE $<TARGET_PROPERTY:machine,INTERFACE_INCLUDE_DIRECTORIES>)
     target_link_libraries(vcop2_headless PRIVATE Threads::Threads)
+    target_include_directories(vcop2_headless PRIVATE ${ICONS_DIR})
     if(WIN32)
         target_link_libraries(vcop2_headless PRIVATE ws2_32)   # GUN OUTPUTS' server (--outputs-port)
     endif()
@@ -327,13 +345,24 @@ if(VC2_TESTS)
 
     # the PC menu's pages drawn to files, to look at them without a window:
     #   menu_shots third_party/fonts res OUT_DIR [WIDTH HEIGHT]
-    add_executable(menu_shots tests/menu_shots.cpp src/ui/frontend.cpp src/ui/splash_video.cpp src/runtime/bindings.cpp)
-    target_include_directories(menu_shots PRIVATE src/ui third_party/stb)
-    target_link_libraries(menu_shots PRIVATE SDL3::SDL3-static)
+    add_executable(menu_shots tests/menu_shots.cpp src/ui/frontend.cpp src/ui/splash_video.cpp src/runtime/bindings.cpp ${VC2_STATS_SOURCES})
+    target_include_directories(menu_shots PRIVATE src/ui third_party/stb ${ICONS_DIR})
+    target_link_libraries(menu_shots PRIVATE SDL3::SDL3-static Threads::Threads)
 
     # the game's tunes one by one, from the sound board alone (tests/sound_jukebox.cpp)
     add_executable(sound_jukebox tests/sound_jukebox.cpp $<TARGET_OBJECTS:sound>)
     target_include_directories(sound_jukebox PRIVATE src/audio ${MUSASHI_DIR} ${MUSASHI_GEN})
+
+    # RECORDS (src/runtime/stats.cpp): stages, continues, routes and the achievements from made-up game frames
+    add_executable(stats_test tests/stats_test.cpp ${VC2_STATS_SOURCES})
+    target_include_directories(stats_test PRIVATE src/runtime ${ICONS_DIR})
+    target_link_libraries(stats_test PRIVATE Threads::Threads)
+    add_test(NAME stats COMMAND stats_test)
+    # achievements/achievements.csv for PlayniteAchievements (src/runtime/achievements_csv.cpp, Lost World's)
+    add_executable(achievements_csv_test tests/achievements_csv_test.cpp src/runtime/achievements_csv.cpp src/runtime/disk_writer.cpp)
+    target_include_directories(achievements_csv_test PRIVATE src/runtime ${ICONS_DIR})
+    target_link_libraries(achievements_csv_test PRIVATE Threads::Threads)
+    add_test(NAME achievements_csv COMMAND achievements_csv_test WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
     add_executable(eeprom_test tests/eeprom_test.cpp)
     target_include_directories(eeprom_test PRIVATE src/runtime)
@@ -351,8 +380,9 @@ if(VC2_TESTS)
     add_test(NAME bindings COMMAND bindings_test)
 
     # settings.ini written and read back (FrontendSettings, src/ui/frontend.cpp)
-    add_executable(settings_test tests/settings_test.cpp src/ui/frontend.cpp src/ui/splash_video.cpp)
-    target_include_directories(settings_test PRIVATE src/ui third_party/stb)
+    add_executable(settings_test tests/settings_test.cpp src/ui/frontend.cpp src/ui/splash_video.cpp ${VC2_STATS_SOURCES})
+    target_include_directories(settings_test PRIVATE src/ui third_party/stb ${ICONS_DIR})
+    target_link_libraries(settings_test PRIVATE Threads::Threads)
     add_test(NAME settings COMMAND settings_test)
     # a screen position into the gun board's values, wide sides and reload (Model2Board::aim)
     add_executable(gun_aim_test tests/gun_aim_test.cpp src/runtime/model2_board.cpp src/runtime/model2_tgp.cpp src/runtime/mb86233.cpp)

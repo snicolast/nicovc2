@@ -18,6 +18,9 @@ struct GameWindow
   SDL_Renderer *renderer = nullptr;         /* (CPU path) */
   SDL_Texture *texture = nullptr;           /* (CPU path) the board's picture */
   SDL_Texture *overlay_texture = nullptr;   /* (CPU path) the menu */
+  SDL_Texture *toast_texture = nullptr;     /* (CPU path) the achievement notice (toast_motion.h), placed and faded at each picture */
+  toast_motion::Box toast_box;
+  double toast_from = 0;
   SDL_Texture *backdrop_texture = nullptr;  /* (CPU path) the main menu's background, still */
   SDL_Texture *backdrop_small = nullptr;    /* (CPU path) ... an eighth of its size, for behind OPTIONS */
   int overlay_w = 0, overlay_h = 0;
@@ -52,6 +55,8 @@ struct GameWindow
   void keep_composited();
   /* (CPU path) the menu's picture, w x h, premultiplied by its alpha; false without it */
   bool set_overlay_cpu(const std::vector<uint32_t> &px, int w, int h);
+  /* the achievement notice's picture from the time `from` on (SDL_GetTicksNS seconds); empty: none */
+  void set_toast_cpu(const std::vector<uint32_t> &px, const toast_motion::Box &box, double from);
   /* (CPU path) the main menu's background (backdrop.frag's picture, without its movement) */
   bool set_backdrop_cpu(const std::vector<uint32_t> &px, int w, int h);
   /* (CPU path) the board's picture (if show_game) or the main menu's background (backdrop 0, or 1
