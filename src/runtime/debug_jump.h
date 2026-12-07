@@ -44,6 +44,8 @@ int waves(int stage, int area);
 void start(const Point &p, bool credits, bool invincible);
 /* on its way: from start() until the wave comes out, or until it gives up */
 bool busy();
+/* on its way or INVINCIBLE: this game is not the player's own (RECORDS does not count it) */
+bool on();
 /* tests (vcop2_headless --wave-time N): on the way, each wave is played: N frames after it began,
  * its enemies are hit as by shots until it ends: the camera turns to them as in a game */
 extern int wave_time;

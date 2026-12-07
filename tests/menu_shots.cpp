@@ -18,6 +18,10 @@
 static int g_w = 1920, g_h = 1080;
 static std::string g_out;
 
+// an achievement's notice over the shot, in its place (toast_motion.h; empty: none)
+static std::vector<uint32_t> g_toast;
+static toast_motion::Box g_toast_box;
+
 static void shot(Frontend& fe, const char* name) {
     // the entries slide and glide into place: let them finish
     std::vector<uint32_t> over;
@@ -27,6 +31,20 @@ static void shot(Frontend& fe, const char* name) {
     }
     fe.invalidate();
     fe.draw(g_w, g_h, over);
+    if (over.size() != size_t(g_w) * g_h) over.assign(size_t(g_w) * g_h, 0);   // (no menu: only the notice)
+    const toast_motion::Box& tb = g_toast_box;
+    if (!g_toast.empty())   // premultiplied over premultiplied
+        for (int y = 0; y < tb.h; y++)
+            for (int x = 0; x < tb.w; x++) {
+                const int ox = tb.rest_x + x, oy = tb.rest_y + y;
+                if (ox < 0 || oy < 0 || ox >= g_w || oy >= g_h) continue;
+                const uint32_t t = g_toast[size_t(y) * tb.w + x], a = t >> 24;
+                uint32_t& d = over[size_t(oy) * g_w + ox];
+                uint32_t r = 0;
+                for (int c = 0; c < 32; c += 8)
+                    r |= std::min(255u, ((t >> c) & 255) + ((d >> c) & 255) * (255 - a) / 255) << c;
+                d = r;
+            }
     std::vector<uint8_t> rgb(size_t(g_w) * g_h * 3);
     static const bool dark = getenv("MENU_SHOTS_DARK") != nullptr;   // a plain dark backdrop instead
     for (int y = 0; y < g_h; y++)
@@ -249,6 +267,47 @@ int main(int argc, char** argv) {
     fe.open(Frontend::Screen::Pause);
     shot(fe, "pause_arcade");
     fe.settings.running = 0;
+    {   // RECORDS: a whole game played once (as the autofire test run's), some achievements unlocked
+        StatsView v;
+        Stats& st = v.stats;
+        st.games = 3, st.games_finished = 1, st.play_frames = 57.52 * 60 * 52, st.continues = 2;
+        st.shots = 4210, st.hits = 2950, st.kills = 1840, st.civilians = 9, st.justice = 140, st.three_point = 96, st.lives_lost = 11;
+        st.stage[0] = {2, 812, 43961}, st.stage[1] = {1, 744, 49053}, st.stage[2] = {1, 702, 37586}, st.stage[3] = {1, -1, 11736};
+        st.best_score = 382361, st.one_credit_finishes = 0;
+        v.unlocked.assign(achievement_table().size(), 0);
+        const int64_t day = 1796688000;   // 8 Dec 2026
+        for (size_t i = 0; i < v.unlocked.size(); i++) {
+            const std::string k = achievement_table()[i].key;
+            if (k == "first_takedown" || k == "beat_cop" || k == "supercop" || k == "justice_shot" || k == "peacekeeper" || k == "triple_tap" ||
+                k == "file1" || k == "file2" || k == "file3" || k == "finish" || k == "sharpshooter" || k == "high_score" || k == "top_cop")
+                v.unlocked[i] = day + int64_t(i) * 600;
+        }
+        fe.records = v;
+        fe.open(Frontend::Screen::Main);
+        shot(fe, "main_records_chip");   // ACHIEVEMENTS n/N at the top left
+        fe.key(MenuKey::Down);
+        fe.key(MenuKey::Down);
+        shot(fe, "main_records");
+        fe.key(MenuKey::Enter);
+        shot(fe, "records");
+        for (int k = 0; k < 13; k++) fe.key(MenuKey::Down);
+        shot(fe, "records_locked");      // the first locked one, its progress
+        fe.key(MenuKey::TabNext);
+        shot(fe, "records_stats");
+        for (int k = 0; k < 11; k++) fe.key(MenuKey::Down);
+        shot(fe, "records_stats_stage"); // BEST STAGES: FILE 1
+        fe.key(MenuKey::Back);
+        // the notice of a new one, in its corner, over the main menu and over the game alone
+        const AchievementInfo& a = achievement_table()[0];
+        g_toast_box = fe.draw_toast(a.name, a.text, g_w, g_h, g_toast);
+        shot(fe, "toast_menu");
+        const AchievementInfo& b = achievement_table()[11];
+        g_toast_box = fe.draw_toast(b.name, b.text, g_w, g_h, g_toast);
+        fe.close();
+        shot(fe, "toast_game");
+        g_toast.clear();
+        fe.records = StatsView{};
+    }
     fe.show_debug = true;   // DEBUG: the waves of each FILE's areas, as the program has them
     const int waves[3][3] = {{12, 18, 27}, {17, 18, 10}, {33, 13, 20}};
     for (int f = 0; f < 3; f++) for (int a = 0; a < 3; a++) fe.debug_waves[f][a] = waves[f][a];

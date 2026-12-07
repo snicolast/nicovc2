@@ -12,6 +12,7 @@
 #include "debug_jump.h"
 #include "game_outputs.h"
 #include "game_state.h"
+#include "stats.h"
 #include "../common/files.h"
 #include "../common/screen.h"
 #include <cmath>
@@ -274,6 +275,32 @@ static void gun_outputs_frame(const Model2Board &b)
   o.frame(g, b.frames);
 }
 
+/* RECORDS: what the results screens count, player 1's, for stats.h (only once stats_init ran) */
+static void stats_frame()
+{
+  if (!stats_on()) return;
+  using namespace vc2;
+  static_assert(STAT_STATE_CLEAR == int(STAGE_CLEAR));
+  StatsInput in;
+  in.state = int(state());
+  in.stage = int(mem_read(STAGE, 4));
+  for (int p = 0; p < 2; p++) in.status[p] = status(p);
+  in.lives = lives(0);
+  in.game_kills = count(GANGSTERS, OF_GAME, 0);
+  in.game_shots = count(SHOTS, OF_GAME, 0);
+  in.game_hits = count(HITS, OF_GAME, 0);
+  in.game_civilians = count(CIVILIANS, OF_GAME, 0);
+  in.justice = int(mem_read(JUSTICE[0], 4));
+  in.three_point = int(mem_read(THREE_POINT[0], 4));
+  in.score = int(mem_read(SCORE[0], 4));
+  in.stage_shots = count(SHOTS, OF_STAGE, 0);
+  in.stage_hits = count(HITS, OF_STAGE, 0);
+  in.stage_civilians = count(CIVILIANS, OF_STAGE, 0);
+  in.route = int(mem_read(ROUTE, 4));
+  in.debug = debug_jump::on();
+  stats_tick(in);
+}
+
 static void on_frame(VideoHost &v, Model2Board &b)
 {
   Machine &m = *g_machine;
@@ -282,6 +309,7 @@ static void on_frame(VideoHost &v, Model2Board &b)
   if (snap_at && b.frames == snap_at && !m.replay) v.snap(b);
   if (m.hud_dir && !m.host) v.compose(false);     /* --dump-hud without a window: the planes of every frame */
   if (!m.replay) gun_outputs_frame(b);            /* GUN OUTPUTS: the recoil and the rest for the guns' programs */
+  if (!m.replay) stats_frame();                   /* RECORDS: the achievements */
   if (m.world_path && vc2::in_stage())             /* --world-path: stage, route, stretch, the camera's eye, the frame */
     fprintf(m.world_path, "%u %u %u %.3f %.3f %.3f %llu %08x\n", mem_read(0x502010, 4), mem_read(0x5060ec, 4), mem_read(0x50a06c, 4),
             as_f(mem_read(0x506054, 4)), as_f(mem_read(0x506058, 4)), as_f(mem_read(0x50605c, 4)), (unsigned long long)b.frames,
@@ -322,6 +350,8 @@ bool Machine::start(std::string &error)
   if (!getenv("TGP_INTERPRETER")) { bus_board().wiring.tgp_native = &tgp_native; bus_board().connect(); }   /* the harness keeps the interpreter */
   const std::string datadir = files::dir_of(image);
   nvram.load();
+  /* tests: VC2_STATS_TEST=FOLDER/ counts RECORDS without the menu, its save/ in that folder */
+  if (const char *dir = getenv("VC2_STATS_TEST"); dir && !replay) stats_init(dir);
   const bool with_sound = wav != nullptr || host;
   if (getenv("M68K_INTERPRETER")) sound.sound.use_native = false;
   if (host) sound.split = true;                  /* MUSIC and EFFECTS in the menu */
@@ -430,6 +460,7 @@ void Machine::run()
   bus_board().report();
   nvram.save();
   nvram.stop();
+  stats_save();                                    /* RECORDS' files out (and every file the disk writer still holds) */
   if (has_video) video.report();
   if (hud_dir) hud_dumper.write(hud_dir);
   sound.catch_up(bus_board());

@@ -36,6 +36,7 @@
 #include <SDL3/SDL.h>
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <cstdint>
 #include <map>
 #include <mutex>
@@ -53,6 +54,7 @@
 #include "../video/hud_pack.h"
 #include "../ui/frontend.h"
 #include "../ui/menu_music.h"
+#include "../ui/achievement_chime.h"
 
 struct VideoHost;
 
@@ -168,6 +170,18 @@ struct SdlFront
   static constexpr float MENU_MUSIC_MATCH = 380.f / 3560.f;
   float gain = 4.f, music_gain = 1.f, fx_gain = 1.f;
   SDL_AudioStream *audio = nullptr;       /* 44.1 kHz stereo; SDL converts to what the sound card takes */
+  /* RECORDS (stats.h): the achievements unlocked, one notice after the other (toast_motion.h),
+   * over the game and the menus, with their chime; PC EDITION only (ARCADE ORIGINAL counts them
+   * all the same). toast_from: when the one on screen appeared (SDL_GetTicksNS seconds, -1 none),
+   * drawn for a window toast_ww x toast_wh */
+  std::deque<int> toasts;
+  bool toasts_on = false;                 /* the menu's fonts are there to draw them */
+  double toast_from = -1;
+  int toast_ww = 0, toast_wh = 0;
+  std::vector<uint32_t> toast_px;
+  AchievementChime chime;
+  void achievements();                    /* the game's thread, every frame and in the menu's loops */
+  void show_toast(bool on);               /* the front notice into the renderer, or none */
   /* MOTION SMOOTH: the 3D drawn again between the game's frames, `interp_t` of the way from the
    * previous list to the newest (which came at `list_at`); drawn_t: where the last 3D picture was */
   bool interp_on = false;
