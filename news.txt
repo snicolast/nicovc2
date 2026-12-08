@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[23] 2026-12-08
+- Faster boot: the game keeps its compiled shaders, so launches after the first should start much quicker. A spinner shows while they are compiled.
+
 [22] 2026-12-08
 - Achievements! 22 to unlock, with their stats in the new RECORDS page of the main menu
 
