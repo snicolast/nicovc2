@@ -263,7 +263,8 @@ endforeach()
 file(CONFIGURE OUTPUT ${ICONS_DIR}/achievement_icons.h CONTENT "${icons_h}")
 set(VC2_WINDOW_SOURCES
     src/runtime/sdl_front.cpp src/runtime/game_window.cpp src/runtime/gun_inputs.cpp src/runtime/bindings.cpp src/runtime/player_slots.cpp
-    src/runtime/frame_pacer.cpp src/runtime/gpu_check.cpp src/runtime/raw_mice.cpp src/runtime/crosshairs.cpp src/video/vk_renderer.cpp)
+    src/runtime/frame_pacer.cpp src/runtime/gpu_check.cpp src/runtime/raw_mice.cpp src/runtime/crosshairs.cpp src/video/vk_renderer.cpp
+    src/video/wait_picture.cpp)
 
 # WORLD MAP (src/world/world.h): no game in it, for the engine to take over
 set(VC2_WORLD_SOURCES src/world/world.cpp src/world/view.cpp src/world/m2_model.cpp src/world/weld.cpp)

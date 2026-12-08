@@ -125,6 +125,7 @@ void GameWindow::apply_display(const FrontendSettings &s)
   }
   SDL_SyncWindow(window);
   keep_composited();
+  if (use_gpu) vk.show_wait_again();               /* (still start-up's picture in the window: again, at its new size) */
 }
 
 void GameWindow::keep_composited()
