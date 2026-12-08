@@ -20,12 +20,24 @@ bool GameWindow::open(int scale, bool want_gpu, int aspect)
   {
     /* --aspect wider than 4:3 opens a window of that shape, for the tests */
     const int width = aspect >= 0 && aspect < FrontendSettings::AspectId::R4_3 ? int(float(H * scale) * FrontendSettings::ASPECTS[aspect].widest) : H * scale * 4 / 3;
-    window = SDL_CreateWindow("Virtua Cop 2", width, H * scale, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
+    /* Created hidden, put in the saved MODE and RESOLUTION and then shown (as Sega Rally 2 and Nico
+     * Engine open theirs): the window opens as it stays, with start-up's wait picture in it
+     * (VkRenderer::show_wait), not small and then full screen once the menu is ready */
+    window = SDL_CreateWindow("Virtua Cop 2", width, H * scale, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN | (open_in_mode ? SDL_WINDOW_HIDDEN : 0));
     if (!window) printf("vulkan: %s\n", SDL_GetError());
+    if (window && open_in_mode)
+    {
+      const FrontendSettings &s = *settings;
+      if (s.display_mode != FrontendSettings::Mode::WINDOW || s.res_w > 0) apply_display(s), opened_in_mode = true;
+      SDL_ShowWindow(window);
+      SDL_SyncWindow(window);
+      keep_composited(true);
+    }
     use_gpu = window && vk.start(window);
     if (!use_gpu)
     {
       printf("no Vulkan 1.3: drawing with the CPU\n");
+      opened_in_mode = false;                      /* (the CPU's window: put in its MODE as before, by the owner) */
       vk.stop();
       if (window) SDL_DestroyWindow(window);
       window = nullptr;
@@ -125,9 +137,10 @@ void GameWindow::apply_display(const FrontendSettings &s)
   }
   SDL_SyncWindow(window);
   keep_composited();
+  if (use_gpu) vk.show_wait_again();               /* (still start-up's picture in the window: again, at its new size) */
 }
 
-void GameWindow::keep_composited()
+void GameWindow::keep_composited(bool vulkan)
 {
 #ifdef _WIN32
   /* SDL's full screen window is a popup (WS_POPUP) over the whole monitor. Drawn with Vulkan, the
@@ -136,7 +149,7 @@ void GameWindow::keep_composited()
    * seen (SDL issues 12791 and 14391). The same window without WS_POPUP, as Lost World's and
    * Star Wars Trilogy's are, stays with the compositor. SDL sets the style again whenever it
    * puts the window in full screen (back from Alt+Tab too): see SdlFront::events() */
-  if (!use_gpu || !window || !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)) return;
+  if (!(use_gpu || vulkan) || !window || !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)) return;
   if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) return;
   HWND hwnd = HWND(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
   if (!hwnd) return;
@@ -149,6 +162,8 @@ void GameWindow::keep_composited()
   const RECT &m = mi.rcMonitor;
   SetWindowPos(hwnd, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
   printf("window: full screen without WS_POPUP (the compositor keeps the windows on top)\n");
+#else
+  (void)vulkan;
 #endif
 }
 

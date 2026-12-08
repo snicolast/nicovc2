@@ -29,6 +29,8 @@ struct GameWindow
   bool cabinet_only = false;                /* the cabinet's 4:3 picture whatever ASPECT says (--gpu-check) */
   const FrontendSettings *settings = nullptr;   /* ASPECT */
   int default_w = 0, default_h = 0;         /* the window when no RESOLUTION is chosen */
+  bool open_in_mode = false;                /* open(): the Vulkan window in the saved MODE and RESOLUTION before it is shown (the menu's settings) */
+  bool opened_in_mode = false;              /* ... it was, so the owner need not apply them again */
 
   /* `scale` times the board's height; want_gpu false keeps the CPU rasterizer; aspect >= 0
    * (--aspect wider than 4:3) opens a window of that shape, for the tests */
@@ -52,7 +54,7 @@ struct GameWindow
   /* (Windows, Vulkan) full screen as a plain window, not a popup, so the graphics driver does not
    * take the monitor for itself and windows on top (the Sinden border) are seen; again after SDL
    * puts the window in full screen by itself (back from Alt+Tab) */
-  void keep_composited();
+  void keep_composited(bool vulkan = false);   /* (vulkan: the window is for Vulkan, before use_gpu is known) */
   /* (CPU path) the menu's picture, w x h, premultiplied by its alpha; false without it */
   bool set_overlay_cpu(const std::vector<uint32_t> &px, int w, int h);
   /* the achievement notice's picture from the time `from` on (SDL_GetTicksNS seconds); empty: none */
