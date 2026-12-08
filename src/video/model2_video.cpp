@@ -2133,12 +2133,16 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 	/* SUN: the world's light (the game's, the same in every stage) replaced by the sun's */
 	float (&ambient)[32] = m_game_ambient;
 	const bool sun = m_sun_ready && (world || m_flash_on);
+	/* the window's lens, to take the corners back into the camera's space: SUN shadows, and REAL
+	 * DEPTH's what lies flat and which way a face looks, so with SUN off too (kept only under the
+	 * sun's light, every face of ARCADE ORIGINAL looked at the camera: its floors and ceilings
+	 * stood, and a jewellery's ceiling hid the lamps set into it in FILE 1) */
+	if (geo.focus.x != 0.f && geo.focus.y != 0.f) m_sun_focus[m_raster->cur_window & 0xff][0] = geo.focus.x, m_sun_focus[m_raster->cur_window & 0xff][1] = geo.focus.y;
 	if (sun)
 	{
 		geo.light = m_sun_light;
 		m_sun_shading = true;
 		m_scene_more[scene_at].casts = true;   /* SCENE DRAWN */
-		if (geo.focus.x != 0.f && geo.focus.y != 0.f) m_sun_focus[m_raster->cur_window & 0xff][0] = geo.focus.x, m_sun_focus[m_raster->cur_window & 0xff][1] = geo.focus.y;
 		for (int i = 0; i < 32; i++)   /* the ambient of the lit ones: the unlit (diffuse 0) shine as they are */
 			{
 				ambient[i] = geo.texture_parameters[i].ambient;
