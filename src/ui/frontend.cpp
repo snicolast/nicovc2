@@ -194,7 +194,7 @@ void FrontendSettings::load(const char* path) {
         else if (k == "gun_p1") gun_p1 = v;
         else if (k == "gun_p2") gun_p2 = v;
         else if (k == "debug_menu") debug_menu = on;
-        else if (k == "new_renderer") new_renderer = on;
+        else if (k == "old_renderer") old_renderer = on;
         else if (k == "world_map") world_map = on;
         else if (k == "debug") {   // FILE,AREA,WAVE,INVINCIBLE from 1 (the window keeps the wave within its area)
             int fi = 1, a = 1, wv = 1, inv = 0;
@@ -222,10 +222,11 @@ std::string FrontendSettings::text() const {
     if (!gun_p2.empty()) guns += "gun_p2 = " + gun_p2 + "\n";
     if (debug_menu) guns += "debug_menu = 1\n";   // DEBUG shown (only written when on: players never see the key)
     if (world_map) guns += "world_map = 1\n";   // WORLD MAP (tests; only written when on)
+    if (old_renderer) guns += "old_renderer = 1\n";   // OLD RENDERER (no row; only written when on)
     if (debug_stage || debug_area || debug_wave || debug_invincible)   // DEBUG's last choice, once it was used
         guns += "debug = " + std::to_string(debug_stage + 1) + "," + std::to_string(debug_area + 1) + "," +
                 std::to_string(debug_wave + 1) + "," + (debug_invincible ? "1" : "0") + "\n";
-    return std::string(buf) + (new_renderer ? "new_renderer = 1\n" : "new_renderer = 0\n") + guns + look_text(look[0]) + "\n[arcade]\n" + look_text(look[1]);
+    return std::string(buf) + guns + look_text(look[0]) + "\n[arcade]\n" + look_text(look[1]);
 }
 
 void FrontendSettings::save(const char* path) const {
@@ -294,7 +295,6 @@ const wchar_t* const Frontend::TAB_NAMES[Frontend::TAB_COUNT] = {L"EXPERIENCE", 
 // not shown. A section whose rows do not fit the page scrolls.
 const Frontend::OptionTab Frontend::OPTION_TABS[] = {
     {OPT_EXPERIENCE, EXPERIENCE_TAB, L"EDITION"},
-    {OPT_NEW_RENDERER, EXPERIENCE_TAB, L"EXPERIMENTAL"},
     // (as Sega Rally 2's, with 3D RESOLUTION for its RENDER SCALE and FILTER added to PICTURE)
     {OPT_DISPLAY, DISPLAY_TAB, L"SCREEN"}, {OPT_RESOLUTION, DISPLAY_TAB}, {OPT_ASPECT, DISPLAY_TAB}, {OPT_SCALE, DISPLAY_TAB}, {OPT_MOTION, DISPLAY_TAB},
     {OPT_VSYNC, DISPLAY_TAB}, {OPT_AA, DISPLAY_TAB}, {OPT_MSAA, DISPLAY_TAB},
@@ -461,11 +461,6 @@ std::vector<Frontend::Item> Frontend::items() const {
                               ? L"The cabinet as it was: straight to its own screens, coins with 5 and START with 1, the 4:3 picture with nothing added; Esc pauses"
                               : L"The PC edition: this menu at launch, PLAY puts the credit in, and the enhanced picture: wide screen, smoothing, lighting") +
                  (settings.experience != settings.running ? (options_from_pause_ ? L".  Applies the next time the game starts" : L".  The game starts again when you leave the options") : L"")},
-            {OPT_NEW_RENDERER, L"NEW RENDERER", gpu ? on_off(settings.new_renderer) : std::wstring(L"N/A"),
-             !gpu ? L"Needs the 3D drawn by the graphics card"
-             : settings.running ? L"On trial, in the PC EDITION only for now"
-                                : L"On trial: the graphics card draws the 3D from the game's own models, and the wide screen's sides from a map of the whole stage.  It should look the same",
-             gpu && !settings.running},
             {OPT_ASPECT, L"ASPECT", soon(has.widescreen || g.aspect == AspectId::R4_3, ASPECTS[std::clamp(g.aspect, 0, FrontendSettings::ASPECT_COUNT - 1)]),
              soon_hint(has.widescreen || g.aspect == AspectId::R4_3, aspect_hint), has.widescreen},
             {OPT_AA, L"ANTI-ALIASING", AA[aa],
@@ -785,7 +780,6 @@ void Frontend::activate(const Item& it, int dir) {
     case PAUSE_RESTORE: settings.look[1] = FrontendSettings::Look::arcade(); push(Action::SettingsChanged); break;
     case PC_EDITION: settings.experience = 0; push(Action::SettingsChanged); push(Action::Restart); break;
     case OPT_EXPERIENCE: settings.experience ^= 1; push(Action::SettingsChanged); break;
-    case OPT_NEW_RENDERER: settings.new_renderer = !settings.new_renderer; push(Action::SettingsChanged); break;
     case OPT_ASPECT:
         if (has.widescreen) g.aspect = (g.aspect + dir + FrontendSettings::ASPECT_COUNT) % FrontendSettings::ASPECT_COUNT;
         push(Action::SettingsChanged);
@@ -1273,7 +1267,6 @@ bool Frontend::first_value(Id id) {
     FrontendSettings::Look& g = s.cur();
     switch (id) {
     case OPT_EXPERIENCE: s.experience = 0; break;
-    case OPT_NEW_RENDERER: s.new_renderer = true; break;
     case OPT_DISPLAY: s.display_mode = FrontendSettings::Mode::WINDOW; break;
     case OPT_ASPECT: g.aspect = FrontendSettings::AspectId::AUTO; break;
     case OPT_VSYNC: s.vsync = true; break;

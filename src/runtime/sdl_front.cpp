@@ -163,9 +163,10 @@ void SdlFront::apply_settings()
   guns.sight_speed = GunInputs::SIGHT_SPEED * float(std::clamp(s.pad_speed, 1, 10)) / 5.f;
   if (s.crosshair_style != crosshair_style) load_crosshairs();   /* CROSSHAIR STYLE */
   sun = g.sun || getenv("VC2_SUN") != nullptr;                 /* SUN (VC2_SUN: on whatever the settings say) */
-  /* NEW RENDERER (EXPERIMENTAL): PC EDITION's, with the 3D drawn by the graphics card. Its row changing
-   * wins over F7's choice; the tests' VC2_SCENE over both */
-  if (const int asked = s.new_renderer && !s.running && win.use_gpu ? SCENE_WORLD : SCENE_USUAL; asked != scene_asked)
+  /* the new renderer, the 3D drawn by the graphics card, both editions'; OLD RENDERER (settings.ini,
+   * no row) or no Vulkan: the usual one. Its key changing wins over F7's choice; the tests'
+   * VC2_SCENE over both */
+  if (const int asked = !s.old_renderer && win.use_gpu ? SCENE_WORLD : SCENE_USUAL; asked != scene_asked)
   {
     scene_asked = asked;
     if (!scene_forced) scene_test = asked, rt_world_map = world_map || scene_test == SCENE_WORLD;

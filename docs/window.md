@@ -177,11 +177,14 @@ its own picture settings (`FrontendSettings::Look`: PC EDITION's at the top of `
 ARCADE ORIGINAL's under `[arcade]`) and changing it resets the machine the same way. ASPECT's
 choices, their keys and how wide each lets the picture go are `FrontendSettings::ASPECTS`.
 
-NEW RENDERER (EXPERIENCE's EXPERIMENTAL group, `new_renderer` in `settings.ini`, off by default)
-turns on the 3D drawn by the graphics card from the game's models, with the wide screen's sides
-from the world map (`SdlFront::SCENE_WORLD`, docs/video.md), in PC EDITION and with Vulkan only.
-`SdlFront::apply_settings` sets `scene_test` when the row changes; with DEBUG shown F7 still goes
-round the four ways until then, and the tests' `VC2_SCENE` wins over both.
+The 3D is drawn by the graphics card from the game's models, with the wide screen's sides from
+the world map (`SdlFront::SCENE_WORLD`, docs/video.md), in both editions, whenever there is
+Vulkan (the new renderer, EXPERIENCE's EXPERIMENTAL row while it was on trial). `old_renderer = 1`
+in `settings.ini` (no row; only written when on) goes back to the polygons placed one by one as
+the board did (`SCENE_USUAL`); the trial's `new_renderer` key is no longer read.
+`SdlFront::apply_settings` sets `scene_test` when that key changes; with DEBUG shown F7 still
+goes round the four ways until then, and the tests' `VC2_SCENE` wins over both (test runs read
+no `settings.ini`: `VC2_SCENE=usual` for the old one).
 
 The page also lists what the enhanced picture is to have, as in Sega Rally 2: `Frontend::has`
 says what the renderer does today (wide screen, MSAA, FXAA, saturation, gamma and sharpening),
