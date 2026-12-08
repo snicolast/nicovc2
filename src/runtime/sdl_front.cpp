@@ -91,6 +91,7 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
     if (const std::string res = find_dir("res"); !res.empty()) nico::wait_mark_file(res + "/menu/logo.png");
     const FrontendSettings::Look &g = fe.settings.cur();
     win.vk.want_samples = check.on || g.aa != FrontendSettings::Aa::MSAA ? 1 : g.msaa;
+    win.open_in_mode = menu;                       /* the window opens in MODE and RESOLUTION already (apply_display below) */
   }
   if (!win.open(scale, want_gpu, aspect)) return false;
   cursor_arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
@@ -123,7 +124,8 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
   win.list_resolutions(fe);
   if (menu)
   {
-    if (fe.settings.display_mode != FrontendSettings::Mode::WINDOW || fe.settings.res_w > 0) apply_display();
+    /* (already in them since the window opened, on the GPU) */
+    if ((fe.settings.display_mode != FrontendSettings::Mode::WINDOW || fe.settings.res_w > 0) && !win.opened_in_mode) apply_display();
     /* PC EDITION: the logo, then the main menu; ARCADE ORIGINAL: straight to the cabinet */
     if (!fe.settings.running) fe.open_splash();
   }
