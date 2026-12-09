@@ -11,9 +11,6 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
-[24] 2026-12-09
-- The new renderer is now the default
-
 [23] 2026-12-08
 - Faster boot: the game keeps its compiled shaders, so launches after the first should start much quicker. A spinner shows while they are compiled.
 
