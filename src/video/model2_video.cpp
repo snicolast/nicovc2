@@ -5145,7 +5145,7 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
         }
       }
     }
-    for (size_t i = 0; i < n; i++)
+    for (size_t i = n; i-- > 0;)   /* (from the last: a copy's place in its stack counts the copies after it) */
     {
       GpuInstance &a = out.instances[i];
       if (!(a.flags & GpuInstance::SCENE_WINDOW)) continue;
@@ -5165,7 +5165,11 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
           const float hair = 0.01f * std::max(seen[i][3 + r] - seen[i][r], seen[j][3 + r] - seen[j][r]);
           meet = seen[i][r] <= seen[j][3 + r] + hair && seen[j][r] <= seen[i][3 + r] + hair;
         }
-        if (meet) a.flags |= GpuInstance::STACKED, b.flags |= GpuInstance::STACKED;
+        if (!meet) continue;
+        a.flags |= GpuInstance::STACKED, b.flags |= GpuInstance::STACKED;
+        const int32_t after = std::min((b.flags >> GpuInstance::STACK_SHIFT & 15) + 1, 15);
+        if ((a.flags >> GpuInstance::STACK_SHIFT & 15) < after)
+          a.flags = (a.flags & ~(15 << GpuInstance::STACK_SHIFT)) | after << GpuInstance::STACK_SHIFT;
       }
     }
   }

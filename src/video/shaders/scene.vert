@@ -47,7 +47,7 @@ const int FACE_VERTICES = 18;                                     // (vk_rendere
 const int GROUPS = 16384;                                         // (scene::GpuInstance::GROUPS)
 const float TINY = 1.17549435e-38;                                // (the rasterizer adds it to a depth it divides by)
 const int FRAME_HEAD = 8, SETUP = 40, COLORS = 1024, DETAIL = 0x2000;
-const int SCENE_WINDOW = 1, HUD_WINDOW = 2, SUN_WINDOW = 4, GONE = 16, STACKED = 32;   // Instance flags
+const int SCENE_WINDOW = 1, HUD_WINDOW = 2, SUN_WINDOW = 4, GONE = 16, STACKED = 32, STACK_SHIFT = 8;   // Instance flags
 const int MOVES_BETWEEN = 1, MOVES_STEADY = 2, SHADOW_BETWEEN = 3;   // Instance more.z (scene::GpuInstance::motion)
 const int SCENE = 0x400, UNLIT = 0x800, REAL = 1 << 24, U_EVEN = 1 << 25, V_EVEN = 1 << 26;   // GpuVertex::sun
 const float REAL_SCALE = 1.0 / 1048576.0;                         // (poly.frag's)
@@ -298,12 +298,17 @@ void main()
   // STACKED (Model2Video::export_scene): two copies of a model that meet, a fire escape's flights
   // one on the other (FILE 1). Where one's faces touch the other's they are a hair apart and
   // shared one of the 16 depths in some frames and not in others, as their last bits rounded:
-  // the later one on top, then the nearer, a landing's base light and dark by turns. With more
-  // bits the nearer is on top in every frame. Only for them: what one object lays on another in
-  // its plane (a window's frame on its glass, FILE 3) counts on sharing one depth, the later on top
+  // the later one on top, then the nearer, a landing's base light and dark by turns. They get more
+  // bits, and each copy goes half a depth of the 16 behind the one after it in its stack (that
+  // hair is a few of the 15 bits cut() leaves, more than the bits that fit in a busy window), so
+  // the later is on top in every frame, as the board shows it most. Only for them: what one object
+  // lays on another in its plane (a window's frame on its glass, FILE 3) counts on sharing one
+  // depth, the later on top
   int fine = fine_bits(per_depth);
-  f_key = intBitsToFloat(0x00800000 + ((o.b.y & STACKED) != 0 ? sort_key(z, o.b.z, fine) : sort_key(z, o.b.z, 0) << fine) * per_depth +
-                         (per_depth - 1 - min(o.b.w + (fi - o.a.x), per_depth - 1)));
+  int key = sort_key(z, o.b.z, 0) << fine;
+  if ((o.b.y & STACKED) != 0)
+    key = min(sort_key(z, o.b.z, fine) + ((o.b.y >> STACK_SHIFT) & 15) * max((1 << fine) >> 1, 1), (0x10000 << fine) - 1);
+  f_key = intBitsToFloat(0x00800000 + key * per_depth + (per_depth - 1 - min(o.b.w + (fi - o.a.x), per_depth - 1)));
 
   if (cull) { none(); return; }
 
