@@ -145,7 +145,7 @@ public:
     // The menu is over the frozen game (pause and its settings)
     // the main menu's background (res/menu/background.jpg) in place of the game: -1 none (the
     // game shows), 0 the picture, 1 blurred behind the options
-    int backdrop() const { return backdrop_.w <= 0 || !active() || splash() || over_game() ? -1 : page() ? 1 : 0; }
+    int backdrop() const { return backdrop_.w <= 0 || !active() || splash() || over_game() ? -1 : page() || screen_ == Screen::Keys ? 1 : 0; }   // (PLAYER 1 / 2 KEYS: blurred, as the options they open from)
     const std::vector<uint32_t>& backdrop_pixels(int& w, int& h) const { w = backdrop_.w; h = backdrop_.h; return backdrop_.px; }
     bool over_game() const { return screen_ == Screen::Pause || ((screen_ == Screen::Options || screen_ == Screen::GunTest || screen_ == Screen::Keys) && options_from_pause_); }
 

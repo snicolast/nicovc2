@@ -445,7 +445,7 @@ std::string bind_text()
 {
   std::string t =
       "; Nico VC2: the keyboard's keys for the two players.\n"
-      "; OPTIONS > CONTROLS sets them: choose an action and press the key.\n"
+      "; OPTIONS > GUNS > PLAYER 1 / 2 KEYS set them: choose one and press the key.\n"
       "; They can be edited here too: up to two for an action, with a comma between\n"
       "; them; empty for none; a line taken out goes back to its default.\n"
       "; Kept for the game whatever is here: Esc (pause), 5 / 1 (coin, start; 6 / 2\n"

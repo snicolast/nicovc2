@@ -194,7 +194,7 @@ void RawMice::input(HRAWINPUT handle)
   if (b & RI_MOUSE_BUTTON_4_UP) m.x1 = false;
   if (b & RI_MOUSE_BUTTON_5_DOWN) m.x2 = true;
   if (b & RI_MOUSE_BUTTON_5_UP) m.x2 = false;
-  /* (issue #77: the presses, with whose they were, for the prompt of OPTIONS > CONTROLS) */
+  /* (issue #77: the presses, with whose they were, for the prompt of OPTIONS > GUNS) */
   const struct { USHORT flag; int button; } downs[] = {{RI_MOUSE_LEFT_BUTTON_DOWN, SDL_BUTTON_LEFT}, {RI_MOUSE_RIGHT_BUTTON_DOWN, SDL_BUTTON_RIGHT},
       {RI_MOUSE_MIDDLE_BUTTON_DOWN, SDL_BUTTON_MIDDLE}, {RI_MOUSE_BUTTON_4_DOWN, SDL_BUTTON_X1}, {RI_MOUSE_BUTTON_5_DOWN, SDL_BUTTON_X2}};
   for (const auto &d : downs)

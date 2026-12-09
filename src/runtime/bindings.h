@@ -1,4 +1,4 @@
-/* The keyboard's keys for the two players (issue #59), chosen in OPTIONS > CONTROLS and kept in
+/* The keyboard's keys for the two players (issue #59), chosen in OPTIONS > GUNS and kept in
  * controls.ini next to settings.ini. As Sega Rally 2's (SegaRally2Native src/runtime/bindings.*):
  * the same controls.ini ([keyboard], the same names of the keys), up to two keys for an action, a
  * key given to another action leaves the first (and one left with nothing takes the old keys:
@@ -59,8 +59,8 @@ void bind_set_mouse_reader(bool (*held)(const std::string &device, int sdl_butto
 /* Some action has this mouse button (SDL_BUTTON_MIDDLE...), of any device */
 bool bind_takes_mouse_button(int sdl_button);
 
-/* OPTIONS > CONTROLS > PLAYER 1 KEYS and PLAYER 2 KEYS: a page each, one row per action (ACT_COUNT
- * rows here, player 1's then player 2's), and RESET KEYS on each */
+/* OPTIONS > GUNS > PLAYER 1 KEYS and PLAYER 2 KEYS: a page each, one row per action (ACT_COUNT
+ * rows here, player 1's then player 2's), two inputs a row (R: the player's as they came) */
 struct BindRow
 {
   std::wstring label, value, hint;
