@@ -106,6 +106,7 @@ struct Model2Video
    * with less luma the game's colour table drew the players' blue and red bursts grey */
   struct Sun { bool on = false; float azimuth = 210.f, elevation = 35.f, gain = 1.f, ambient = 1.f, fill = 0.2f; };
   Sun m_sun;
+  bool m_test_unlit_shade = false;   /* TEMP issue 93 test (F8): the unlit keep 45 % of their luma in shadow, as before */
   bool m_sun_shadows = false;   /* the GPU casts the sun's shadows: the game's own are left out */
   bool m_steady_light = false; /* STEADY LIGHT (PC EDITION): an explosion's light only adds to the world's */
   bool m_steady_cockpit = false; /* STEADY COCKPIT (both editions): the car the players ride in does not shake (frame_motion.h) */

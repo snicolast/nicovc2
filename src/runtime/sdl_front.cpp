@@ -616,6 +616,7 @@ void SdlFront::events()
       if (e.key.key == SDLK_F3)                                /* 3D resolution: window, x1..x4 */
       { fe.settings.cur().scale_3d = scale_3d >= 4 ? 0 : scale_3d + 1; apply_settings(); save_settings(); fe.invalidate(); }
       if (e.key.key == SDLK_F9) snap_key = true;
+      if (e.key.key == SDLK_F8) { issue93_old = !issue93_old; printf("issue 93 test: %s\n", issue93_old ? "OLD (unlit shadowed)" : "FIX"); }   /* TEMP issue 93 test */
       if (e.key.key == SDLK_F7 && fe.show_debug && win.use_gpu)   /* SCENE DRAWN on trial */
       {
         scene_test = (scene_test + 1) % 4;
@@ -729,6 +730,7 @@ bool SdlFront::holds_start(const VideoHost &v, bool fresh)
 void SdlFront::game_options(VideoHost &v)
 {
   v.video->m_scene_draw = win.use_gpu && scene_test >= SCENE_NEW;   /* SCENE DRAWN on trial */
+  v.video->m_test_unlit_shade = issue93_old;   /* TEMP issue 93 test (F8) */
   static const bool world_sent = getenv("VC2_WORLD_SENT") != nullptr;   /* (tests: the world's pieces sent by the game, as the usual path) */
   rt_world_host = rt_world_map && v.video->m_scene_draw && !world_sent;   /* WORLD MAP: the sides' scenery drawn by the renderer itself */
   v.video->m_close_cracks = scene_test == SCENE_USUAL;
@@ -1302,6 +1304,7 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
     else snprintf(title, sizeof title, "Virtua Cop 2 - %.1f fps - CPU", fps);
     if (b.frames < snap_note_until)
       snprintf(title + strlen(title), sizeof title - strlen(title), " - snapshot %s", v.recorder && v.recorder->recording() ? "being taken" : "saved in out/snap");
+    snprintf(title + strlen(title), sizeof title - strlen(title), " - F8 issue 93: %s", issue93_old ? "OLD" : "FIX");   /* TEMP issue 93 test */
     SDL_SetWindowTitle(win.window, title);
     note_pictures(b, shown_fps, refresh);
   }
@@ -1396,6 +1399,7 @@ long SdlFront::replay_next(VideoHost &v, Model2Board &b, long i, long n)
     char t[160];
     snprintf(t, sizeof t, "Virtua Cop 2 - replay - frame %llu (%ld of %ld)%s%s", (unsigned long long)b.frames, i + 1, n,
              b.frames == replay_marked ? " - F9" : "", replay_paused ? " - paused" : "");
+    snprintf(t + strlen(t), sizeof t - strlen(t), " - F8 issue 93: %s", issue93_old ? "OLD" : "FIX");   /* TEMP issue 93 test */
     if (replay_paused && replay_t < 1.f) snprintf(t + strlen(t), sizeof t - strlen(t), " - %.2f of the way from the frame before", replay_t);
     SDL_SetWindowTitle(win.window, t);
   };

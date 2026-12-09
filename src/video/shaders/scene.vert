@@ -231,7 +231,7 @@ void main()
   int light_past = shade.x > 0.0 ? int(clamp(max(unclamped, luminance), 0.0, 4095.0)) : -2;   // (polygon::light; -2 unlit)
   // SUN shadows: its light in the sun's shadow (polygon::shade)
   // (what the game does not light, diffuse 0, shines on its own: no shadow on it; Model2Video::Sun)
-  int in_shade = sunlit ? int(shade.x > 0.0 ? clamp(shade.y, 0.0, 255.0) : luminance) : -1;
+  int in_shade = sunlit ? int(shade.x > 0.0 ? clamp(shade.y, 0.0, 255.0) : luminance * frame[6].w) : -1;   // (TEMP issue 93 F8 test: frame[6].w 1, or 0.45 as before)
   if (sunlit && frame[6].x < 1.0)                  // SUN indoors (Model2Video::sun_fade): towards the game's own light
   {
     float wl = dot(n, WORLD_LIGHT);
