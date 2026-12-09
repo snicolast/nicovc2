@@ -1320,7 +1320,7 @@ void Model2Video::geo_parse_np_ns(geo_state &geo, const u32 *input, u32 count)
 			if (m_flash_on) luminance = std::max(luminance, flash_luminance(normal, dotp, *texparam));   /* STEADY LIGHT */
 			m_light_next = texparam->diffuse > 0 ? int(std::clamp(std::max(unclamped, luminance), 0.0f, 4095.0f)) : LIGHT_UNLIT;
 			if (m_sun_shading) m_shade_next = int(texparam->diffuse > 0 ? std::clamp(texparam->ambient, 0.0f, 255.0f) : luminance * (m_test_unlit_shade ? 0.45f : 1.f));   /* SUN shadows (Sun: none on the unlit; TEMP F8 test) */
-			if (m_sun_shading && m_sun_share < 1.f) sun_fade(luminance, normal, dotp, *texparam, (attr >> 18) & 0x1f, false);   /* SUN indoors */
+			if (m_sun_shading && m_sun_share < 1.f && (texparam->diffuse > 0 || m_test_unlit_shade)) sun_fade(luminance, normal, dotp, *texparam, (attr >> 18) & 0x1f, false);   /* SUN indoors (not the unlit: Sun; TEMP F8 test) */
 
 			luma = (int32_t)luminance;
 
@@ -1482,7 +1482,7 @@ void Model2Video::geo_parse_np_s(geo_state &geo, const u32 *input, u32 count)
 			if (m_flash_on) luminance = std::max(luminance, flash_luminance(normal, dotp, *texparam));   /* STEADY LIGHT */
 			m_light_next = texparam->diffuse > 0 ? int(std::clamp(std::max(unclamped, luminance), 0.0f, 4095.0f)) : LIGHT_UNLIT;
 			if (m_sun_shading) m_shade_next = int(texparam->diffuse > 0 ? std::clamp(texparam->ambient, 0.0f, 255.0f) : luminance * (m_test_unlit_shade ? 0.45f : 1.f));   /* SUN shadows (Sun: none on the unlit; TEMP F8 test) */
-			if (m_sun_shading && m_sun_share < 1.f) sun_fade(luminance, normal, dotp, *texparam, (attr >> 18) & 0x1f, true);   /* SUN indoors */
+			if (m_sun_shading && m_sun_share < 1.f && (texparam->diffuse > 0 || m_test_unlit_shade)) sun_fade(luminance, normal, dotp, *texparam, (attr >> 18) & 0x1f, true);   /* SUN indoors (not the unlit: Sun; TEMP F8 test) */
 
 			luma = (int32_t)luminance;
 
@@ -1644,7 +1644,7 @@ void Model2Video::geo_parse_nn_ns(geo_state &geo, const u32 *input, u32 count)
 			if (m_flash_on) luminance = std::max(luminance, flash_luminance(normal, dotp, *texparam));   /* STEADY LIGHT */
 			m_light_next = texparam->diffuse > 0 ? int(std::clamp(std::max(unclamped, luminance), 0.0f, 4095.0f)) : LIGHT_UNLIT;
 			if (m_sun_shading) m_shade_next = int(texparam->diffuse > 0 ? std::clamp(texparam->ambient, 0.0f, 255.0f) : luminance * (m_test_unlit_shade ? 0.45f : 1.f));   /* SUN shadows (Sun: none on the unlit; TEMP F8 test) */
-			if (m_sun_shading && m_sun_share < 1.f) sun_fade(luminance, normal, dotp, *texparam, (attr >> 18) & 0x1f, false);   /* SUN indoors */
+			if (m_sun_shading && m_sun_share < 1.f && (texparam->diffuse > 0 || m_test_unlit_shade)) sun_fade(luminance, normal, dotp, *texparam, (attr >> 18) & 0x1f, false);   /* SUN indoors (not the unlit: Sun; TEMP F8 test) */
 
 			luma = (int32_t)luminance;
 
@@ -1848,7 +1848,7 @@ void Model2Video::geo_parse_nn_s(geo_state &geo, const u32 *input, u32 count)
 			if (m_flash_on) luminance = std::max(luminance, flash_luminance(normal, dotp, *texparam));   /* STEADY LIGHT */
 			m_light_next = texparam->diffuse > 0 ? int(std::clamp(std::max(unclamped, luminance), 0.0f, 4095.0f)) : LIGHT_UNLIT;
 			if (m_sun_shading) m_shade_next = int(texparam->diffuse > 0 ? std::clamp(texparam->ambient, 0.0f, 255.0f) : luminance * (m_test_unlit_shade ? 0.45f : 1.f));   /* SUN shadows (Sun: none on the unlit; TEMP F8 test) */
-			if (m_sun_shading && m_sun_share < 1.f) sun_fade(luminance, normal, dotp, *texparam, (attr >> 18) & 0x1f, true);   /* SUN indoors */
+			if (m_sun_shading && m_sun_share < 1.f && (texparam->diffuse > 0 || m_test_unlit_shade)) sun_fade(luminance, normal, dotp, *texparam, (attr >> 18) & 0x1f, true);   /* SUN indoors (not the unlit: Sun; TEMP F8 test) */
 
 			luma = (int32_t)luminance;
 

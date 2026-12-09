@@ -102,11 +102,12 @@ struct Model2Video
    * heading from the axes most of them share. Azimuth and elevation in degrees; the sun's part of
    * the light times gain, the ambient times ambient plus fill times the diffuse (the sky's light,
    * on the faces away from the sun and in shadow). A polygon the game does not light (no diffuse:
-   * a hit's burst, a shot's spark, a lamp, a lit window) shines on its own and takes no shadow:
-   * with less luma the game's colour table drew the players' blue and red bursts grey */
+   * a hit's burst, a shot's spark, a lock-on ring, a lamp, a lit window) shines on its own: no
+   * shadow and no SUN indoors' dimming on it (with less luma the game's colour table drew the
+   * players' blue and red bursts grey or white) */
   struct Sun { bool on = false; float azimuth = 210.f, elevation = 35.f, gain = 1.f, ambient = 1.f, fill = 0.2f; };
   Sun m_sun;
-  bool m_test_unlit_shade = false;   /* TEMP issue 93 test (F8): the unlit keep 45 % of their luma in shadow, as before */
+  bool m_test_unlit_shade = false;   /* TEMP issue 93 test (F8): the unlit shadowed (45 %) and dimmed indoors, as before */
   bool m_sun_shadows = false;   /* the GPU casts the sun's shadows: the game's own are left out */
   bool m_steady_light = false; /* STEADY LIGHT (PC EDITION): an explosion's light only adds to the world's */
   bool m_steady_cockpit = false; /* STEADY COCKPIT (both editions): the car the players ride in does not shake (frame_motion.h) */
