@@ -88,7 +88,7 @@ struct SdlFront
   enum { SCENE_USUAL, SCENE_PLAIN, SCENE_NEW, SCENE_WORLD };
   bool world_map = false;          /* WORLD MAP asked for by the settings (whatever scene_test) */
   int scene_test = SCENE_USUAL;
-  /* NEW RENDERER, the menu's row (EXPERIENCE > EXPERIMENTAL): SCENE_WORLD while it is on. scene_asked
+  /* the new renderer, SCENE_WORLD, unless settings.ini's OLD RENDERER (no row) asks for the usual one. scene_asked
    * is what the settings asked for last (apply_settings), scene_forced the tests' VC2_SCENE given */
   int scene_asked = -1;
   bool scene_forced = false;
