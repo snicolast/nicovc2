@@ -93,9 +93,11 @@ struct FrontendSettings {
     bool debug_invincible = false;
     // DEBUG in the main menu: off for players; "debug_menu = 1" in settings.ini (or --debug) shows it
     bool debug_menu = false;
-    // NEW RENDERER (EXPERIENCE > EXPERIMENTAL, off by default): the 3D drawn by the graphics card from the
-    // game's models and the wide screen's sides from the world map, on trial. PC EDITION's only for now
-    bool new_renderer = false;
+    // OLD RENDERER: the 3D placed polygon by polygon as the board did, before the new renderer (drawn
+    // by the graphics card from the game's models, the wide screen's sides from the world map) was
+    // everyone's. No row: "old_renderer = 1" in settings.ini (only written when on), a way back if a
+    // card draws the new one wrong. The "new_renderer" key of its trial is not read any more
+    bool old_renderer = false;
     // WORLD MAP (tests, before it is the only way): "world_map = 1" in settings.ini (only written when on)
     bool world_map = false;
 
@@ -257,7 +259,7 @@ private:
         RECORDS, REC_ROW,   // REC_ROW: a row of RECORDS (nothing to change)
         DEBUG, DEBUG_STAGE, DEBUG_AREA, DEBUG_WAVE, DEBUG_INVINCIBLE, DEBUG_START,
         OPT_FIRST,   // (no row: the ids after it are options)
-        OPT_EXPERIENCE, OPT_NEW_RENDERER,
+        OPT_EXPERIENCE,
         OPT_DISPLAY, OPT_RESOLUTION, OPT_ASPECT, OPT_VSYNC, OPT_SCALE, OPT_FILTER, OPT_AA, OPT_MSAA,
         OPT_SAT, OPT_GAMMA, OPT_SHARPEN,
         OPT_SUN, OPT_SHADOWS, OPT_HDR, OPT_AO, OPT_BLOOM, OPT_RT, OPT_REFLECT, OPT_HUD, OPT_FLASH, OPT_ALPHA, OPT_CUTOUTS, OPT_MOTION,

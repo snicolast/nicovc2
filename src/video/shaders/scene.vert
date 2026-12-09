@@ -47,7 +47,7 @@ const int FACE_VERTICES = 18;                                     // (vk_rendere
 const int GROUPS = 16384;                                         // (scene::GpuInstance::GROUPS)
 const float TINY = 1.17549435e-38;                                // (the rasterizer adds it to a depth it divides by)
 const int FRAME_HEAD = 8, SETUP = 40, COLORS = 1024, DETAIL = 0x2000;
-const int SCENE_WINDOW = 1, HUD_WINDOW = 2, SUN_WINDOW = 4, GONE = 16;   // Instance flags
+const int SCENE_WINDOW = 1, HUD_WINDOW = 2, SUN_WINDOW = 4, GONE = 16, STACKED = 32, STACK_SHIFT = 8;   // Instance flags
 const int MOVES_BETWEEN = 1, MOVES_STEADY = 2, SHADOW_BETWEEN = 3;   // Instance more.z (scene::GpuInstance::motion)
 const int SCENE = 0x400, UNLIT = 0x800, REAL = 1 << 24, U_EVEN = 1 << 25, V_EVEN = 1 << 26;   // GpuVertex::sun
 const float REAL_SCALE = 1.0 / 1048576.0;                         // (poly.frag's)
@@ -78,20 +78,27 @@ float sort_depth(Face f, Instance o)
   return from == 1 ? min(min(z0, z1), min(z2, z3)) : max(max(z0, z1), max(z2, z3));
 }
 
-// Model2Video::float_to_zval: the 16 bits the board sorts by
-int sort_key(float z, int adjust)
+// Model2Video::float_to_zval: the 16 bits the board sorts by, and `fine` more of the same depth
+// (a face of the board's 16 is that times 1 << fine, in the middle of those it rounds to)
+int sort_key(float z, int adjust, int fine)
 {
   int fpint = floatBitsToInt(z);
   int exponent = ((fpint >> 23) & 0xff) - ((adjust >> 23) & 0xff);
   int mantissa = fpint & 0x7fffff;
-  mantissa += 0x400;
+  mantissa += 0x400 >> fine;
   if (mantissa > 0x7fffff) { exponent++; mantissa = (mantissa & 0x7fffff) >> 1; }
-  mantissa >>= 11;
+  mantissa >>= 11 - fine;
   if (fpint < 0) return 0;
   if (exponent < -12) return 0;
-  if (exponent < 0) return (mantissa | 0x1000) >> -exponent;
-  if (exponent < 15) return ((exponent + 1) << 12) | mantissa;
-  return 0xffff;
+  if (exponent < 0) return (mantissa | (0x1000 << fine)) >> -exponent;
+  if (exponent < 15) return ((exponent + 1) << (12 + fine)) | mantissa;
+  return (0x10000 << fine) - 1;
+}
+// as many more bits as fit with the faces of a window (frame[4].w) under the order's keys (Model2Video::ORDER_KEYS)
+int fine_bits(int per_depth)
+{
+  int room = 16128 / max(per_depth, 1);
+  return room >= 16 ? 4 : room >= 8 ? 3 : room >= 4 ? 2 : room >= 2 ? 1 : 0;
 }
 
 void none()                                        // a face, or a triangle of its fan, left out: its vertices at one place
@@ -288,7 +295,20 @@ void main()
   // bits counted up: 65536 depths times the faces of a window fit below 1); the windows are
   // drawn one after another, each over the ones before (vk_renderer, record_3d)
   int per_depth = int(frame[4].w);
-  f_key = intBitsToFloat(0x00800000 + sort_key(z, o.b.z) * per_depth + (per_depth - 1 - min(o.b.w + (fi - o.a.x), per_depth - 1)));
+  // STACKED (Model2Video::export_scene): two copies of a model that meet, a fire escape's flights
+  // one on the other (FILE 1). Where one's faces touch the other's they are a hair apart and
+  // shared one of the 16 depths in some frames and not in others, as their last bits rounded:
+  // the later one on top, then the nearer, a landing's base light and dark by turns. They get more
+  // bits, and each copy goes half a depth of the 16 behind the one after it in its stack (that
+  // hair is a few of the 15 bits cut() leaves, more than the bits that fit in a busy window), so
+  // the later is on top in every frame, as the board shows it most. Only for them: what one object
+  // lays on another in its plane (a window's frame on its glass, FILE 3) counts on sharing one
+  // depth, the later on top
+  int fine = fine_bits(per_depth);
+  int key = sort_key(z, o.b.z, 0) << fine;
+  if ((o.b.y & STACKED) != 0)
+    key = min(sort_key(z, o.b.z, fine) + ((o.b.y >> STACK_SHIFT) & 15) * max((1 << fine) >> 1, 1), (0x10000 << fine) - 1);
+  f_key = intBitsToFloat(0x00800000 + key * per_depth + (per_depth - 1 - min(o.b.w + (fi - o.a.x), per_depth - 1)));
 
   if (cull) { none(); return; }
 
@@ -402,7 +422,7 @@ void main()
   int sun = real ? REAL : 0;
   // REAL DEPTH's ties: what lies flat may go two sort depths nearer where it is in front of all
   // that stands (poly.frag)
-  f_tie = lying ? 2 * int(frame[4].w) : 0;
+  f_tie = lying ? (2 * per_depth) << fine : 0;
   if (sunlit && (o.b.y & SUN_WINDOW) != 0) sun |= in_shade | 0x100;   // SUN shadows: it takes them
   if ((f.k.w & 1) != 0) sun |= U_EVEN;
   if ((f.k.w & 2) != 0) sun |= V_EVEN;
