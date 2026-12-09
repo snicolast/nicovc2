@@ -71,10 +71,11 @@ static void shot(Frontend& fe, const char* name) {
 // PLAYER 1 / 2 KEYS' rows from runtime/bindings.h, as the window gives them (SdlFront::key_rows)
 static void sync_keys(Frontend& fe) {
     fe.key_rows.clear();
-    for (const BindRow& r : bind_rows()) fe.key_rows.push_back({r.label, r.value, r.hint});
-    fe.key_listen = bind_listen_act();
+    for (const BindRow& r : bind_rows()) fe.key_rows.push_back({r.label, r.value, r.hint, {r.slot[0], r.slot[1]}, r.fixed});
+    fe.key_listen = bind_listening() ? bind_listen_act() : -1;
+    fe.key_listen_slot = bind_listen_slot();
     fe.key_listen_text = bind_listen_text();
-    fe.key_listen_hint = bind_listen_hint();
+    fe.key_listen_hint = bind_listen_note();
     fe.keys_default[0] = bind_is_default(0);
     fe.keys_default[1] = bind_is_default(1);
     fe.invalidate();
@@ -144,8 +145,31 @@ int main(int argc, char** argv) {
     fe.key(MenuKey::Down);
     fe.key(MenuKey::Down);
     fe.pad_prompts = true;
-    shot(fe, "controls");
+    shot(fe, "controls");    // CONTROLS: the gamepad and the sight (the guns went to GUNS)
+    {   // the crosshair rows' preview: player 1's own picture (a drawn ring), player 2 with player 1's
+        const int n = 72;
+        std::vector<uint32_t> ring(size_t(n) * n);
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++) {
+                const float r = std::hypot(x - n / 2 + 0.5f, y - n / 2 + 0.5f);
+                ring[size_t(y) * n + x] = r > 24 && r < 28 ? 0xFFFFD640 : r > 22 && r < 30 ? 0xE0000000 : r < 3 ? 0xFFFF3028 : 0;
+            }
+        fe.set_crosshair(0, true, ring, n, n);
+        fe.set_crosshair(1, false, ring, n, n);
+    }
+    fe.pad_prompts = false;
+    for (int k = 0; k < 3; k++) fe.key(MenuKey::Down);
+    shot(fe, "controls_crosshair_style");
+    fe.key(MenuKey::Down);
+    fe.crosshair_note[0] = L"Saved as crosshair.png (72 x 72).  Player 1's crosshair from now on, as shown here";
+    shot(fe, "controls_crosshair_p1");
+    fe.crosshair_note[0].clear();
+
+    // GUNS (as The Lost World's and Star Wars Trilogy's): MICE AND GUNS, KEYS AND BUTTONS, RECOIL AND BORDER
+    fe.key(MenuKey::TabNext);
+    shot(fe, "guns");
     fe.key(MenuKey::Down);   // GUN TEST (SECOND MOUSE on): two guns and a mouse, one of them firing
+    fe.pad_prompts = true;
     fe.key(MenuKey::Enter);
     fe.guns = {{"\\\\?\\hid#vid_16c0&pid_0f38", L"SindenLightgun", true, true, true, g_w * 3 / 10, g_h * 2 / 5, true, false, 0},
                {"\\\\?\\hid#vid_16c0&pid_0f39", L"SindenLightgun", true, true, true, g_w * 7 / 10, g_h / 2, false, true, 1},
@@ -159,98 +183,87 @@ int main(int argc, char** argv) {
     fe.gun_fired(fe.guns[1].path);
     shot(fe, "gun_test_picked");
     fe.key(MenuKey::Back);
-    shot(fe, "controls_after_gun_test");
-    {   // the crosshair rows' preview: player 1's own picture (a drawn ring), player 2 with player 1's
-        const int n = 72;
-        std::vector<uint32_t> ring(size_t(n) * n);
-        for (int y = 0; y < n; y++)
-            for (int x = 0; x < n; x++) {
-                const float r = std::hypot(x - n / 2 + 0.5f, y - n / 2 + 0.5f);
-                ring[size_t(y) * n + x] = r > 24 && r < 28 ? 0xFFFFD640 : r > 22 && r < 30 ? 0xE0000000 : r < 3 ? 0xFFFF3028 : 0;
-            }
-        fe.set_crosshair(0, true, ring, n, n);
-        fe.set_crosshair(1, false, ring, n, n);
-        fe.key(MenuKey::Down);
-        shot(fe, "controls_edge_reload");   // EDGE RELOAD (issue #34)
-        fe.key(MenuKey::Down);
-        fe.key(MenuKey::Down);
-        shot(fe, "controls_crosshair_style");
-        fe.key(MenuKey::Down);
-        fe.crosshair_note[0] = L"Saved as crosshair.png (72 x 72).  Player 1's crosshair from now on, as shown here";
-        shot(fe, "controls_crosshair_p1");
-        fe.crosshair_note[0].clear();
-        for (int k = 0; k < 3; k++) fe.key(MenuKey::Down);
-        shot(fe, "controls_gun_outputs");      // GUN OUTPUTS, off
-        fe.key(MenuKey::Right);
-        fe.outputs_note = L"Connected: 1 program receives the recoil, hits, bullets and lives (game \"vcop2\")";
-        shot(fe, "controls_gun_outputs_on");   // on, Hook Of The Reaper connected
-        fe.key(MenuKey::Left);
-        fe.outputs_note.clear();
-        // KEYBOARD > PLAYER 1 / 2 KEYS (issue #59): player 1's page, SHOOT waiting for its key,
-        // Left Ctrl taken, Right Shift taken from player 2 (they swap); player 2's page
-        fe.key(MenuKey::Down);
-        shot(fe, "controls_keyboard");
-        fe.key(MenuKey::Enter);
-        for (int k = 0; k < 4; k++) fe.key(MenuKey::Down);
-        shot(fe, "controls_keys_p1_shoot");
-        fe.key(MenuKey::Enter);
+    shot(fe, "guns_after_gun_test");
+    fe.key(MenuKey::Down);
+    shot(fe, "guns_edge_reload");   // EDGE RELOAD (issue #34)
+    for (int k = 0; k < 3; k++) fe.key(MenuKey::Down);
+    shot(fe, "guns_gun_outputs");      // GUN OUTPUTS, off
+    fe.key(MenuKey::Right);
+    fe.outputs_note = L"Connected: 1 program receives the recoil, hits, bullets and lives (game \"vcop2\")";
+    shot(fe, "guns_gun_outputs_on");   // on, Hook Of The Reaper connected
+    fe.key(MenuKey::Left);
+    fe.outputs_note.clear();
+    fe.key(MenuKey::Down);
+    fe.key(MenuKey::Right);
+    fe.key(MenuKey::Right);
+    shot(fe, "guns_white_border");     // WHITE BORDER 2 %
+    fe.key(MenuKey::Left);
+    fe.key(MenuKey::Left);
+
+    // KEYS AND BUTTONS > PLAYER 1 / 2 KEYS (issues #59, #77): player 1's page, SHOOT's first cell
+    // waiting, Left Ctrl taken, Right Shift taken from player 2 (not theirs any more); player 2's page
+    for (int k = 0; k < 3; k++) fe.key(MenuKey::Up);
+    shot(fe, "guns_keys");
+    auto actions = [&] {
         for (Frontend::Action a : fe.take_actions())
-            if (a == Frontend::Action::BindKey) bind_listen(fe.key_row);
+            if (a == Frontend::Action::BindKey) bind_listen(fe.key_row, fe.key_slot);
+            else if (a == Frontend::Action::BindClear) bind_clear(fe.key_row, fe.key_slot);
+            else if (a == Frontend::Action::BindReset) bind_reset(fe.key_row);
+            else if (a == Frontend::Action::BindCancel) bind_listen_cancel();
         sync_keys(fe);
-        shot(fe, "controls_keys_listen");
+    };
+    fe.key(MenuKey::Enter);
+    shot(fe, "keys_p1");
+    for (int k = 0; k < 4; k++) fe.key(MenuKey::Down);
+    fe.key(MenuKey::Enter);
+    actions();
+    shot(fe, "keys_p1_listen");
+    SDL_Delay(200);
+    bind_take_key(SDL_SCANCODE_F11);   // the game's: said, still listening
+    sync_keys(fe);
+    shot(fe, "keys_p1_refused");
+    bind_take_key(SDL_SCANCODE_LCTRL);
+    sync_keys(fe);
+    shot(fe, "keys_p1_taken");
+    bind_listen_cancel();
+    fe.key(MenuKey::Down);
+    fe.key(MenuKey::Right);
+    fe.key(MenuKey::Enter);
+    actions();
+    SDL_Delay(200);
+    bind_take_key(SDL_SCANCODE_RSHIFT);
+    sync_keys(fe);
+    shot(fe, "keys_p1_moved");   // Right Shift was player 2's RELOAD
+    bind_listen_cancel();
+    sync_keys(fe);
+    bind_reset(1);   // (player 2's Right Shift back)
+    sync_keys(fe);
+    fe.key(MenuKey::TabNext);
+    fe.pad_prompts = true;
+    shot(fe, "keys_p2");
+    fe.pad_prompts = false;
+    {   // COIN and START on a light gun's buttons in gamepad mode (issue #77), and its mouse buttons
+        const std::string was = bind_text();
+        bind_load_text(was + "p2_coin = BUTTON 8 @ GUN4IR Pro Micro #2, MOUSE 5 @ GUN4IR Pro Micro P2\n"
+                             "p2_start = BUTTON 9 @ GUN4IR Pro Micro #2, MOUSE 4 @ GUN4IR Pro Micro P2\n");
+        sync_keys(fe);
+        for (int k = 0; k < 2; k++) fe.key(MenuKey::Down);
+        shot(fe, "keys_p2_gun_buttons");
+        bind_listen(P2_START, 1);   // what came: the gun's trigger, kept
         SDL_Delay(200);
-        bind_take_key(SDL_SCANCODE_LCTRL);
+        bind_take_mouse(SDL_BUTTON_LEFT, "GUN4IR Pro Micro P2");
         sync_keys(fe);
-        shot(fe, "controls_keys_taken");
+        shot(fe, "keys_p2_listen_said");
         bind_listen_cancel();
-        bind_listen(P1_RELOAD);
-        SDL_Delay(200);
-        bind_take_key(SDL_SCANCODE_RSHIFT);
-        fe.key(MenuKey::Down);
+        bind_load_text(was);
         sync_keys(fe);
-        shot(fe, "controls_keys_swap");
-        bind_listen_cancel();
-        sync_keys(fe);
-        fe.key(MenuKey::Back);
-        shot(fe, "controls_keyboard_changed");
-        fe.key(MenuKey::Down);
-        fe.key(MenuKey::Enter);
-        for (int k = 0; k < 4; k++) fe.key(MenuKey::Down);
-        shot(fe, "controls_keys_p2_shoot");
-        {   // COIN and START on a light gun's buttons in gamepad mode (issue #77)
-            const std::string was = bind_text();
-            bind_load_text(was + "p2_coin = BUTTON 8 @ GUN4IR Pro Micro #2\np2_start = BUTTON 9 @ GUN4IR Pro Micro #2\n");
-            sync_keys(fe);
-            for (int k = 0; k < 3; k++) fe.key(MenuKey::Down);
-            shot(fe, "controls_keys_p2_gun_buttons");
-            bind_load_text(was + "p2_coin = MOUSE 5 @ GUN4IR Pro Micro P2\np2_start = MOUSE 4 @ GUN4IR Pro Micro P2\n");
-            sync_keys(fe);
-            shot(fe, "controls_keys_p2_gun_mouse");
-            bind_listen(P2_START);   // the prompt says what came: the gun's trigger, kept
-            SDL_Delay(200);
-            bind_take_mouse(SDL_BUTTON_LEFT, "GUN4IR Pro Micro P2");
-            sync_keys(fe);
-            shot(fe, "controls_keys_listen_said");
-            bind_listen_cancel();
-            for (int k = 0; k < 3; k++) fe.key(MenuKey::Up);
-            bind_load_text(was);
-            sync_keys(fe);
-        }
-        for (int k = 0; k < 4; k++) fe.key(MenuKey::Down);
-        shot(fe, "controls_keys_reset");
-        fe.key(MenuKey::Enter);
-        for (Frontend::Action a : fe.take_actions())
-            if (a == Frontend::Action::BindReset) bind_reset(fe.key_row);
-        sync_keys(fe);
-        fe.key(MenuKey::Back);
-        bind_reset();
-        sync_keys(fe);
-        for (int k = 0; k < 3; k++) fe.key(MenuKey::Up);
-        fe.key(MenuKey::Up);
-        fe.key(MenuKey::Up);
-        fe.key(MenuKey::Up);
-        fe.key(MenuKey::Up);
     }
+    fe.key(MenuKey::Reset);   // player 2's as they came
+    actions();
+    fe.key(MenuKey::Back);
+    shot(fe, "guns_back_from_keys");
+    bind_reset();
+    sync_keys(fe);
     fe.key(MenuKey::TabNext);
     shot(fe, "game");                    // GAME: LANGUAGE, English (issue #46)
     fe.key(MenuKey::Right);

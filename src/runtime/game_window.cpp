@@ -1,5 +1,6 @@
 /* GameWindow (game_window.h) */
 #include "game_window.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include "gun_inputs.h"
@@ -276,6 +277,16 @@ void GameWindow::present_cpu(const uint32_t *frame, bool show_game, bool menu, i
       SDL_SetTextureColorModFloat(toast_texture, st.alpha, st.alpha, st.alpha);   /* (premultiplied: the colours fade too) */
       SDL_RenderTexture(renderer, toast_texture, nullptr, &to);
     }
+  }
+  if (gun_border > 0.f)                            /* WHITE BORDER (Sinden light guns), as with Vulkan: over everything */
+  {
+    int ww, wh;
+    output_size(ww, wh);
+    const float band = std::clamp(std::round(gun_border * float(wh)), 1.f, float(std::min(ww, wh) / 4));
+    const SDL_FRect bands[4] = {{0, 0, float(ww), band}, {0, float(wh) - band, float(ww), band},
+                                {0, band, band, float(wh) - 2 * band}, {float(ww) - band, band, band, float(wh) - 2 * band}};
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+    SDL_RenderFillRects(renderer, bands, 4);
   }
   SDL_RenderPresent(renderer);
 }
