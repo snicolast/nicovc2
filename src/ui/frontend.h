@@ -85,6 +85,7 @@ struct FrontendSettings {
     int crosshair_style = 1;   // CROSSHAIR STYLE: 0 the drawn sights, 1 the players' own pictures when there are (runtime/crosshairs.h)
     int pad_speed = 5;         // 1..10: how fast the gamepad and the keyboard move their sight
     int pad_player = 0;        // GAMEPAD PLAYER: 0 AUTO (by who joins), 1 player 1 (with the mouse), 2 player 2
+    int gun_border = 0;        // WHITE BORDER: 0 off, 1..5 % of the screen's height (Sinden light guns), as The Lost World's
     std::string gun_p1, gun_p2; // the guns picked in GUN TEST: device paths ("" = the first and second to fire)
     // DEBUG's last choice (from 0; the stage is the stage select's FILE): settings.ini's
     // "debug = FILE,AREA,WAVE,INVINCIBLE", numbered from 1, written once DEBUG was used
@@ -105,7 +106,8 @@ struct FrontendSettings {
 };
 
 // Keys of the menu, whatever sent them (keyboard or gamepad)
-enum class MenuKey { Up, Down, Left, Right, Enter, Back, TabPrev, TabNext, PageUp, PageDown, Clear };   // Clear: R or Y (GUN TEST's AUTOMATIC)
+// Clear: Delete (KEYS: that cell's input gone); Reset: R or the pad's Y (GUN TEST's AUTOMATIC, KEYS' DEFAULTS)
+enum class MenuKey { Up, Down, Left, Right, Enter, Back, TabPrev, TabNext, PageUp, PageDown, Clear, Reset };
 
 struct MenuRect {
     int left = 0, top = 0, right = 0, bottom = 0;
@@ -116,15 +118,16 @@ struct MenuFont;   // a font file and its measures (frontend.cpp)
 
 class Frontend {
 public:
-    enum class Screen { None, Splash, Main, Options, Pause, GunTest, Debug, Records };
+    enum class Screen { None, Splash, Main, Options, Pause, GunTest, Keys, Debug, Records };
     // DisplayChanged: MODE / RESOLUTION, for the window to apply at once
     // Restart: the machine from its reset (the other EXPERIENCE)
     // StartDebug: DEBUG's START, a game on to settings.debug_* (runtime/debug_jump.h)
     // PickCrosshair: PLAYER 1 / 2 PICTURE, the system's file dialog for crosshair_pick's picture
-    // BindKey: a row of PLAYER 1 / 2 KEYS chosen (key_row): the window listens for its key
-    // (runtime/bindings.h); BindClear: Delete on one; BindReset: RESET KEYS (key_row: the player)
+    // BindKey: a cell of PLAYER 1 / 2 KEYS chosen (key_row, key_slot): the window listens for its
+    // key (runtime/bindings.h); BindClear: Delete on one; BindReset: R, the player's keys as they
+    // came (key_row: the player); BindCancel: Esc while it listens
     enum class Action { None, Play, Resume, Quit, QuitToMenu, SettingsChanged, DisplayChanged, Restart, StartDebug, PickCrosshair,
-                        BindKey, BindClear, BindReset };
+                        BindKey, BindClear, BindReset, BindCancel };
 
     Frontend();
     ~Frontend();
@@ -144,7 +147,7 @@ public:
     // game shows), 0 the picture, 1 blurred behind the options
     int backdrop() const { return backdrop_.w <= 0 || !active() || splash() || over_game() ? -1 : page() ? 1 : 0; }
     const std::vector<uint32_t>& backdrop_pixels(int& w, int& h) const { w = backdrop_.w; h = backdrop_.h; return backdrop_.px; }
-    bool over_game() const { return screen_ == Screen::Pause || ((screen_ == Screen::Options || screen_ == Screen::GunTest) && options_from_pause_); }
+    bool over_game() const { return screen_ == Screen::Pause || ((screen_ == Screen::Options || screen_ == Screen::GunTest || screen_ == Screen::Keys) && options_from_pause_); }
 
     // GUN TEST (Controls, as Lost World's): every mouse and light gun Windows lists, kept up to
     // date by the window while the page is open (runtime/raw_mice.h); ENTER picks the players'
@@ -184,18 +187,22 @@ public:
     bool crosshair_own[2] = {}; // crosshair.png / crosshair_p2.png are beside the game (set_crosshair)
     std::wstring outputs_note;  // what GUN OUTPUTS' server is doing (the window: waiting, its programs connected, the port taken)
     std::wstring crosshair_note[2];   // what came of the last PLAYER 1 / 2 PICTURE (the window: saved, or not a picture)
-    // CONTROLS > PLAYER 1 KEYS and PLAYER 2 KEYS, a page each: a row per action, player 1's then
-    // player 2's (runtime/bindings.h, the window fills them in). key_listen: the row waiting for its
-    // key (-1 none), its value meanwhile key_listen_text and the panel's key_listen_hint
+    // GUNS > PLAYER 1 KEYS and PLAYER 2 KEYS (as The Lost World's and Star Wars Trilogy's KEYS):
+    // a page, the player's eight actions a row each with its two inputs, player 1's then player
+    // 2's (runtime/bindings.h, the window fills them in). key_listen / key_listen_slot: the cell
+    // waiting for its input (-1 none), key_listen_text what it says meanwhile and key_listen_hint
+    // what just happened (a key the game keeps, an input taken from another action)
     struct KeyRow {
         std::wstring label, value, hint;
+        std::wstring slot[2];   // the two inputs' names ("": none)
+        std::wstring fixed;     // COIN and START's own key, always theirs ("": none)
         bool operator==(const KeyRow&) const = default;
     };
     std::vector<KeyRow> key_rows;
-    bool keys_default[2] = {true, true};   // each player's keys as they came (RESET KEYS)
-    int key_listen = -1;
+    bool keys_default[2] = {true, true};   // each player's keys as they came (R)
+    int key_listen = -1, key_listen_slot = 0;
     std::wstring key_listen_text, key_listen_hint;
-    int key_row = 0;            // BindKey / BindClear's row
+    int key_row = 0, key_slot = 0;   // BindKey / BindClear's action (key_rows' row) and its cell
     // A player's crosshair picture with CROSSHAIR STYLE CUSTOM (0xAARRGGBB straight alpha; empty:
     // none), shown under the description of the crosshair rows at its size on a 1080-line screen;
     // own: the player's own file (player 2 without one: player 1's picture)
@@ -256,19 +263,23 @@ private:
         OPT_SUN, OPT_SHADOWS, OPT_HDR, OPT_AO, OPT_BLOOM, OPT_RT, OPT_REFLECT, OPT_HUD, OPT_FLASH, OPT_ALPHA, OPT_CUTOUTS, OPT_MOTION,
         OPT_VOLUME, OPT_MUSIC, OPT_EFFECTS,
         OPT_CONNECTED, OPT_PAD_PLAYER, OPT_MICE, OPT_GUN_TEST, OPT_EDGE_RELOAD, OPT_CROSSHAIR, OPT_CROSS_STYLE, OPT_CROSS_P1, OPT_CROSS_P2, OPT_PAD_SPEED, OPT_GUN_OUTPUTS,
-        OPT_KEYS_OPEN_P1, OPT_KEYS_OPEN_P2, OPT_KEYS_P1, OPT_KEYS_P2, OPT_KEYS_RESET,
+        OPT_GUN_BORDER, OPT_KEYS_OPEN_P1, OPT_KEYS_OPEN_P2,
         OPT_LANGUAGE,
     };
     struct Item {
         Id id;
         std::wstring label, value, hint;
         bool enabled = true;
-        int index = 0;   // PLAYER 1 / 2 KEYS: the row of key_rows
+        int index = 0;
     };
-    static bool key_row_id(Id id) { return id == OPT_KEYS_P1 || id == OPT_KEYS_P2; }
-    // CONTROLS' PLAYER 1 / 2 KEYS page open (0, 1; -1: the section's rows)
-    int keys_page_ = -1;
-    void open_keys_page(int player);
+    // PLAYER 1 / 2 KEYS' page (Screen::Keys, frontend_keys.cpp): whose, the row and cell chosen
+    int keys_player_ = 0, keys_row_ = 0, keys_col_ = 0;
+    std::vector<MenuRect> keys_cells_;   // where each cell was drawn (row * 2 + cell)
+    void open_keys(int player);
+    bool keys_key(MenuKey k);
+    void keys_hover(int x, int y);
+    void keys_click(int x, int y);
+    void draw_keys(bool over_game);
     struct Mask {   // text coverage (0..255) with `pad` pixels around the text box
         int w = 0, h = 0, pad = 0, text_w = 0, text_h = 0;
         int grad0 = 0, grad1 = 0;   // rows of the colour gradient (top of the capitals to the baseline)
@@ -415,8 +426,8 @@ private:
     bool wrap_ = false;
     // Settings sections (OPTION_TABS in frontend.cpp says where each option
     // goes), shown as a column at the left of the settings page
-    enum { EXPERIENCE_TAB, DISPLAY_TAB, GRAPHICS_TAB, AUDIO_TAB, CONTROLS_TAB, GAME_TAB };
-    static constexpr int TAB_COUNT = 6;
+    enum { EXPERIENCE_TAB, DISPLAY_TAB, GRAPHICS_TAB, AUDIO_TAB, CONTROLS_TAB, GUNS_TAB, GAME_TAB };
+    static constexpr int TAB_COUNT = 7;
     static const wchar_t* const TAB_NAMES[TAB_COUNT];
     static int tab_of(Id id);
     struct OptionTab {

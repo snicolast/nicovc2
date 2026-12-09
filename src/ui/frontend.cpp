@@ -186,6 +186,7 @@ void FrontendSettings::load(const char* path) {
         else if (k == "edge_reload") edge_reload = on;
         else if (k == "language") language = v == "japanese" ? 1 : 0;
         else if (k == "gun_outputs") gun_outputs = on;
+        else if (k == "gun_border") gun_border = std::clamp(atoi(value), 0, 5);
         else if (k == "crosshairs") crosshair = on;
         else if (k == "crosshair_style") crosshair_style = v == "default" ? 0 : 1;
         else if (k == "gamepad_speed") pad_speed = std::clamp(atoi(value), 1, 10);
@@ -213,10 +214,10 @@ std::string FrontendSettings::text() const {
     snprintf(buf, sizeof(buf),
              "experience = %s\ndisplay_mode = %s\nresolution = %dx%d\nvsync = %d\nvolume = %d\n"
              "music = %d\neffects = %d\nsecond_mouse = %d\nedge_reload = %d\ncrosshairs = %d\ncrosshair_style = %s\ngamepad_speed = %d\ngamepads = %s\n"
-             "gun_outputs = %d\nlanguage = %s\n",
+             "gun_outputs = %d\ngun_border = %d\nlanguage = %s\n",
              experience ? "arcade" : "pc", MODES[std::clamp(display_mode, 0, Mode::COUNT - 1)], res_w, res_h, vsync, volume, music, effects, mice, edge_reload, crosshair,
              crosshair_style ? "custom" : "default", pad_speed, pad_player == 1 ? "1" : pad_player == 2 ? "2" : "auto",
-             gun_outputs, language ? "japanese" : "english");
+             gun_outputs, gun_border, language ? "japanese" : "english");
     std::string guns;   // GUN TEST's picks, when there are
     if (!gun_p1.empty()) guns += "gun_p1 = " + gun_p1 + "\n";
     if (!gun_p2.empty()) guns += "gun_p2 = " + gun_p2 + "\n";
@@ -286,7 +287,7 @@ bool Frontend::load_image(const std::string& path, std::vector<uint32_t>& px, in
 
 // ---- Menu contents and navigation ----
 
-const wchar_t* const Frontend::TAB_NAMES[Frontend::TAB_COUNT] = {L"EXPERIENCE", L"DISPLAY", L"GRAPHICS", L"AUDIO", L"CONTROLS", L"GAME"};
+const wchar_t* const Frontend::TAB_NAMES[Frontend::TAB_COUNT] = {L"EXPERIENCE", L"DISPLAY", L"GRAPHICS", L"AUDIO", L"CONTROLS", L"GUNS", L"GAME"};
 
 // Every settings option: its section, within the section the order shown, and
 // the heading of each group of rows (on its first one). This is the one place
@@ -303,19 +304,19 @@ const Frontend::OptionTab Frontend::OPTION_TABS[] = {
     {OPT_RT, GRAPHICS_TAB, L"RAY TRACING"}, {OPT_REFLECT, GRAPHICS_TAB},
     {OPT_HUD, GRAPHICS_TAB, L"ARCADE ART"}, {OPT_FLASH, GRAPHICS_TAB}, {OPT_ALPHA, GRAPHICS_TAB}, {OPT_CUTOUTS, GRAPHICS_TAB},
     {OPT_VOLUME, AUDIO_TAB, L"VOLUME"}, {OPT_MUSIC, AUDIO_TAB}, {OPT_EFFECTS, AUDIO_TAB},
-    {OPT_CONNECTED, CONTROLS_TAB, L"DEVICES"}, {OPT_PAD_PLAYER, CONTROLS_TAB}, {OPT_MICE, CONTROLS_TAB}, {OPT_GUN_TEST, CONTROLS_TAB}, {OPT_EDGE_RELOAD, CONTROLS_TAB},
-    {OPT_CROSSHAIR, CONTROLS_TAB, L"SIGHTS"}, {OPT_CROSS_STYLE, CONTROLS_TAB}, {OPT_CROSS_P1, CONTROLS_TAB}, {OPT_CROSS_P2, CONTROLS_TAB},
-    {OPT_PAD_SPEED, CONTROLS_TAB},
-    {OPT_GUN_OUTPUTS, CONTROLS_TAB, L"FEEDBACK"},
-    {OPT_KEYS_OPEN_P1, CONTROLS_TAB, L"KEYBOARD"}, {OPT_KEYS_OPEN_P2, CONTROLS_TAB},
-    // (their pages: not rows of the section, in their own list; here for the headings)
-    {OPT_KEYS_P1, CONTROLS_TAB, L"PLAYER 1 KEYS"}, {OPT_KEYS_P2, CONTROLS_TAB, L"PLAYER 2 KEYS"},
+    {OPT_CONNECTED, CONTROLS_TAB, L"GAMEPAD"}, {OPT_PAD_PLAYER, CONTROLS_TAB}, {OPT_PAD_SPEED, CONTROLS_TAB},
+    {OPT_CROSSHAIR, CONTROLS_TAB, L"SIGHT"}, {OPT_CROSS_STYLE, CONTROLS_TAB}, {OPT_CROSS_P1, CONTROLS_TAB}, {OPT_CROSS_P2, CONTROLS_TAB},
+    // (as The Lost World's and Star Wars Trilogy's GUNS)
+    {OPT_MICE, GUNS_TAB, L"MICE AND GUNS"}, {OPT_GUN_TEST, GUNS_TAB}, {OPT_EDGE_RELOAD, GUNS_TAB},
+    {OPT_KEYS_OPEN_P1, GUNS_TAB, L"KEYS AND BUTTONS"}, {OPT_KEYS_OPEN_P2, GUNS_TAB},
+    {OPT_GUN_OUTPUTS, GUNS_TAB, L"RECOIL AND BORDER"}, {OPT_GUN_BORDER, GUNS_TAB},
     {OPT_LANGUAGE, GAME_TAB, L"TEXTS"},
 };
 
 // Under each section's name in the column at the left
 static const wchar_t* const TAB_ABOUT[] = {L"PC edition or the arcade as it was", L"Screen, smoothing, picture",
-                                           L"Lighting, ray tracing, arcade art", L"Volume, music, effects", L"Guns, mice, gamepad, keys",
+                                           L"Lighting, ray tracing, arcade art", L"Volume, music, effects", L"Gamepad, sight",
+                                           L"Light guns, players' keys",
                                            L"Language of the texts"};
 
 const wchar_t* const Frontend::RECORD_TAB_NAMES[Frontend::RECORD_TAB_COUNT] = {L"ACHIEVEMENTS", L"STATS"};
@@ -335,7 +336,6 @@ int Frontend::tab_of(Id id) {
 }
 
 void Frontend::set_tab(int t) {
-    keys_page_ = -1;   // (a player's keys: the section's rows again)
     tab_ = (t + tab_count()) % tab_count();
     scroll_ = 0;
     // the settings page and the records: their first row (the column of sections is not a row)
@@ -523,7 +523,7 @@ std::vector<Frontend::Item> Frontend::items() const {
             {OPT_EFFECTS, L"EFFECTS", std::to_wstring(settings.effects), L"The part of the volume of the shots, the explosions and the voices"},
             {OPT_CONNECTED, L"GAMEPAD", connected,
              gamepads.empty() ? L"No gamepad found. Plug one in: it shows here as soon as the game sees it.  "
-                                L"The mouse is player 1; the keys are in PLAYER 1 KEYS and PLAYER 2 KEYS below"
+                                L"The mouse is player 1; the keys are in GUNS > PLAYER 1 KEYS and PLAYER 2 KEYS"
                               : L"Found: " + gamepads + L".  The stick moves the sight, A or RT shoots, B or LT reloads, START joins in or pauses",
              false},
             {OPT_PAD_PLAYER, L"GAMEPAD PLAYER", settings.pad_player == 1 ? L"PLAYER 1" : settings.pad_player == 2 ? L"PLAYER 2" : L"AUTO",
@@ -534,7 +534,7 @@ std::vector<Frontend::Item> Frontend::items() const {
              !mice_available ? L"Only on Windows"
                              : L"A second mouse or light gun that shoots during a game is player 2's gun, and player 2 joins",
              mice_available},
-            {OPT_GUN_TEST, L"GUN TEST", !mice_available ? std::wstring(L"N/A") : !settings.mice ? std::wstring(L"OFF") : std::wstring(L"OPEN"),
+            {OPT_GUN_TEST, L"GUN TEST", !mice_available ? std::wstring(L"N/A") : !settings.mice ? std::wstring(L"OFF") : std::wstring(L"OPEN..."),
              !mice_available  ? L"Only on Windows"
              : !settings.mice ? L"Turn SECOND MOUSE on first: then every mouse and light gun shows here"
                               : L"Every mouse and light gun Windows sees and what each one does; fire player 1's gun and then player 2's to keep them as those players' guns",
@@ -567,34 +567,21 @@ std::vector<Frontend::Item> Frontend::items() const {
              !outputs_note.empty() ? outputs_note
              : settings.gun_outputs ? L"Recoil, hits, bullets and lives for Hook Of The Reaper or QMamehook (MAME network outputs, port 8000)"
                                     : L"Turn on for light gun recoil and rumble (GUN4IR, OpenFIRE, Sinden...) through Hook Of The Reaper or QMamehook"},
+            {OPT_GUN_BORDER, L"WHITE BORDER", settings.gun_border ? std::to_wstring(settings.gun_border) + L"%" : std::wstring(L"OFF"),
+             L"A white frame around the screen, over the game and the menus, for Sinden light guns (they find the screen by it).  "
+             L"Its width is that share of the screen's height"},
             {OPT_LANGUAGE, L"LANGUAGE", settings.language ? L"JAPANESE" : L"ENGLISH",
              settings.language ? L"The texts as the Japanese cabinet shows them: stage names, reload hint, how to play, ranks"
                                : L"The texts of the export cabinets: stage names, reload hint, how to play and ranks in English"},
         };
-        // KEYBOARD: PLAYER 1 / 2 KEYS open their pages
+        // KEYS AND BUTTONS: PLAYER 1 / 2 KEYS open their page (frontend_keys.cpp)
         for (int p = 0; p < 2; p++)
-            all.push_back({p ? OPT_KEYS_OPEN_P2 : OPT_KEYS_OPEN_P1, p ? L"PLAYER 2 KEYS" : L"PLAYER 1 KEYS",
-                           keys_default[p] ? L"DEFAULT" : L"CHANGED",
-                           std::wstring(p ? L"Player 2's keys: aim, shoot, reload, coin and start.  As they came: the arrows aim, Right Ctrl shoots, Right Shift reloads, 6 / 2 coin and start"
-                                          : L"Player 1's keys: aim, shoot, reload, coin and start.  As they came player 1 plays with the mouse or a light gun, and 5 / 1 put the coin in and start") +
-                               L".  Choose it to change them, for a keyboard or an arcade cabinet's J-PAC; they add to the guns, mice and gamepads.  Kept in controls.ini, beside the game",
+            all.push_back({p ? OPT_KEYS_OPEN_P2 : OPT_KEYS_OPEN_P1, p ? L"PLAYER 2 KEYS" : L"PLAYER 1 KEYS", L"CHANGE...",
+                           std::wstring(p ? L"Player 2's" : L"Player 1's") +
+                               L" own keys to aim, shoot, reload, put a coin in and start: keys of the keyboard, a joystick's "
+                               L"buttons (a light gun's in gamepad mode) or a light gun's middle, 4 or 5 button.  " +
+                               (p ? L"6 and 2" : L"5 and 1") + L" always work too",
                            !key_rows.empty()});
-        if (keys_page_ >= 0) {   // a player's keys alone: a row per action (as the window gives them, runtime/bindings.h), RESET KEYS
-            std::vector<Item> list = {{TABS, L"", L"", pad_prompts ? L"LB / RB change the section" : L"Q / E or Tab change the section, or click one"}};
-            const int half = int(key_rows.size()) / 2;
-            for (int i = keys_page_ * half; i < (keys_page_ + 1) * half; i++) {
-                const KeyRow& r = key_rows[size_t(i)];
-                const bool listening = i == key_listen;
-                Item it{keys_page_ ? OPT_KEYS_P2 : OPT_KEYS_P1, r.label, listening ? key_listen_text : r.value, listening ? key_listen_hint : r.hint};
-                it.index = i;
-                list.push_back(it);
-            }
-            list.push_back({OPT_KEYS_RESET, L"RESET KEYS", keys_default[keys_page_] ? L"DEFAULT" : L"CHANGED",
-                            keys_page_ ? L"Choose it to put back player 2's keys as they came: the arrows, Right Ctrl (shoot) and Right Shift (reload).  6 / 2 always put the coin in and start"
-                                       : L"Choose it to put back player 1's keys as they came: none, player 1 plays with the mouse or a light gun.  5 / 1 always put the coin in and start"});
-            list.push_back({BACK, L"BACK", L"", L"Return to CONTROLS"});
-            return list;
-        }
         std::vector<Item> list = {{TABS, L"", L"", pad_prompts ? L"LB / RB change the section" : L"Q / E or Tab change the section, or click one"}};
         for (const OptionTab& o : OPTION_TABS)   // the section's options in their order
             for (const Item& it : all)
@@ -627,7 +614,6 @@ constexpr double INTRO_GAP = 0.085, INTRO_IN = 0.55, INTRO_AFTER = 0.2, PAUSE_AF
 void Frontend::open(Screen s) {
     const Screen was = screen_;
     screen_ = s;
-    keys_page_ = -1;
     selected_ = 0;
     scroll_ = 0;
     hovered_ = -1;
@@ -872,9 +858,11 @@ void Frontend::activate(const Item& it, int dir) {
         crosshair_pick = it.id == OPT_CROSS_P2 ? 1 : 0;
         push(Action::PickCrosshair);
         break;
-    case OPT_KEYS_OPEN_P1: case OPT_KEYS_OPEN_P2: open_keys_page(it.id == OPT_KEYS_OPEN_P2 ? 1 : 0); break;
-    case OPT_KEYS_P1: case OPT_KEYS_P2: key_row = it.index; push(Action::BindKey); break;
-    case OPT_KEYS_RESET: key_row = std::max(keys_page_, 0); push(Action::BindReset); break;
+    case OPT_KEYS_OPEN_P1: case OPT_KEYS_OPEN_P2: open_keys(it.id == OPT_KEYS_OPEN_P2 ? 1 : 0); break;
+    case OPT_GUN_BORDER:   // OFF, 1..5 %; a click past the top starts again from OFF
+        settings.gun_border = dir > 0 && settings.gun_border >= 5 && wrap_ ? 0 : std::clamp(settings.gun_border + dir, 0, 5);
+        push(Action::SettingsChanged);
+        break;
     case OPT_PAD_SPEED:
         settings.pad_speed = dir > 0 && settings.pad_speed == 10 && wrap_ ? 1 : std::clamp(settings.pad_speed + dir, 1, 10);
         push(Action::SettingsChanged);
@@ -916,23 +904,7 @@ int Frontend::index_of(Id id) const {
     return 0;
 }
 
-void Frontend::open_keys_page(int player) {
-    keys_page_ = player;
-    scroll_ = 0;
-    selected_ = 1;   // its first row
-    hovered_ = -1;
-    dirty_ = true;
-}
-
 void Frontend::back() {
-    if (screen_ == Screen::Options && keys_page_ >= 0) {   // a player's keys: back onto its row in CONTROLS
-        const Id row = keys_page_ ? OPT_KEYS_OPEN_P2 : OPT_KEYS_OPEN_P1;
-        keys_page_ = -1;
-        selected_ = index_of(row);
-        hovered_ = -1;
-        dirty_ = true;
-        return;
-    }
     switch (screen_) {
     case Screen::Options:
         if (!options_from_pause_ && settings.experience != settings.running) { push(Action::Restart); break; }   // the other EXPERIENCE: now
@@ -950,11 +922,15 @@ void Frontend::back() {
     case Screen::Pause: push(Action::Resume); break;
     case Screen::Main: selected_ = index_of(QUIT); dirty_ = true; break;
     case Screen::Debug: open(Screen::Main); selected_ = index_of(DEBUG); slide_from_ = -1; slide_intro_ = false; break;
-    case Screen::GunTest:   // onto its row in CONTROLS
-        tab_ = CONTROLS_TAB;
+    case Screen::GunTest:   // onto its row in GUNS
+    case Screen::Keys: {
+        const Id row = screen_ == Screen::GunTest ? OPT_GUN_TEST : keys_player_ ? OPT_KEYS_OPEN_P2 : OPT_KEYS_OPEN_P1;
+        if (screen_ == Screen::Keys && key_listen >= 0) push(Action::BindCancel);
+        tab_ = GUNS_TAB;
         open(Screen::Options);
-        selected_ = index_of(OPT_GUN_TEST);
+        selected_ = index_of(row);
         break;
+    }
     default: break;
     }
 }
@@ -964,12 +940,13 @@ bool Frontend::key(MenuKey k) {
     if (splash()) { skip_splash(); return true; }
     if (slide_from_ >= 0) finish_slide();   // the entries moving: in place at once, and the key does its job
     if (drop_open_) return drop_key(k);
+    if (screen_ == Screen::Keys) return keys_key(k);
     if (screen_ == Screen::GunTest) {
         switch (k) {
         case MenuKey::Enter:   // pick the guns again, player 1's first
             if (!gun_step_) gun_step_ = 1;
             break;
-        case MenuKey::Clear:   // back to the first and second gun to fire
+        case MenuKey::Reset:   // back to the first and second gun to fire
             if (gun_step_ || (settings.gun_p1.empty() && settings.gun_p2.empty())) break;
             settings.gun_p1.clear(), settings.gun_p2.clear();
             push(Action::SettingsChanged);
@@ -993,8 +970,7 @@ bool Frontend::key(MenuKey k) {
         return true;
     bool option_row = list[selected_].id > OPT_FIRST || debug_choice(list[selected_].id);
     bool tabs_row = list[selected_].id == TABS;
-    bool keys_row = key_row_id(list[selected_].id) || list[selected_].id == OPT_KEYS_RESET ||   // (only ENTER: no values to step through)
-                    list[selected_].id == OPT_KEYS_OPEN_P1 || list[selected_].id == OPT_KEYS_OPEN_P2;
+    bool keys_row = list[selected_].id == OPT_KEYS_OPEN_P1 || list[selected_].id == OPT_KEYS_OPEN_P2;   // (only ENTER opens its page)
     if (screen_ == Screen::Records) switch (k) {   // sections and rows as on the settings page; nothing to change
         case MenuKey::TabPrev: case MenuKey::PageUp: case MenuKey::Left: set_tab(tab_ - 1); return true;
         case MenuKey::TabNext: case MenuKey::PageDown: case MenuKey::Right: set_tab(tab_ + 1); return true;
@@ -1023,9 +999,6 @@ bool Frontend::key(MenuKey k) {
         if (tabs_row) set_tab(tab_ + 1);
         else if (option_row && list[selected_].enabled && !keys_row) activate(list[selected_], +1);
         return true;
-    case MenuKey::Clear:   // PLAYER 1 / 2 KEYS: the action's key gone
-        if (key_row_id(list[selected_].id)) { key_row = list[selected_].index; push(Action::BindClear); }
-        return true;
     case MenuKey::Enter:
         hovered_ = -1;
         if (list[selected_].enabled) activate(list[selected_], +1);
@@ -1039,6 +1012,7 @@ void Frontend::mouse_move(int x, int y) {
     mouse_x_ = x;
     mouse_y_ = y;
     if (splash() || screen_ == Screen::GunTest) return;
+    if (screen_ == Screen::Keys) { keys_hover(x, y); return; }
     if (slide_from_ >= 0) return;
     int hit = -1;
     for (size_t i = 0; i < hit_.size(); i++)
@@ -1056,6 +1030,7 @@ void Frontend::click(int x, int y) {
         if (!gun_step_ && back_rect_.has(x, y)) back();
         return;
     }
+    if (screen_ == Screen::Keys) { keys_click(x, y); return; }
     if (drop_open_) {   // a value, or away from the list: closed
         for (int k = 0; k < int(drop_rects_.size()); k++)
             if (drop_rects_[k].has(x, y)) { drop_pick(drop_top_ + k); return; }
@@ -1097,6 +1072,7 @@ void Frontend::click(int x, int y) {
 
 void Frontend::wheel(int x, int y, int delta) {
     if (!active() || delta == 0 || screen_ == Screen::GunTest) return;
+    if (screen_ == Screen::Keys) { if (key_listen < 0) keys_key(delta > 0 ? MenuKey::Up : MenuKey::Down); return; }
     if (drop_open_) {
         drop_key(delta > 0 ? MenuKey::Up : MenuKey::Down);
         return;
@@ -1307,6 +1283,7 @@ bool Frontend::first_value(Id id) {
     case OPT_CROSS_STYLE: s.crosshair_style = 0; break;
     case OPT_PAD_SPEED: s.pad_speed = 1; break;
     case OPT_GUN_OUTPUTS: s.gun_outputs = true; break;
+    case OPT_GUN_BORDER: s.gun_border = 0; break;
     default: return false;   // GAMEPAD shows what is plugged in, GUN TEST opens a page, PLAYER 1 / 2 PICTURE the file dialog
     }
     return true;
@@ -2087,7 +2064,7 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
     light_bar(mx + U(38), U(134), U(36), std::max(2, U(5)));
     std::wstring crumb = std::wstring(over_game ? L"Pause" : L"Main menu") + L"  ›  " +
                          (rec ? L"Records" : over_game ? L"Settings" : L"Options") + L"  ›  " + title_case(tab_label(tab_)) +
-                         (keys_page_ >= 0 ? keys_page_ ? L"  ›  Player 2 keys" : L"  ›  Player 1 keys" : L"");
+                         L"";
     text(ROW_MEDIUM, U(24), crumb, mx + U(92), U(120), 0, {PAGE_DIM, PAGE_DIM});
     if (logo_.w > 0) {   // the game's logo (res/menu/logo.png), right-aligned over the panel
         const int lh = U(158), lw = lh * logo_.w / logo_.h;
@@ -2223,8 +2200,8 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
             uint32_t vc = it.enabled ? VALUE : PAGE_FAINT;
             vx0 = right - text(ROW, label_px, it.value, right, ty, 2, sel && it.enabled ? gold : Style{vc, vc, 0, 0, 1, U(2)});
         }
-        if (sel && it.enabled && !rec && !key_row_id(it.id) && it.id != OPT_KEYS_RESET && it.id != OPT_KEYS_OPEN_P1 && it.id != OPT_KEYS_OPEN_P2) {   // (a key row: ENTER, no values to step through)
-            triangle(vx0 - U(20), cy, U(14), -1, GOLD_BOTTOM, 1);
+        if (sel && it.enabled && !rec) {   // (PLAYER 1 / 2 KEYS open their page: one arrow)
+            if (it.id != OPT_KEYS_OPEN_P1 && it.id != OPT_KEYS_OPEN_P2) triangle(vx0 - U(20), cy, U(14), -1, GOLD_BOTTOM, 1);
             triangle(right + U(13), cy, U(14), +1, GOLD_BOTTOM, 1);
         }
         hit_[1 + k] = {rows_x0 - U(18), y, rows_x1 + U(4), y + row_h};
@@ -2290,14 +2267,11 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
     if (rec) keys = pad_prompts   // nothing to change
         ? std::vector<Key>{{L"LS", nullptr, L"SELECT"}, {L"LB", nullptr, L""}, {L"RB", nullptr, L"SECTION"}, {L"B", nullptr, L"BACK"}}
         : std::vector<Key>{{nullptr, L"UP / DOWN", L"SELECT"}, {nullptr, L"Q / E", L"SECTION"}, {nullptr, L"ESC", L"BACK"}};
-    // PLAYER 1 / 2 KEYS: ENTER listens, DEL clears; RESET KEYS: ENTER resets (no values to step through: CHANGE gone)
-    const bool key_sel = selected_ > 0 && selected_ < n && key_row_id(list[selected_].id);
-    const bool reset_sel = selected_ > 0 && selected_ < n && list[selected_].id == OPT_KEYS_RESET;
+    // PLAYER 1 / 2 KEYS: ENTER opens their page (no values to step through: CHANGE gone)
     const bool open_sel = selected_ > 0 && selected_ < n && (list[selected_].id == OPT_KEYS_OPEN_P1 || list[selected_].id == OPT_KEYS_OPEN_P2);
-    const wchar_t* enter = key_sel ? L"SET KEY" : reset_sel ? L"RESET" : open_sel ? L"OPEN" : L"LIST";
+    const wchar_t* enter = open_sel ? L"OPEN" : L"LIST";
     if (!rec) keys.insert(keys.begin() + (pad_prompts ? 1 : 2), pad_prompts ? Key{L"A", nullptr, enter} : Key{nullptr, L"ENTER", enter});
-    if (key_sel) keys.insert(keys.begin() + (pad_prompts ? 2 : 3), pad_prompts ? Key{L"Y", nullptr, L"CLEAR"} : Key{nullptr, L"DEL", L"CLEAR"});
-    if ((key_sel || reset_sel || open_sel) && !pad_prompts) keys.erase(keys.begin() + 1);
+    if (open_sel && !pad_prompts) keys.erase(keys.begin() + 1);
     int kh = U(34), kx = mx;
     for (const Key& k : keys) prompt(kx, h - U(38) - kh / 2, kh, k.pad, k.key, k.what);
 }
@@ -2381,7 +2355,7 @@ bool Frontend::draw(int w, int h, std::vector<uint32_t>& out) {
     // Main, Pause, DEBUG: what is under the entries (the paused game's darkening, the shade, the
     // logo) is the same picture after picture, made once (it took most of each picture's time,
     // so the entries moved at a low rate while they slid and glided)
-    const bool side = !page() && screen_ != Screen::GunTest;
+    const bool side = !page() && screen_ != Screen::GunTest && screen_ != Screen::Keys;
     const int base_kind = screen_ == Screen::Pause ? 1 : PREVIEW_RELEASE && screen_ == Screen::Main ? 2 : 0;
     const bool base_ok = side && side_base_w_ == w && side_base_h_ == h && side_base_kind_ == base_kind &&
                          side_base_.size() == size_t(w) * h;
@@ -2400,6 +2374,11 @@ bool Frontend::draw(int w, int h, std::vector<uint32_t>& out) {
     }
     if (screen_ == Screen::GunTest) {   // drawn again whenever the window says a gun changed (invalidate)
         draw_gun_test(over_game());
+        dirty_ = false;
+        return true;
+    }
+    if (screen_ == Screen::Keys) {   // drawn again when the window's key_rows change (invalidate)
+        draw_keys(over_game());
         dirty_ = false;
         return true;
     }
@@ -2559,5 +2538,168 @@ void Frontend::draw_gun_test(bool over_game) {
         back_rect_ = {x0, ky, kx, ky + kh};
     } else {
         prompt(kx, ky, kh, L"B", L"ESC", gun_step_ == 1 ? L"CANCEL" : L"ONLY ONE GUN");
+    }
+}
+
+// ---- PLAYER 1 KEYS and PLAYER 2 KEYS (GUNS), as The Lost World's and Star Wars Trilogy's KEYS ----
+// Each of the player's actions a row: its name and its two inputs, each a key of the keyboard, a
+// joystick's button (a light gun in gamepad mode: a GUN4IR's START and SELECT) or a mouse's or
+// light gun's middle, 4 or 5 button (runtime/bindings.h, kept in controls.ini). ENTER (a click)
+// and the next key or button pressed changes the cell chosen; Q / E the other player's
+
+namespace {
+constexpr uint32_t LISTEN = 0xFFB347, NOTE = 0xE8C890, CELL_LINE = 0x46526A;
+}  // namespace
+
+void Frontend::open_keys(int player) {
+    keys_player_ = std::clamp(player, 0, 1);
+    keys_row_ = keys_col_ = 0;
+    open(Screen::Keys);
+}
+
+bool Frontend::keys_key(MenuKey k) {
+    dirty_ = true;
+    if (key_listen >= 0) {   // the window takes every input meanwhile; Esc and BACK cancel
+        if (k == MenuKey::Back) push(Action::BindCancel);
+        return true;
+    }
+    const int acts = int(key_rows.size()) / 2;
+    if (acts <= 0) {
+        if (k == MenuKey::Back) back();
+        return true;
+    }
+    switch (k) {
+    case MenuKey::Up: keys_row_ = (keys_row_ + acts - 1) % acts; break;
+    case MenuKey::Down: keys_row_ = (keys_row_ + 1) % acts; break;
+    case MenuKey::Left: case MenuKey::Right: keys_col_ ^= 1; break;
+    case MenuKey::Enter:   // the next key or button pressed is it
+        key_row = keys_player_ * acts + keys_row_, key_slot = keys_col_;
+        push(Action::BindKey);
+        break;
+    case MenuKey::Clear:   // none
+        key_row = keys_player_ * acts + keys_row_, key_slot = keys_col_;
+        push(Action::BindClear);
+        break;
+    case MenuKey::Reset:   // the player's keys as they came
+        key_row = keys_player_;
+        push(Action::BindReset);
+        break;
+    case MenuKey::TabPrev: case MenuKey::TabNext: case MenuKey::PageUp: case MenuKey::PageDown:   // the other player's
+        keys_player_ ^= 1;
+        break;
+    case MenuKey::Back: back(); break;
+    default: break;
+    }
+    return true;
+}
+
+void Frontend::keys_hover(int x, int y) {
+    if (key_listen >= 0) return;
+    for (int i = 0; i < int(keys_cells_.size()); i++)
+        if (keys_cells_[size_t(i)].has(x, y) && (i / 2 != keys_row_ || i % 2 != keys_col_)) {
+            keys_row_ = i / 2, keys_col_ = i % 2;
+            dirty_ = true;
+        }
+}
+
+void Frontend::keys_click(int x, int y) {
+    if (back_rect_.has(x, y)) {   // BACK, or CANCEL while it listens
+        keys_key(MenuKey::Back);
+        return;
+    }
+    if (key_listen >= 0) return;
+    for (int i = 0; i < int(keys_cells_.size()); i++)
+        if (keys_cells_[size_t(i)].has(x, y)) {
+            keys_row_ = i / 2, keys_col_ = i % 2;
+            keys_key(MenuKey::Enter);
+            return;
+        }
+}
+
+void Frontend::draw_keys(bool over_game) {
+    auto U = [&](float v) { return int(v * u_ + 0.5f); };
+    const int w = w_, h = h_;
+    fill(0, 0, w, h, PANEL, over_game ? 0.9f : 0.84f);
+    const int margin = std::max(U(56), (w - U(1728)) / 2);
+    const int p = keys_player_;
+    const uint32_t col = p ? P2_COLOUR : P1_COLOUR;
+    text(TITLE, U(80), p ? L"PLAYER 2 KEYS" : L"PLAYER 1 KEYS", margin, U(34), 0, {0xFFFFFF, 0xE2EAF4, 0, 0, 1, U(3)});
+    light_bar(margin + U(38), U(134), U(36), std::max(2, U(5)));
+    text(ROW_MEDIUM, U(24), std::wstring(over_game ? L"Pause  ›  Settings" : L"Main menu  ›  Options") + L"  ›  Guns  ›  " +
+                                (p ? L"Player 2 keys" : L"Player 1 keys"),
+         margin + U(92), U(120), 0, {PAGE_DIM, PAGE_DIM});
+
+    const int list0 = margin, list1 = std::min(w - margin, list0 + U(1100));
+    int y = U(180);
+    const std::wstring about = std::wstring(L"Two for each control, besides ") + (p ? L"6 and 2" : L"5 and 1") +
+                               L" (coin and START), the mice, the light guns and the gamepads.  A key, a joystick's button "
+                               L"(a light gun in gamepad mode) or a light gun's middle, 4 or 5 button.";
+    for (const std::wstring& line : wrap(BODY, U(23), about, list1 - list0 - U(20))) {
+        text(BODY, U(23), line, margin, y, 0, {0xD6DEEA, 0xD6DEEA});
+        y += U(32);
+    }
+
+    // The controls
+    const int acts = int(key_rows.size()) / 2;
+    const int label_w = U(300), gap = U(16);
+    const int cell_w = std::max(U(120), (list1 - list0 - label_w - gap * 2) / 2);
+    const int top = std::max(y + U(24), U(270));
+    const int row_h = acts ? std::clamp((h - U(220) - top) / acts, U(40), U(64)) : U(64);
+    keys_row_ = std::clamp(keys_row_, 0, std::max(0, acts - 1));
+    keys_cells_.clear();
+    for (int a = 0; a < acts; a++) {
+        const KeyRow& r = key_rows[size_t(p * acts + a)];
+        const int ry = top + a * row_h, rb = ry + row_h - U(6);
+        const bool row_on = a == keys_row_;
+        fill(list0, ry, list1, rb, 0x000000, 0.4f);
+        if (row_on) hgrad(list0, ry, list1, rb, col, 0.22f, 0.04f);
+        fill(list0, ry, list0 + std::max(3, U(5)), rb, col, row_on ? 1.0f : 0.4f);
+        const int px = std::min(U(28), (rb - ry) * 3 / 5);
+        text(ITEM, px, r.label, list0 + U(26), ry + (rb - ry - px) / 2 - U(2), 0,
+             row_on ? Style{0xFFFFFF, 0xE2EAF4, EDGE, U(2)} : Style{PALE_TOP, PALE_BOTTOM, EDGE, U(2), 0.9f});
+        for (int c = 0; c < 2; c++) {
+            const int x0 = list0 + label_w + c * (cell_w + gap), x1 = x0 + cell_w;
+            const int y0 = ry + U(6), y1 = rb - U(6);
+            const bool on = row_on && c == keys_col_;
+            const bool listen = key_listen == p * acts + a && key_listen_slot == c;
+            fill(x0, y0, x1, y1, 0x000000, 0.45f);
+            frame(x0, y0, x1, y1, std::max(1, on || listen ? U(2.5f) : U(1.5f)), listen ? LISTEN : on ? col : CELL_LINE, on || listen ? 1.0f : 0.8f);
+            std::wstring v = listen ? std::wstring(L"PRESS A KEY OR BUTTON") : r.slot[c].empty() ? std::wstring(L"NONE") : r.slot[c];
+            const int vpx = std::min(U(22), (y1 - y0) * 3 / 5);
+            if (measure(ITEM, vpx, v) > cell_w - U(24)) {   // a long device name: as much as fits
+                while (v.size() > 1 && measure(ITEM, vpx, v + L"...") > cell_w - U(24)) v.pop_back();
+                v += L"...";
+            }
+            text(ITEM, vpx, v, (x0 + x1) / 2, (y0 + y1 - vpx) / 2 - U(2), 1,
+                 listen ? Style{LISTEN, LISTEN} : !r.slot[c].empty() ? Style{VALUE, VALUE, EDGE, U(2)} : Style{DIM, DIM});
+            keys_cells_.push_back({x0, y0, x1, y1});
+        }
+    }
+
+    // What just happened: a key that is always something else, a gun's trigger, an input moved
+    int ny = top + acts * row_h + U(14);
+    if (!key_listen_hint.empty())
+        for (const std::wstring& line : wrap(BODY, U(22), key_listen_hint, list1 - list0 - U(20))) {
+            text(BODY, U(22), line, list0 + U(10), ny, 0, {NOTE, NOTE});
+            ny += U(32);
+        }
+
+    // The key help along the bottom
+    fill(0, h - U(76), w, h, 0x000000, 0.5f);
+    fill(0, h - U(76), w, h - U(76) + std::max(1, U(1)), PAGE_LINE, 1);
+    const int kh = U(34), ky = h - U(38) - kh / 2;
+    int kx = margin;
+    if (key_listen >= 0) {
+        const int x0 = kx;
+        prompt(kx, ky, kh, L"B", L"ESC", L"CANCEL");
+        back_rect_ = {x0, ky, kx, ky + kh};
+    } else {
+        prompt(kx, ky, kh, L"A", L"ENTER", L"CHANGE");
+        if (!pad_prompts) prompt(kx, ky, kh, nullptr, L"DEL", L"NONE");
+        prompt(kx, ky, kh, L"Y", L"R", L"AS THEY CAME");
+        prompt(kx, ky, kh, L"LB", L"Q / E", p ? L"PLAYER 1" : L"PLAYER 2");
+        const int x0 = kx;
+        prompt(kx, ky, kh, L"B", L"ESC", L"BACK");
+        back_rect_ = {x0, ky, kx, ky + kh};
     }
 }

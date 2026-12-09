@@ -356,40 +356,27 @@ struct Listen
 {
   bool on = false;
   int act = -1;
+  int slot = 0;                 /* which of its two (KEYS' column) */
   double since = 0;
   std::wstring reject;          /* a key the game keeps: said, still listening */
   std::wstring done, note;      /* just taken, and what it took from */
   double done_at = -1;
 } g_l;
 
-/* Gives `input` to `act` alone. It leaves any other action it was on; one left with nothing gets
- * what `act` had (they swap). Returns what to say about it */
-std::wstring assign(int act, int input)
+/* Gives `input` to `act`'s `slot` (as The Lost World's and Star Wars Trilogy's KEYS): taken from
+ * wherever else it was, and said so. Returns what to say about it */
+std::wstring assign(int act, int slot, int input)
 {
   int(*t)[BIND_SLOTS] = lay().key;
-  int old[BIND_SLOTS];
-  std::copy(t[act], t[act] + BIND_SLOTS, old);
   std::wstring note;
   for (int a = 0; a < ACT_COUNT; a++)
-  {
-    if (a == act) continue;
-    bool had = false;
     for (int s = 0; s < BIND_SLOTS; s++)
-      if (t[a][s] == input) t[a][s] = -1, had = true;
-    if (!had) continue;
-    std::sort(t[a], t[a] + BIND_SLOTS, [](int x, int y) { return (x >= 0) > (y >= 0); });   /* what is left first */
-    const std::wstring what = key_label(input);
-    if (t[a][0] < 0 && fixed_key(a) < 0)   /* left with nothing: it takes the old ones (but not `input`) */
-    {
-      int s = 0;
-      for (int o : old)
-        if (o >= 0 && o != input) t[a][s++] = o;
-      note = what + L" was " + act_name(a) + L"'s: " + act_name(a) + L" is now " + labels(a, t[a]);
-    }
-    else note = what + L" was also " + act_name(a) + L"'s: " + act_name(a) + L" keeps " + labels(a, t[a]);
-  }
-  t[act][0] = input;   /* the action's key now (a second one: in controls.ini, by hand) */
-  for (int s = 1; s < BIND_SLOTS; s++) t[act][s] = -1;
+      if (t[a][s] == input && !(a == act && s == slot))
+      {
+        t[a][s] = -1;
+        if (a != act) note = key_label(input) + L" was " + (a < ACTS_PER_PLAYER ? L"player 1's " : L"player 2's ") + ACT[a % ACTS_PER_PLAYER].label + L": not any more";
+      }
+  t[act][std::clamp(slot, 0, BIND_SLOTS - 1)] = input;
   return note;
 }
 
@@ -558,6 +545,8 @@ std::vector<BindRow> bind_rows()
     BindRow r;
     r.label = ACT[a0].label;
     r.value = labels(a, in);
+    for (int k = 0; k < BIND_SLOTS; k++) r.slot[k] = in[k] >= 0 ? key_label(in[k]) : L"";
+    if (fixed_key(a) >= 0) r.fixed = key_label(fixed_key(a));
     const std::wstring who = p ? L"Player 2" : L"Player 1";
     if (a0 <= P1_RIGHT)
       r.hint = who + L"'s sight moves while it is held, as fast as GAMEPAD SPEED sets.  With two light guns (SECOND MOUSE) the guns aim";
@@ -583,12 +572,13 @@ bool bind_is_default(int player)
   return true;
 }
 
-void bind_listen(int act)
+void bind_listen(int act, int slot)
 {
   if (act < 0 || act >= ACT_COUNT) return;
   g_l = Listen{};
   g_l.on = true;
   g_l.act = act;
+  g_l.slot = std::clamp(slot, 0, BIND_SLOTS - 1);
   g_l.since = now_s();
 }
 
@@ -603,6 +593,8 @@ int bind_listen_act()
   expire();
   return g_l.on ? g_l.act : -1;
 }
+
+int bind_listen_slot() { return g_l.slot; }
 
 std::wstring bind_listen_text()
 {
@@ -620,6 +612,13 @@ std::wstring bind_listen_hint()
   if (g_l.done_at >= 0) return g_l.note.empty() ? L"Saved in controls.ini, beside the game" : g_l.note;
   return (g_l.reject.empty() ? L"" : g_l.reject + L".  ") + L"Press the key or button for " + act_name(g_l.act) +
          L": a key, a gamepad's or joystick's button, or a mouse's or light gun's middle, 4 or 5 button.  Esc cancels.  Esc, 1, 2, 5, 6, 9, F2, F3, F9, F11, Tab and + / - stay the game's";
+}
+
+std::wstring bind_listen_note()
+{
+  expire();
+  if (!g_l.on) return L"";
+  return g_l.done_at >= 0 ? g_l.note : g_l.reject;
 }
 
 void bind_listen_cancel() { g_l = Listen{}; }
@@ -664,7 +663,7 @@ void bind_take_joy(unsigned joystick_id, int button)
 namespace {
 void take(int sc)
 {
-  const std::wstring note = assign(g_l.act, sc);
+  const std::wstring note = assign(g_l.act, g_l.slot, sc);
   save();
   g_l.done = std::wstring(ACT[g_l.act % ACTS_PER_PLAYER].label) + L": " + key_label(sc);
   g_l.note = note;
@@ -673,10 +672,11 @@ void take(int sc)
 }
 }  // namespace
 
-void bind_clear(int act)
+void bind_clear(int act, int slot)
 {
   if (act < 0 || act >= ACT_COUNT) return;
-  std::fill(lay().key[act], lay().key[act] + BIND_SLOTS, -1);
+  if (slot >= 0 && slot < BIND_SLOTS) lay().key[act][slot] = -1;
+  else std::fill(lay().key[act], lay().key[act] + BIND_SLOTS, -1);
   save();
   printf("[controls] %s cleared\n", ini_key(act).c_str());
 }

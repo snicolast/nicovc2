@@ -64,21 +64,27 @@ bool bind_takes_mouse_button(int sdl_button);
 struct BindRow
 {
   std::wstring label, value, hint;
+  std::wstring slot[BIND_SLOTS];   /* each of its two inputs' name ("": none), the KEYS page's cells */
+  std::wstring fixed;              /* COIN and START's own key (5, 1, 6, 2; "": none) */
 };
 std::vector<BindRow> bind_rows();
 bool bind_is_default(int player = -1);   /* -1: both players */
-void bind_listen(int act);          /* the row chosen: the next key pressed becomes it */
+void bind_listen(int act, int slot = 0);   /* the cell chosen: the next key pressed becomes it */
 bool bind_listening();              /* waiting for a key (8 seconds, then it gives up) */
 int bind_listen_act();              /* which action (-1: none) */
+int bind_listen_slot();             /* and which of its two */
 std::wstring bind_listen_text();    /* the row's value meanwhile: PRESS A KEY, or what was taken or refused */
 std::wstring bind_listen_hint();    /* and the panel's description */
+/* KEYS' line under the controls: a key the game keeps (still listening), or what an input just
+ * taken was before ("" nothing to say) */
+std::wstring bind_listen_note();
 void bind_listen_cancel();          /* Esc, a click */
 void bind_take_key(int scancode);   /* a key pressed while listening */
 void bind_take_joy(unsigned joystick_id, int button);   /* a joystick's button (a gamepad's too) pressed while listening */
 /* a mouse's button pressed while listening: the middle one, 4 and 5 are taken (`device`: which
  * mouse, "" unknown); the trigger and the right button stay the gun's, and it says so */
 void bind_take_mouse(int sdl_button, const std::string &device);
-void bind_clear(int act);           /* Delete / R / the pad's Y on a row: the action has no key (COIN, START: only theirs) */
+void bind_clear(int act, int slot = -1);   /* Delete on a cell: that input gone (-1: both; COIN, START: only theirs) */
 void bind_reset(int player = -1);    /* RESET KEYS: a player's keys as they came (-1: both) */
 
 /* controls.ini's name of a key, as Sega Rally 2 writes it (A, 7, NUM 0, F5, LEFT CTRL, OEM 1...),
