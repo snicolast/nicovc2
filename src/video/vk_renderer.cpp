@@ -1893,6 +1893,16 @@ bool VkRenderer::finish(int x, int y, int w, int h, const std::string *shot)
       vkCmdDraw(cmd, 3, 1, 0, 0);
     }
   }
+  if (gun_border > 0.f && extent.width >= 8 && extent.height >= 8)   /* WHITE BORDER (Sinden light guns), as The Lost World's: over everything */
+  {
+    const uint32_t ew = extent.width, eh = extent.height;
+    const uint32_t band = std::clamp(uint32_t(gun_border * float(eh) + 0.5f), 1u, std::min(ew, eh) / 4);
+    VkClearAttachment white{VK_IMAGE_ASPECT_COLOR_BIT, 0, {}};
+    white.clearValue.color = {{1.f, 1.f, 1.f, 1.f}};
+    const VkClearRect bands[4] = {{{{0, 0}, {ew, band}}, 0, 1}, {{{0, int32_t(eh - band)}, {ew, band}}, 0, 1},
+                                  {{{0, int32_t(band)}, {band, eh - 2 * band}}, 0, 1}, {{{int32_t(ew - band), int32_t(band)}, {band, eh - 2 * band}}, 0, 1}};
+    vkCmdClearAttachments(cmd, 1, &white, 4, bands);
+  }
   vkCmdEndRendering(cmd);
   const bool copy = shot && swap_readable && need_readback(VkDeviceSize(extent.width) * extent.height * 4);
   if (shot && !copy) printf("vulkan: this window's picture cannot be read back\n");

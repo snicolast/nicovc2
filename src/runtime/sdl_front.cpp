@@ -170,6 +170,7 @@ void SdlFront::apply_settings()
     scene_asked = asked;
     if (!scene_forced) scene_test = asked, rt_world_map = world_map || scene_test == SCENE_WORLD;
   }
+  win.gun_border = win.vk.gun_border = float(std::clamp(s.gun_border, 0, 5)) / 100.f;   /* WHITE BORDER, over the game and the menus */
   if (win.use_gpu)
   {
     VkRenderer &vk = win.vk;
