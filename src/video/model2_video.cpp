@@ -2133,12 +2133,16 @@ const u32 *Model2Video::geo_object_data(geo_state &geo, u32 opcode, const u32 *i
 	/* SUN: the world's light (the game's, the same in every stage) replaced by the sun's */
 	float (&ambient)[32] = m_game_ambient;
 	const bool sun = m_sun_ready && (world || m_flash_on);
+	/* the window's lens, to take the corners back into the camera's space: SUN shadows, and REAL
+	 * DEPTH's what lies flat and which way a face looks, so with SUN off too (kept only under the
+	 * sun's light, every face of ARCADE ORIGINAL looked at the camera: its floors and ceilings
+	 * stood, and a jewellery's ceiling hid the lamps set into it in FILE 1) */
+	if (geo.focus.x != 0.f && geo.focus.y != 0.f) m_sun_focus[m_raster->cur_window & 0xff][0] = geo.focus.x, m_sun_focus[m_raster->cur_window & 0xff][1] = geo.focus.y;
 	if (sun)
 	{
 		geo.light = m_sun_light;
 		m_sun_shading = true;
 		m_scene_more[scene_at].casts = true;   /* SCENE DRAWN */
-		if (geo.focus.x != 0.f && geo.focus.y != 0.f) m_sun_focus[m_raster->cur_window & 0xff][0] = geo.focus.x, m_sun_focus[m_raster->cur_window & 0xff][1] = geo.focus.y;
 		for (int i = 0; i < 32; i++)   /* the ambient of the lit ones: the unlit (diffuse 0) shine as they are */
 			{
 				ambient[i] = geo.texture_parameters[i].ambient;
@@ -4945,6 +4949,7 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
   const raster_state *raster = m_raster.get();
   out.instances.clear(), out.faces = 0, out.left_out = 0, out.between = between, out.moving = 0, out.cutouts = 0;
   out.boxes.clear();
+  std::vector<uint32_t> models;   /* (STACKED, below: each instance's model) */
   /* MOTION SMOOTH: how the camera and each object turned since the previous list (once a list: the
    * pictures between two lists are this one's objects again, another part of the way) */
   const FrameMotion::Turns turns = between ? m_motion->turns(raster->poly_list, raster->poly_list_index) : FrameMotion::Turns();
@@ -5087,6 +5092,7 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
     }
     out.boxes.emplace_back();
     std::copy(more.box, more.box + 6, out.boxes.back().begin());
+    models.push_back(in.model);
     {   /* the planes its polygons are cut by, as the rasterizer makes them from its window (model2_3d_push) */
       const int16_t *c = w.center[in.center & 3];
       const float left = float(c[0] - w.viewport[0]), right = float(w.viewport[2] - c[0]);
@@ -5111,6 +5117,61 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
         for (size_t k = hud_at; k < out.tables.size() && !known; k += 2) known = out.tables[k] == key;
         if (!known) out.tables.push_back(key), out.tables.push_back(entry);
       }
+  }
+  /* STACKED: copies of one model that meet, one on the other (a fire escape's flights, FILE 1):
+   * where one's faces touch the other's they are a hair apart, and the board's 16 bits of sort
+   * depth put them in one depth in some frames and not in others (scene.vert gives them more).
+   * One above the other: not those one after another along the ground (FILE 3's train cars, whose
+   * ceilings' order the 16 bits hold better) */
+  if (m_workram)
+  {
+    const float pitch = float(m_pitch_kept) * (2.f * 3.14159265f / 65536.f);
+    const float up[3] = {0.f, std::cos(pitch), std::sin(pitch)};   /* (export_polygons') */
+    const size_t n = std::min(out.instances.size(), models.size());
+    std::vector<std::array<float, 6>> seen(n);
+    for (size_t i = 0; i < n; i++)
+    {
+      const GpuInstance &g = out.instances[i];
+      const std::array<float, 6> &b = out.boxes[i];
+      std::array<float, 6> &c = seen[i];
+      c = {1e30f, 1e30f, 1e30f, -1e30f, -1e30f, -1e30f};
+      for (int k = 0; k < 8; k++)
+      {
+        const float x = b[(k & 1) ? 3 : 0], y = b[(k & 2) ? 4 : 1], z = b[(k & 4) ? 5 : 2];
+        for (int r = 0; r < 3; r++)
+        {
+          const float v = x * g.matrix[0][r] + y * g.matrix[1][r] + z * g.matrix[2][r] + g.matrix[3][r];
+          c[r] = std::min(c[r], v), c[3 + r] = std::max(c[3 + r], v);
+        }
+      }
+    }
+    for (size_t i = n; i-- > 0;)   /* (from the last: a copy's place in its stack counts the copies after it) */
+    {
+      GpuInstance &a = out.instances[i];
+      if (!(a.flags & GpuInstance::SCENE_WINDOW)) continue;
+      for (size_t j = i + 1; j < n; j++)
+      {
+        GpuInstance &b = out.instances[j];
+        if (models[j] != models[i] || b.window != a.window) continue;
+        float d[3], along = 0.f, all = 0.f;
+        for (int r = 0; r < 3; r++) d[r] = b.matrix[3][r] - a.matrix[3][r], along += d[r] * up[r], all += d[r] * d[r];
+        if (along * along < 0.64f * all) continue;
+        float tall = 0.f;   /* (one on top of the other: not two in nearly one place, FILE 2's vases) */
+        for (int r = 0; r < 3; r++) tall += std::fabs(up[r]) * std::min(seen[i][3 + r] - seen[i][r], seen[j][3 + r] - seen[j][r]);
+        if (std::fabs(along) < 0.4f * tall || all <= 0.f) continue;
+        bool meet = true;
+        for (int r = 0; r < 3 && meet; r++)
+        {
+          const float hair = 0.01f * std::max(seen[i][3 + r] - seen[i][r], seen[j][3 + r] - seen[j][r]);
+          meet = seen[i][r] <= seen[j][3 + r] + hair && seen[j][r] <= seen[i][3 + r] + hair;
+        }
+        if (!meet) continue;
+        a.flags |= GpuInstance::STACKED, b.flags |= GpuInstance::STACKED;
+        const int32_t after = std::min((b.flags >> GpuInstance::STACK_SHIFT & 15) + 1, 15);
+        if ((a.flags >> GpuInstance::STACK_SHIFT & 15) < after)
+          a.flags = (a.flags & ~(15 << GpuInstance::STACK_SHIFT)) | after << GpuInstance::STACK_SHIFT;
+      }
+    }
   }
   /* SUN shadows: the objects gone from the list, each where it was in the world as this list's
    * camera sees it (between two lists: from where the previous one's saw it) */
