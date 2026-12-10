@@ -88,7 +88,6 @@ struct SdlFront
   enum { SCENE_USUAL, SCENE_PLAIN, SCENE_NEW, SCENE_WORLD };
   bool world_map = false;          /* WORLD MAP asked for by the settings (whatever scene_test) */
   int scene_test = SCENE_USUAL;
-  bool issue93_old = false;   /* TEMP issue 93 test (F8): the unlit shadowed again, as before the fix */
   /* the new renderer, SCENE_WORLD, unless settings.ini's OLD RENDERER (no row) asks for the usual one. scene_asked
    * is what the settings asked for last (apply_settings), scene_forced the tests' VC2_SCENE given */
   int scene_asked = -1;
