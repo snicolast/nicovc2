@@ -64,6 +64,7 @@ struct GameWindow
   /* (CPU path) the board's picture (if show_game) or the main menu's background (backdrop 0, or 1
    * blurred and darker behind OPTIONS, as vk_renderer's backdrop_mode), and the menu over it (if menu) */
   void present_cpu(const uint32_t *frame, bool show_game, bool menu, int backdrop = -1);
+  float gun_border = 0.f;   /* WHITE BORDER without Vulkan: a white frame round the window, this share of its height (0: none) */
   /* The pointer as the sight the picture draws for a gun without one (GunInputs::draw_sights):
    * its arms 3 to 9 board pixels from the middle, a board pixel thick with a black edge one board
    * pixel wide, a dot in the middle, in the player's colour; `k` screen pixels to a board pixel.

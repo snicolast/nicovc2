@@ -82,7 +82,7 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
 {
   bool pointer_changes = false;
   const bool *k = SDL_GetKeyboardState(nullptr);
-  /* 5 / 1 and 6 / 2, and the keys OPTIONS > CONTROLS adds to them (bindings.h) */
+  /* 5 / 1 and 6 / 2, and the keys OPTIONS > GUNS adds to them (bindings.h) */
   set(b.in0, Model2Board::COIN1, bind_held(P1_COIN, k) || coin[0]);
   set(b.in0, Model2Board::COIN2, bind_held(P2_COIN, k) || coin[1]);
   set(b.in0, Model2Board::START1, bind_held(P1_START, k) || start[0]);
@@ -110,7 +110,7 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
   /* the middle button reloads unless a player's COIN, START... has it (issue #77) */
   const bool middle_reloads = !bind_takes_mouse_button(SDL_BUTTON_MIDDLE);
   mice.middle_reloads = middle_reloads;
-  /* the players' keys (OPTIONS > CONTROLS, bindings.h): they add to the guns, mice and gamepads */
+  /* the players' keys (OPTIONS > GUNS, bindings.h): they add to the guns, mice and gamepads */
   bool key_shoot[2], key_reload[2];
   float key_x[2], key_y[2];
   for (int p = 0; p < 2; p++)

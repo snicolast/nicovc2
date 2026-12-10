@@ -1,5 +1,5 @@
 /* The players' keys (src/runtime/bindings.h): controls.ini read and written with Sega Rally 2's
- * names, the defaults (today's keys), a key taken from another action (they swap), COIN and START
+ * names, the defaults (today's keys), a key taken from another action (not theirs any more), COIN and START
  * always on 5 / 1 and 6 / 2, the game's own keys refused; a joystick's button (issue #77) named,
  * heard and read on SDL's virtual joysticks. No window */
 #include "bindings.h"
@@ -97,7 +97,14 @@ int main()
   bind_listen(P1_SHOOT);
   SDL_Delay(200);
   bind_take_key(SDL_SCANCODE_A);
-  check(keys_are(P1_SHOOT, SDL_SCANCODE_A) && keys_are(P2_SHOOT, SDL_SCANCODE_RCTRL), "they swap");
+  check(keys_are(P1_SHOOT, SDL_SCANCODE_A) && keys_are(P2_SHOOT, -1), "taken from player 2: not theirs any more");
+  bind_listen(P1_SHOOT, 1);
+  SDL_Delay(200);
+  bind_take_key(SDL_SCANCODE_B);
+  check(bind_keys(P1_SHOOT)[0] == SDL_SCANCODE_A && bind_keys(P1_SHOOT)[1] == SDL_SCANCODE_B, "the second cell: a second key");
+  bind_listen_cancel();
+  bind_clear(P1_SHOOT, 1);
+  check(keys_are(P1_SHOOT, SDL_SCANCODE_A), "one cell cleared");
   bind_listen_cancel();
   bind_listen(P1_COIN);
   SDL_Delay(200);

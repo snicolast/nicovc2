@@ -171,6 +171,7 @@ void SdlFront::apply_settings()
     scene_asked = asked;
     if (!scene_forced) scene_test = asked, rt_world_map = world_map || scene_test == SCENE_WORLD;
   }
+  win.gun_border = win.vk.gun_border = float(std::clamp(s.gun_border, 0, 5)) / 100.f;   /* WHITE BORDER, over the game and the menus */
   if (win.use_gpu)
   {
     VkRenderer &vk = win.vk;
@@ -226,15 +227,16 @@ void SdlFront::key_rows()
 {
   if (!fe.active()) return;
   std::vector<Frontend::KeyRow> rows;
-  for (const BindRow &r : bind_rows()) rows.push_back({r.label, r.value, r.hint});
-  const int listen = bind_listen_act();
-  const std::wstring text = bind_listen_text(), hint = bind_listen_hint();
+  for (const BindRow &r : bind_rows()) rows.push_back({r.label, r.value, r.hint, {r.slot[0], r.slot[1]}, r.fixed});
+  const int listen = bind_listening() ? bind_listen_act() : -1, slot = bind_listen_slot();
+  const std::wstring text = bind_listen_text(), hint = bind_listen_note();
   const bool def[2] = {bind_is_default(0), bind_is_default(1)};
-  if (rows == fe.key_rows && listen == fe.key_listen && text == fe.key_listen_text && hint == fe.key_listen_hint &&
+  if (rows == fe.key_rows && listen == fe.key_listen && slot == fe.key_listen_slot && text == fe.key_listen_text && hint == fe.key_listen_hint &&
       def[0] == fe.keys_default[0] && def[1] == fe.keys_default[1])
     return;
   fe.key_rows = std::move(rows);
   fe.key_listen = listen;
+  fe.key_listen_slot = slot;
   fe.key_listen_text = text;
   fe.key_listen_hint = hint;
   fe.keys_default[0] = def[0];
@@ -344,7 +346,8 @@ void SdlFront::menu_event(const SDL_Event &e)
     case SDLK_TAB: menu_key((e.key.mod & SDL_KMOD_SHIFT) ? MenuKey::TabPrev : MenuKey::TabNext, false); break;
     case SDLK_PAGEUP: menu_key(MenuKey::PageUp, false); break;
     case SDLK_PAGEDOWN: menu_key(MenuKey::PageDown, false); break;
-    case SDLK_R: case SDLK_DELETE: menu_key(MenuKey::Clear, false); break;
+    case SDLK_DELETE: menu_key(MenuKey::Clear, false); break;
+    case SDLK_R: menu_key(MenuKey::Reset, false); break;
     default: break;
     }
     break;
@@ -370,7 +373,7 @@ void SdlFront::menu_event(const SDL_Event &e)
     case SDL_GAMEPAD_BUTTON_EAST: case SDL_GAMEPAD_BUTTON_BACK: menu_key(MenuKey::Back, true); break;
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: menu_key(MenuKey::TabPrev, true); break;
     case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: menu_key(MenuKey::TabNext, true); break;
-    case SDL_GAMEPAD_BUTTON_NORTH: menu_key(MenuKey::Clear, true); break;
+    case SDL_GAMEPAD_BUTTON_NORTH: menu_key(MenuKey::Reset, true); break;
     default: break;
     }
     break;
@@ -421,8 +424,9 @@ void SdlFront::menu_actions()
     case Frontend::Action::SettingsChanged: apply_settings(); save_settings(); break;
     case Frontend::Action::DisplayChanged: apply_display(); save_settings(); break;
     case Frontend::Action::PickCrosshair: crosshairs.pick(win.window, fe.crosshair_pick); break;
-    case Frontend::Action::BindKey: bind_listen(fe.key_row); break;
-    case Frontend::Action::BindClear: bind_clear(fe.key_row); break;
+    case Frontend::Action::BindKey: bind_listen(fe.key_row, fe.key_slot); break;
+    case Frontend::Action::BindClear: bind_clear(fe.key_row, fe.key_slot); break;
+    case Frontend::Action::BindCancel: bind_listen_cancel(); break;
     case Frontend::Action::BindReset: bind_reset(fe.key_row); break;
     default: break;
     }

@@ -99,6 +99,7 @@ struct VkRenderer
   bool smooth = true;                              /* the picture stretched to the window smoothly (else sharp pixels) */
   float saturation = 1.f, gamma = 1.f;             /* of the picture shown (1: as the board made it) */
   float sharpen = 0.f;                             /* SHARPEN's strength (0: off) */
+  float gun_border = 0.f;                          /* WHITE BORDER: a white frame round the window, this share of its height (0: none), over everything */
   bool fxaa = false;                               /* ANTI-ALIASING FXAA: the 3D picture's edges smoothed in the join */
   /* the smooth sky (PC EDITION): VideoHost::back_squeeze of the back planes shown (0: drawn as they are); the join
    * stretches them over the picture itself with a soft cubic filter, so the sky shows no pixels */
