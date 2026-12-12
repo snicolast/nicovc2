@@ -36,9 +36,6 @@ struct RawMice
   unsigned long long events = 0;       /* raw mouse reports seen, for the report at the end */
   bool on = false;
   bool join_allowed = false;           /* set by the window each frame: a second device may join now */
-  /* a button of this mouse (its label) given to a player's COIN, START... (bindings.h): its right
-   * or middle button then no longer reloads (null: they reload) */
-  bool (*button_taken)(const std::string &device, int sdl_button) = nullptr;
   bool joined_now = false;             /* a second device has just joined (the window takes it) */
 
   /* GUN TEST: a device Windows lists as a mouse and what it is doing */
@@ -79,6 +76,8 @@ struct RawMice
 
   /* the device's path and name (its USB product string, else its ids) */
   static void identify(Mouse &m);
+  /* its right or middle button reloads: not when a player's COIN, START... has it on this gun */
+  bool reloads(const Mouse &m, size_t i, const std::vector<std::string> &names) const;
   /* the device's entry, added (and given its picked player) the first time */
   int find(HANDLE device);
   /* every mouse Windows lists now */
@@ -113,6 +112,9 @@ struct RawMice
   struct RawPress { int button, mouse; };
   std::vector<RawPress> presses_q;     /* since take_presses() (at most 16) */
   std::string label(int i) const;      /* mice[i] as controls.ini names it */
+  std::vector<std::string> labels() const;   /* every mouse's, in mice' order (bind_mouse_matches) */
+  /* one gun playing (the window's pointer): some mouse's right or middle button that reloads on it */
+  bool any_reload() const;
 
   /* back to one pointer for player 1 */
   void stop();
@@ -130,6 +132,7 @@ struct RawMice
   struct Press { int button; std::string device; };
   std::vector<Press> take_presses() { return {}; }
   bool button_held(const std::string &, int) { return false; }
+  bool any_reload() const { return false; }
   void stop() { on = false; }
   void set_saved(const std::string &, const std::string &) {}
   std::vector<Device> devices() { return {}; }

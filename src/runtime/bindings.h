@@ -56,10 +56,14 @@ void bind_close_joysticks();
 /* Who reads a mouse's button on the device controls.ini names ("" any mouse): GunInputs, which
  * has the raw mice */
 void bind_set_mouse_reader(bool (*held)(const std::string &device, int sdl_button, void *ctx), void *ctx);
-/* Some action has this mouse button (SDL_BUTTON_RIGHT, MIDDLE...), of any device; or of this
- * mouse (RawMice's label: a button given to player 1's gun leaves player 2's reloading) */
+/* Some action has this mouse button (SDL_BUTTON_RIGHT, MIDDLE...), of any device */
 bool bind_takes_mouse_button(int sdl_button);
-bool bind_takes_mouse_button(const std::string &device, int sdl_button);
+/* The mice by name (RawMice's labels, " #N" on two alike): mice[i] is the one controls.ini's
+ * device names: part of its name in any case, with " #N" the Nth of those that match. The same
+ * rule for a button held and for a reload left out (a button is COIN or RELOAD, never both) */
+bool bind_mouse_matches(const std::vector<std::string> &mice, size_t i, const std::string &device);
+/* Some action has this button of mice[i] (or of any mouse): it no longer reloads on that gun alone */
+bool bind_takes_mouse_button(int sdl_button, const std::vector<std::string> &mice, size_t i);
 
 /* OPTIONS > GUNS > PLAYER 1 KEYS and PLAYER 2 KEYS: a page each, one row per action (ACT_COUNT
  * rows here, player 1's then player 2's), two inputs a row (R: the player's as they came) */

@@ -1,5 +1,6 @@
 /* RawMice (raw_mice.h): Windows only */
 #include "raw_mice.h"
+#include "bindings.h"
 #ifdef _WIN32
 extern "C" {                 /* (some MinGW headers leave it out) */
 #include <hidsdi.h>
@@ -119,10 +120,11 @@ std::vector<RawMice::Device> RawMice::devices()
     const int i = find(d.hDevice);
     const Mouse &m = mice[i];
     if (m.path.find("rdp_mou") != std::string::npos) continue;   /* Remote Desktop's, never a real one */
+    const std::vector<std::string> names = labels();   /* (find may have added it)  */
     Device o;
     o.path = m.path; o.name = m.name; o.absolute = m.absolute; o.has_pos = m.have_pos;
     o.x = float(m.x - a.left) / aw; o.y = float(m.y - a.top) / ah;
-    o.trigger = m.left; o.reload = m.right || m.middle; o.presses = m.presses; o.last_input = m.last_input;
+    o.trigger = m.left; o.reload = reloads(m, size_t(i), names); o.presses = m.presses; o.last_input = m.last_input;
     o.player = i == owner[0] ? 0 : i == owner[1] ? 1 : -1;
     out.push_back(o);
   }
@@ -229,8 +231,7 @@ RawMice::Gun RawMice::gun(int player)
   const RECT a = area();
   g.x = float(m.x - a.left) / float(std::max(a.right - a.left, 1L));
   g.y = float(m.y - a.top) / float(std::max(a.bottom - a.top, 1L));
-  const auto reloads = [&](int button) { return !button_taken || !button_taken(label(owner[player]), button); };
-  g.trigger = m.left; g.reload = (m.right && reloads(SDL_BUTTON_RIGHT)) || (m.middle && reloads(SDL_BUTTON_MIDDLE));
+  g.trigger = m.left; g.reload = reloads(m, size_t(owner[player]), labels());
   g.clicked = m.clicked;
   m.clicked = false;
   return g;
@@ -257,22 +258,36 @@ std::vector<RawMice::Press> RawMice::take_presses()
 bool RawMice::button_held(const std::string &device, int button)
 {
   if (!on) return false;
-  auto lower = [](std::string s) { for (char &c : s) c = char(tolower((unsigned char)c)); return s; };
-  std::string want = device;
-  int nth = 0;
-  if (const size_t hash = want.rfind(" #"); hash != std::string::npos) nth = atoi(want.c_str() + hash + 2), want.resize(hash);
-  want = lower(want);
-  int seen = 0;
+  const std::vector<std::string> names = labels();
   for (size_t i = 0; i < mice.size(); i++)
   {
-    std::string name = label(int(i));
-    if (const size_t hash = name.rfind(" #"); hash != std::string::npos) name.resize(hash);
-    if (lower(name).find(want) == std::string::npos) continue;
-    if (nth > 0 && ++seen != nth) continue;
+    if (!bind_mouse_matches(names, i, device)) continue;
     const Mouse &m = mice[i];
     if (button == SDL_BUTTON_RIGHT ? m.right : button == SDL_BUTTON_MIDDLE ? m.middle : button == SDL_BUTTON_X1 ? m.x1 : button == SDL_BUTTON_X2 && m.x2) return true;
   }
   return false;
+}
+
+bool RawMice::any_reload() const
+{
+  if (!on) return false;
+  const std::vector<std::string> names = labels();
+  for (size_t i = 0; i < mice.size(); i++)
+    if (reloads(mice[i], i, names)) return true;
+  return false;
+}
+
+std::vector<std::string> RawMice::labels() const
+{
+  std::vector<std::string> out;
+  for (size_t i = 0; i < mice.size(); i++) out.push_back(label(int(i)));
+  return out;
+}
+
+bool RawMice::reloads(const Mouse &m, size_t i, const std::vector<std::string> &names) const
+{
+  /* the right and middle buttons, unless a player's COIN, START... has them on this gun (issue #77) */
+  return (m.right && !bind_takes_mouse_button(SDL_BUTTON_RIGHT, names, i)) || (m.middle && !bind_takes_mouse_button(SDL_BUTTON_MIDDLE, names, i));
 }
 
 void RawMice::stop()

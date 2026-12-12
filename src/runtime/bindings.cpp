@@ -529,12 +529,36 @@ bool bind_takes_mouse_button(int sdl_button)
   return false;
 }
 
-bool bind_takes_mouse_button(const std::string &device, int sdl_button)
+bool bind_mouse_matches(const std::vector<std::string> &mice, size_t i, const std::string &device)
+{
+  const auto no_nth = [](std::string s, int *nth) {
+    const size_t hash = s.rfind(" #");
+    if (hash != std::string::npos && hash + 2 < s.size() && s.find_first_not_of("0123456789", hash + 2) == std::string::npos)
+    {
+      if (nth) *nth = atoi(s.c_str() + hash + 2);
+      s.resize(hash);
+    }
+    return lower(trimmed(s));
+  };
+  int nth = 0;
+  const std::string want = no_nth(device, &nth);
+  if (want.empty() || i >= mice.size()) return false;
+  int seen = 0;
+  for (size_t j = 0; j <= i; j++)
+  {
+    if (no_nth(mice[j], nullptr).find(want) == std::string::npos) continue;
+    seen++;
+    if (j == i) return nth <= 0 || seen == nth;
+  }
+  return false;
+}
+
+bool bind_takes_mouse_button(int sdl_button, const std::vector<std::string> &mice, size_t i)
 {
   for (int a = 0; a < ACT_COUNT; a++)
     for (int s = 0; s < BIND_SLOTS; s++)
       if (const int in = lay().key[a][s]; is_mouse_input(in) && mouse_button(in) == sdl_button &&
-          (mouse_device(in).empty() || lower(device).find(lower(mouse_device(in))) != std::string::npos))
+          (mouse_device(in).empty() || bind_mouse_matches(mice, i, mouse_device(in))))
         return true;
   return false;
 }

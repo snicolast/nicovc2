@@ -107,10 +107,10 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
   const float dt = input_tick ? std::min(float(tick - input_tick) / float(SDL_GetPerformanceFrequency()), 0.1f) : 0.f;
   input_tick = tick;
   bool trigger[2] = {false, false}, reload[2] = {false, false};
-  /* the right and middle buttons reload unless a player's COIN, START... has them (issue #77);
-   * with the raw mice, only that gun's */
+  /* the right and middle buttons reload unless a player's COIN, START... has them (issue #77):
+   * with the raw mice (SECOND MOUSE), on that gun only (raw_mice.cpp); without them on the one
+   * pointer, which has every mouse's buttons */
   const bool middle_reloads = !bind_takes_mouse_button(SDL_BUTTON_MIDDLE), right_reloads = !bind_takes_mouse_button(SDL_BUTTON_RIGHT);
-  mice.button_taken = [](const std::string &device, int button) { return bind_takes_mouse_button(device, button); };
   /* the players' keys (OPTIONS > GUNS, bindings.h): they add to the guns, mice and gamepads */
   bool key_shoot[2], key_reload[2];
   float key_x[2], key_y[2];
@@ -166,7 +166,7 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
     }
     last_mouse[0] = mx; last_mouse[1] = my;
     /* right and middle (issue #58), unless a player's COIN, START... has them (issue #77) */
-    trigger[mp] = buttons & SDL_BUTTON_LMASK; reload[mp] = buttons & ((right_reloads ? SDL_BUTTON_RMASK : 0) | (middle_reloads ? SDL_BUTTON_MMASK : 0));
+    trigger[mp] = buttons & SDL_BUTTON_LMASK; reload[mp] = mice.on ? mice.any_reload() : bool(buttons & ((right_reloads ? SDL_BUTTON_RMASK : 0) | (middle_reloads ? SDL_BUTTON_MMASK : 0)));
     /* the mouse as player 2's gun: a click while player 1 plays alone joins player 2 */
     if (mp == 1 && trigger[1] && !hold_fire && playing[0] && !playing[1]) slots.join(1);
     /* the players' keys (player 2's: the arrows, Right Ctrl and Right Shift unless changed); the
@@ -298,7 +298,9 @@ void GunInputs::close()
 bool GunInputs::mouse_button_held(const std::string &device, int sdl_button, void *self)
 {
   GunInputs &g = *static_cast<GunInputs *>(self);
-  if (!device.empty()) return g.mice.button_held(device, sdl_button);
+  /* a gun's own button (its device named) from the raw mice; with SECOND MOUSE off there is only
+   * the one pointer, so any mouse's: the row keeps working (issue #77) */
+  if (!device.empty() && g.mice.on) return g.mice.button_held(device, sdl_button);
   float x, y;
   return SDL_GetGlobalMouseState(&x, &y) & SDL_BUTTON_MASK(sdl_button);
 }

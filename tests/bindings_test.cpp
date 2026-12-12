@@ -205,15 +205,33 @@ int main()
   bind_take_mouse(SDL_BUTTON_RIGHT, "GUN4IR Pro Micro P1");
   check(bind_key_name(bind_keys(P1_COIN)[0]) == "MOUSE RIGHT @ GUN4IR Pro Micro P1", "the gun's right button taken");
   bind_listen_cancel();
-  check(bind_takes_mouse_button("GUN4IR Pro Micro P1", SDL_BUTTON_RIGHT) && !bind_takes_mouse_button("GUN4IR Pro Micro P2", SDL_BUTTON_RIGHT),
+  const std::vector<std::string> guns = {"GUN4IR Pro Micro P1", "GUN4IR Pro Micro P2"};
+  check(bind_takes_mouse_button(SDL_BUTTON_RIGHT, guns, 0) && !bind_takes_mouse_button(SDL_BUTTON_RIGHT, guns, 1),
         "only that gun's right button stops reloading");
-  check(bind_takes_mouse_button("GUN4IR Pro Micro P2", SDL_BUTTON_X2) && !bind_takes_mouse_button("GUN4IR Pro Micro P2", SDL_BUTTON_MIDDLE),
+  check(bind_takes_mouse_button(SDL_BUTTON_X2, guns, 1) && !bind_takes_mouse_button(SDL_BUTTON_MIDDLE, guns, 1),
         "and player 2's gun's button 5, not its middle one");
   held_now = {"GUN4IR Pro Micro P1", SDL_BUTTON_RIGHT};
   check(bind_held(P1_COIN, no_keys) && !bind_held(P2_START, no_keys), "player 1's gun's right button: player 1's COIN");
   bind_load_text("[keyboard]\np2_coin = mouse right\n");
-  check(bind_key_name(bind_keys(P2_COIN)[0]) == "MOUSE RIGHT" && bind_takes_mouse_button("any mouse at all", SDL_BUTTON_RIGHT),
-        "any mouse's right button: every gun's");
+  check(bind_key_name(bind_keys(P2_COIN)[0]) == "MOUSE RIGHT" && bind_takes_mouse_button(SDL_BUTTON_RIGHT, guns, 0) &&
+        bind_takes_mouse_button(SDL_BUTTON_RIGHT, guns, 1), "any mouse's right button: every gun's");
+
+  /* which mouse controls.ini's device names: one rule for the button held and the reload left
+   * out (part of the name, #N the Nth of those that match), so a button is never COIN and
+   * RELOAD at once (Sergi's review of PR #98) */
+  const std::vector<std::string> alike = {"GUN4IR Pro Micro #1", "GUN4IR Pro Micro #2", "USB Optical Mouse"};
+  check(!bind_mouse_matches(alike, 0, "GUN4IR #2") && bind_mouse_matches(alike, 1, "GUN4IR #2") && !bind_mouse_matches(alike, 2, "GUN4IR #2"),
+        "part of the name and #2: the second of those that match");
+  check(bind_mouse_matches(alike, 0, "gun4ir pro micro") && bind_mouse_matches(alike, 1, "gun4ir pro micro") && !bind_mouse_matches(alike, 2, "gun4ir pro micro"),
+        "part of the name alone: every one that matches, in any case");
+  check(bind_mouse_matches(alike, 0, "GUN4IR Pro Micro #1") && !bind_mouse_matches(alike, 1, "GUN4IR Pro Micro #1"), "the name as the prompt writes it");
+  check(bind_mouse_matches(alike, 2, "optical") && !bind_mouse_matches(alike, 2, "") && !bind_mouse_matches(alike, 3, "optical"), "another mouse; none");
+  std::vector<std::string> ten;
+  for (int n = 1; n <= 10; n++) ten.push_back("Gun #" + std::to_string(n));
+  check(bind_mouse_matches(ten, 0, "Gun #1") && !bind_mouse_matches(ten, 9, "Gun #1") && bind_mouse_matches(ten, 9, "Gun #10"), "#1 is not #10");
+  bind_load_text("[keyboard]\np1_coin = MOUSE RIGHT @ GUN4IR #2\n");
+  check(!bind_takes_mouse_button(SDL_BUTTON_RIGHT, alike, 0) && bind_takes_mouse_button(SDL_BUTTON_RIGHT, alike, 1),
+        "the gun whose right button is COIN is the one that stops reloading");
   bind_set_mouse_reader(nullptr, nullptr);
   bind_load_text("");
 
