@@ -148,7 +148,7 @@ int joy_button(int input) { return (input - JOY_INPUT) % JOY_BUTTONS; }
 
 constexpr int MOUSE_BUTTONS = 8;              /* an input: MOUSE_INPUT + device * MOUSE_BUTTONS + SDL's button */
 std::vector<std::string> g_mouse_devs = {""}; /* the mice named, as controls.ini writes them ("": any) */
-bool (*g_mouse_held)(const std::string &, int, void *) = nullptr;
+bool (*g_mouse_held)(const std::string &, int, int, void *) = nullptr;
 void *g_mouse_ctx = nullptr;
 
 int mouse_input(const std::string &device, int button)
@@ -164,10 +164,10 @@ const std::string &mouse_device(int input) { return g_mouse_devs[size_t((input -
 int mouse_button(int input) { return (input - MOUSE_INPUT) % MOUSE_BUTTONS; }
 std::string mouse_button_name(int b) { return b == SDL_BUTTON_RIGHT ? "RIGHT" : b == SDL_BUTTON_MIDDLE ? "MIDDLE" : b == SDL_BUTTON_X1 ? "4" : b == SDL_BUTTON_X2 ? "5" : std::to_string(b); }
 
-bool mouse_held(int input)
+bool mouse_held(int input, int player)
 {
   if (!is_mouse_input(input) || size_t((input - MOUSE_INPUT) / MOUSE_BUTTONS) >= g_mouse_devs.size()) return false;
-  if (g_mouse_held) return g_mouse_held(mouse_device(input), mouse_button(input), g_mouse_ctx);
+  if (g_mouse_held) return g_mouse_held(mouse_device(input), mouse_button(input), player, g_mouse_ctx);
   float x, y;
   return mouse_device(input).empty() && (SDL_GetGlobalMouseState(&x, &y) & SDL_BUTTON_MASK(mouse_button(input)));
 }
@@ -494,7 +494,7 @@ bool bind_held(int act, const bool *keys)
   if (g_l.on && g_l.done_at < 0) return false;   /* listening: the keys are the menu's */
   if (fixed_key(act) >= 0 && keys[fixed_key(act)]) return true;
   for (int s = 0; s < BIND_SLOTS; s++)
-    if (const int sc = lay().key[act][s]; sc >= 0 && (is_joy_input(sc) ? joy_held(sc) : is_mouse_input(sc) ? mouse_held(sc) : keys[sc])) return true;
+    if (const int sc = lay().key[act][s]; sc >= 0 && (is_joy_input(sc) ? joy_held(sc) : is_mouse_input(sc) ? mouse_held(sc, act / ACTS_PER_PLAYER) : keys[sc])) return true;
   return false;
 }
 
@@ -515,17 +515,19 @@ void bind_joystick_event(const SDL_Event &e)
       if (SDL_GetJoystickID(g_joys[i]) == e.jdevice.which) { SDL_CloseJoystick(g_joys[i]); g_joys.erase(g_joys.begin() + long(i)); break; }
 }
 
-void bind_set_mouse_reader(bool (*held)(const std::string &, int, void *), void *ctx)
+void bind_set_mouse_reader(bool (*held)(const std::string &, int, int, void *), void *ctx)
 {
   g_mouse_held = held;
   g_mouse_ctx = ctx;
 }
 
-bool bind_takes_mouse_button(int sdl_button)
+bool bind_takes_mouse_button(int sdl_button, int pointer_player)
 {
   for (int a = 0; a < ACT_COUNT; a++)
     for (int s = 0; s < BIND_SLOTS; s++)
-      if (const int in = lay().key[a][s]; is_mouse_input(in) && mouse_button(in) == sdl_button) return true;
+      if (const int in = lay().key[a][s]; is_mouse_input(in) && mouse_button(in) == sdl_button &&
+          (mouse_device(in).empty() || a / ACTS_PER_PLAYER == pointer_player))
+        return true;
   return false;
 }
 

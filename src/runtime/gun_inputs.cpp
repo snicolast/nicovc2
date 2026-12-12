@@ -81,6 +81,7 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
                      const bool coin[2], const bool start[2])
 {
   bool pointer_changes = false;
+  pointer_player = slots.mouse_player();         /* (the players' rows read a gun's button by it) */
   const bool *k = SDL_GetKeyboardState(nullptr);
   /* 5 / 1 and 6 / 2, and the keys OPTIONS > GUNS adds to them (bindings.h) */
   set(b.in0, Model2Board::COIN1, bind_held(P1_COIN, k) || coin[0]);
@@ -110,7 +111,8 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
   /* the right and middle buttons reload unless a player's COIN, START... has them (issue #77):
    * with the raw mice (SECOND MOUSE), on that gun only (raw_mice.cpp); without them on the one
    * pointer, which has every mouse's buttons */
-  const bool middle_reloads = !bind_takes_mouse_button(SDL_BUTTON_MIDDLE), right_reloads = !bind_takes_mouse_button(SDL_BUTTON_RIGHT);
+  const bool middle_reloads = !bind_takes_mouse_button(SDL_BUTTON_MIDDLE, pointer_player),
+             right_reloads = !bind_takes_mouse_button(SDL_BUTTON_RIGHT, pointer_player);
   /* the players' keys (OPTIONS > GUNS, bindings.h): they add to the guns, mice and gamepads */
   bool key_shoot[2], key_reload[2];
   float key_x[2], key_y[2];
@@ -295,12 +297,14 @@ void GunInputs::close()
   if (mice.on) printf("mice: %s, %llu raw reports\n", mice.two() ? "two guns" : "one gun", mice.events);
 }
 
-bool GunInputs::mouse_button_held(const std::string &device, int sdl_button, void *self)
+bool GunInputs::mouse_button_held(const std::string &device, int sdl_button, int player, void *self)
 {
   GunInputs &g = *static_cast<GunInputs *>(self);
   /* a gun's own button (its device named) from the raw mice; with SECOND MOUSE off there is only
-   * the one pointer, so any mouse's: the row keeps working (issue #77) */
+   * the one pointer: its player's rows keep working, the other player's gun is not there, so the
+   * same button set on both guns is one action, not two (issue #77) */
   if (!device.empty() && g.mice.on) return g.mice.button_held(device, sdl_button);
+  if (!device.empty() && player != g.pointer_player) return false;
   float x, y;
   return SDL_GetGlobalMouseState(&x, &y) & SDL_BUTTON_MASK(sdl_button);
 }

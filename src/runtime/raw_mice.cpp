@@ -293,6 +293,9 @@ bool RawMice::reloads(const Mouse &m, size_t i, const std::vector<std::string> &
 void RawMice::stop()
 {
   on = false; owner[0] = owner[1] = -1; last_clicked = -1; joined_now = false;
+  /* the buttons let go meanwhile are never heard: none held when it starts again */
+  for (Mouse &m : mice) m.left = m.right = m.middle = m.x1 = m.x2 = m.clicked = false;
+  presses_q.clear();
   saved[0].clear(); saved[1].clear();
   if (clipped) ClipCursor(nullptr);
   clipped = false;

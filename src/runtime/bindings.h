@@ -53,11 +53,13 @@ bool bind_held(int act, const bool *keys);
  * too, so that its buttons can be read and chosen */
 void bind_joystick_event(const SDL_Event &e);
 void bind_close_joysticks();
-/* Who reads a mouse's button on the device controls.ini names ("" any mouse): GunInputs, which
- * has the raw mice */
-void bind_set_mouse_reader(bool (*held)(const std::string &device, int sdl_button, void *ctx), void *ctx);
-/* Some action has this mouse button (SDL_BUTTON_RIGHT, MIDDLE...), of any device */
-bool bind_takes_mouse_button(int sdl_button);
+/* Who reads a mouse's button on the device controls.ini names ("" any mouse) for a player's
+ * action: GunInputs, which has the raw mice */
+void bind_set_mouse_reader(bool (*held)(const std::string &device, int sdl_button, int player, void *ctx), void *ctx);
+/* Without the raw mice (SECOND MOUSE off), the one pointer is pointer_player's gun: some action
+ * has this mouse button (SDL_BUTTON_RIGHT, MIDDLE...) of any mouse, or a gun's own as one of
+ * that player's actions (the other player's gun is not there) */
+bool bind_takes_mouse_button(int sdl_button, int pointer_player);
 /* The mice by name (RawMice's labels, " #N" on two alike): mice[i] is the one controls.ini's
  * device names: part of its name in any case, with " #N" the Nth of those that match. The same
  * rule for a button held and for a reload left out (a button is COIN or RELOAD, never both) */
