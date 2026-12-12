@@ -23,6 +23,28 @@ constexpr uint32_t CREDITS = 0x5d05c0;                       /* a byte: the cred
  * calibrated range (i960_rt.h rt_gun_x) */
 constexpr uint32_t GUN_X[2] = {0x507214, 0x50721c};
 
+/* The counters of the game's results screens (SCENE after each area, STAGE after each stage; their
+ * tables at 0x38140-0x38760 of the program read them). Each is six words: the scene's player 1 and
+ * player 2, the stage's player 1 and player 2, the game's player 1 and player 2. A new game sets
+ * them to 0 (0x37964 player 1, 0x37a24 player 2), a CONTINUE keeps them; the stage's go back to 0
+ * when the stage select comes up after its results. RECORDS (stats.h) reads them */
+constexpr uint32_t GANGSTERS = 0x50a234;                     /* criminals taken down */
+constexpr uint32_t CIVILIANS = 0x50a24c;                     /* civilians shot */
+constexpr uint32_t HITS = 0x50a27c;                          /* hits on criminals (a JUSTICE SHOT too) */
+constexpr uint32_t SHOTS = 0x50a294;                         /* shots fired (not the reloads, nor the clicks of an empty gun) */
+enum : uint32_t { OF_SCENE = 0, OF_STAGE = 8, OF_GAME = 0x10 };
+inline int count(uint32_t kind, uint32_t of, int player) { return int(mem_read(kind + of + 4 * uint32_t(player), 4)); }
+/* The game's JUSTICE SHOTS (a criminal's weapon shot out of his hand: hit kind 8 at 0x37d5c) and
+ * 3 POINT SHOTS (the third hit in a row on the same criminal, 0x2884c), each player's in this game */
+constexpr uint32_t JUSTICE[2] = {0x50a274, 0x50a278};
+constexpr uint32_t THREE_POINT[2] = {0x50a26c, 0x50a270};
+constexpr uint32_t SCORE[2] = {0x50a734, 0x50a738};
+/* The stage's route: 0 the first, 1 the other one (a sign shot where FILE 1 and FILE 2 fork) */
+constexpr uint32_t ROUTE = 0x5060ec;
+/* A stage cleared: its last enemy down, the state goes to STAGE_CLEAR for a second, then to the
+ * stage's results (0x0c) and the stage select (after the final stage: 0x0e, 0x0f and the ending) */
+constexpr uint32_t STAGE_CLEAR = 0x0b;
+
 /* The cabinet's country (test menu GAME ASSIGNMENTS > COUNTRY: 0 USA, 1 JPN, 2 EXP), a byte of the
  * battery RAM; the ROM's default is JPN. The settings' load at power-on (0x2160) copies it to the
  * word COUNTRY, and every text the game shows in two languages reads that copy: Japanese when it is

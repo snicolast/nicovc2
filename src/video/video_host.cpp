@@ -41,7 +41,7 @@ void VideoHost::reset(Model2Board &b)
     Model2Video::Sun &s = video->m_sun;
     s.on = true;
     video->m_sun_shadows = getenv("VC2_SHADOWS") != nullptr;   /* (the window sets it each frame too) */
-    if (strcmp(sun, "1") != 0) sscanf(sun, "%f,%f,%f,%f,%f,%f", &s.azimuth, &s.elevation, &s.gain, &s.ambient, &s.fill, &s.shade);
+    if (strcmp(sun, "1") != 0) sscanf(sun, "%f,%f,%f,%f,%f", &s.azimuth, &s.elevation, &s.gain, &s.ambient, &s.fill);
   }
   b.wiring.on_vblank = [](Model2Board &board, void *self) { static_cast<VideoHost *>(self)->vblank(board); };
   b.wiring.on_vblank_ctx = this;

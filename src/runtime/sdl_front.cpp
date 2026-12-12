@@ -11,6 +11,7 @@
 #include "../common/files.h"
 #include "game_state.h"
 #include "game_outputs.h"
+#include "stats.h"
 #include "debug_jump.h"
 #include "bindings.h"
 #include "memory.h"
@@ -48,8 +49,15 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
     bind_init(std::string(base ? base : "") + "controls.ini");   /* the players' keys (bindings.h) */
     bind_set_mouse_reader(GunInputs::mouse_button_held, &guns);
     fe.settings.running = fe.settings.experience;
+    if (menu) stats_init(base ? base : "");                      /* RECORDS: the achievements, counted in a player's games (stats.h) */
   }
   else fe.settings.look[0] = FrontendSettings::Look::arcade(), fe.settings.look[0].scale_3d = 0;   /* the cabinet's picture, as the tests expect */
+  if (!menu && getenv("VC2_STATS_TEST"))                         /* tests: the achievements' notices without the menu (machine.cpp) */
+  {
+    const std::string fonts = find_dir("third_party/fonts");
+    toasts_on = !fonts.empty() && fe.init(fonts, find_dir("res"));
+  }
+  if (menu) toasts_on = true;
   if (one_mouse) fe.settings.mice = false;
   fe.show_debug = debug_menu || fe.settings.debug_menu;          /* DEBUG: hidden for players */
   if (const char *mode = getenv("VC2_SCENE")) scene_test = !strcmp(mode, "world") ? SCENE_WORLD : !strcmp(mode, "draw") ? SCENE_NEW : !strcmp(mode, "plain") ? SCENE_PLAIN : SCENE_USUAL, scene_forced = true;
@@ -74,6 +82,17 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
   if (msaa >= 0) fe.settings.cur().msaa = msaa;
   win.settings = &fe.settings;
   win.cabinet_only = check.on;
+  {
+    /* the pipelines the graphics card's driver compiles, kept for the next run (in save/ beside
+     * the program, as RECORDS' files), the game's mark for the window while they are, and the
+     * MSAA they are made for (apply_settings' want_samples, known before them) */
+    const char *base = SDL_GetBasePath();
+    win.vk.set_pipeline_cache_file(std::string(base ? base : "") + "save/pipeline_cache.bin");
+    if (const std::string res = find_dir("res"); !res.empty()) nico::wait_mark_file(res + "/menu/logo.png");
+    const FrontendSettings::Look &g = fe.settings.cur();
+    win.vk.want_samples = check.on || g.aa != FrontendSettings::Aa::MSAA ? 1 : g.msaa;
+    win.open_in_mode = menu;                       /* the window opens in MODE and RESOLUTION already (apply_display below) */
+  }
   if (!win.open(scale, want_gpu, aspect)) return false;
   cursor_arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
   fe.gpu = win.use_gpu;
@@ -105,11 +124,13 @@ bool SdlFront::start(int scale, bool want_gpu, bool with_menu)
   win.list_resolutions(fe);
   if (menu)
   {
-    if (fe.settings.display_mode != FrontendSettings::Mode::WINDOW || fe.settings.res_w > 0) apply_display();
+    /* (already in them since the window opened, on the GPU) */
+    if ((fe.settings.display_mode != FrontendSettings::Mode::WINDOW || fe.settings.res_w > 0) && !win.opened_in_mode) apply_display();
     /* PC EDITION: the logo, then the main menu; ARCADE ORIGINAL: straight to the cabinet */
     if (!fe.settings.running) fe.open_splash();
   }
   apply_settings();
+  if (win.use_gpu) win.vk.save_pipeline_cache();   /* what start-up compiled, kept even if the run ends without stop() */
   guns.open_test_pads();
   const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 44100};
   audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
@@ -142,13 +163,15 @@ void SdlFront::apply_settings()
   guns.sight_speed = GunInputs::SIGHT_SPEED * float(std::clamp(s.pad_speed, 1, 10)) / 5.f;
   if (s.crosshair_style != crosshair_style) load_crosshairs();   /* CROSSHAIR STYLE */
   sun = g.sun || getenv("VC2_SUN") != nullptr;                 /* SUN (VC2_SUN: on whatever the settings say) */
-  /* NEW RENDERER (EXPERIMENTAL): PC EDITION's, with the 3D drawn by the graphics card. Its row changing
-   * wins over F7's choice; the tests' VC2_SCENE over both */
-  if (const int asked = s.new_renderer && !s.running && win.use_gpu ? SCENE_WORLD : SCENE_USUAL; asked != scene_asked)
+  /* the new renderer, the 3D drawn by the graphics card, both editions'; OLD RENDERER (settings.ini,
+   * no row) or no Vulkan: the usual one. Its key changing wins over F7's choice; the tests'
+   * VC2_SCENE over both */
+  if (const int asked = !s.old_renderer && win.use_gpu ? SCENE_WORLD : SCENE_USUAL; asked != scene_asked)
   {
     scene_asked = asked;
     if (!scene_forced) scene_test = asked, rt_world_map = world_map || scene_test == SCENE_WORLD;
   }
+  win.gun_border = win.vk.gun_border = float(std::clamp(s.gun_border, 0, 5)) / 100.f;   /* WHITE BORDER, over the game and the menus */
   if (win.use_gpu)
   {
     VkRenderer &vk = win.vk;
@@ -204,15 +227,16 @@ void SdlFront::key_rows()
 {
   if (!fe.active()) return;
   std::vector<Frontend::KeyRow> rows;
-  for (const BindRow &r : bind_rows()) rows.push_back({r.label, r.value, r.hint});
-  const int listen = bind_listen_act();
-  const std::wstring text = bind_listen_text(), hint = bind_listen_hint();
+  for (const BindRow &r : bind_rows()) rows.push_back({r.label, r.value, r.hint, {r.slot[0], r.slot[1]}, r.fixed});
+  const int listen = bind_listening() ? bind_listen_act() : -1, slot = bind_listen_slot();
+  const std::wstring text = bind_listen_text(), hint = bind_listen_note();
   const bool def[2] = {bind_is_default(0), bind_is_default(1)};
-  if (rows == fe.key_rows && listen == fe.key_listen && text == fe.key_listen_text && hint == fe.key_listen_hint &&
+  if (rows == fe.key_rows && listen == fe.key_listen && slot == fe.key_listen_slot && text == fe.key_listen_text && hint == fe.key_listen_hint &&
       def[0] == fe.keys_default[0] && def[1] == fe.keys_default[1])
     return;
   fe.key_rows = std::move(rows);
   fe.key_listen = listen;
+  fe.key_listen_slot = slot;
   fe.key_listen_text = text;
   fe.key_listen_hint = hint;
   fe.keys_default[0] = def[0];
@@ -322,7 +346,8 @@ void SdlFront::menu_event(const SDL_Event &e)
     case SDLK_TAB: menu_key((e.key.mod & SDL_KMOD_SHIFT) ? MenuKey::TabPrev : MenuKey::TabNext, false); break;
     case SDLK_PAGEUP: menu_key(MenuKey::PageUp, false); break;
     case SDLK_PAGEDOWN: menu_key(MenuKey::PageDown, false); break;
-    case SDLK_R: case SDLK_DELETE: menu_key(MenuKey::Clear, false); break;
+    case SDLK_DELETE: menu_key(MenuKey::Clear, false); break;
+    case SDLK_R: menu_key(MenuKey::Reset, false); break;
     default: break;
     }
     break;
@@ -348,7 +373,7 @@ void SdlFront::menu_event(const SDL_Event &e)
     case SDL_GAMEPAD_BUTTON_EAST: case SDL_GAMEPAD_BUTTON_BACK: menu_key(MenuKey::Back, true); break;
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: menu_key(MenuKey::TabPrev, true); break;
     case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: menu_key(MenuKey::TabNext, true); break;
-    case SDL_GAMEPAD_BUTTON_NORTH: menu_key(MenuKey::Clear, true); break;
+    case SDL_GAMEPAD_BUTTON_NORTH: menu_key(MenuKey::Reset, true); break;
     default: break;
     }
     break;
@@ -399,8 +424,9 @@ void SdlFront::menu_actions()
     case Frontend::Action::SettingsChanged: apply_settings(); save_settings(); break;
     case Frontend::Action::DisplayChanged: apply_display(); save_settings(); break;
     case Frontend::Action::PickCrosshair: crosshairs.pick(win.window, fe.crosshair_pick); break;
-    case Frontend::Action::BindKey: bind_listen(fe.key_row); break;
-    case Frontend::Action::BindClear: bind_clear(fe.key_row); break;
+    case Frontend::Action::BindKey: bind_listen(fe.key_row, fe.key_slot); break;
+    case Frontend::Action::BindClear: bind_clear(fe.key_row, fe.key_slot); break;
+    case Frontend::Action::BindCancel: bind_listen_cancel(); break;
     case Frontend::Action::BindReset: bind_reset(fe.key_row); break;
     default: break;
     }
@@ -466,6 +492,48 @@ void SdlFront::gun_test()
                     d.trigger, d.reload, d.player});
   }
   if (view != fe.guns || hidden != fe.quiet_mice) { fe.guns = view; fe.quiet_mice = hidden; fe.invalidate(); }
+}
+
+void SdlFront::show_toast(bool on)
+{
+  park();                                          /* (the renderer's notice) */
+  toast_motion::Box box;
+  if (on)
+  {
+    win.output_size(toast_ww, toast_wh);
+    const AchievementInfo &a = achievement_table()[size_t(toasts.front())];
+    box = fe.draw_toast(a.name, a.text, toast_ww, toast_wh, toast_px);
+  }
+  else toast_px.clear();
+  if (win.use_gpu) win.vk.set_toast(on ? toast_px.data() : nullptr, box, toast_from);
+  else win.set_toast_cpu(toast_px, box, toast_from);
+}
+
+void SdlFront::achievements()
+{
+  if (!stats_on()) return;
+  for (int i : stats_take_new_achievements())
+    if (toasts_on && !fe.settings.running && i >= 0 && size_t(i) < achievement_table().size()) toasts.push_back(i);   /* (ARCADE ORIGINAL: counted, not shown) */
+  /* the main menu's count and the RECORDS page: up to date while they are open */
+  if (fe.screen() == Frontend::Screen::Main || fe.records_open())
+  {
+    StatsView v = stats_view();
+    if (!(v.stats == fe.records.stats) || v.unlocked != fe.records.unlocked) { fe.records = std::move(v); fe.invalidate(); }
+  }
+  const double now = double(SDL_GetTicksNS()) / 1e9;
+  if (toast_from >= 0)
+  {
+    int ww, wh;
+    win.output_size(ww, wh);
+    if (now - toast_from >= toast_motion::SHOW) { toasts.pop_front(); toast_from = -1; if (toasts.empty()) show_toast(false); }
+    else if (ww != toast_ww || wh != toast_wh) show_toast(true);   /* a new window size: drawn for it, where it was in its movement */
+  }
+  if (toast_from < 0 && !toasts.empty())
+  {
+    toast_from = now;
+    show_toast(true);
+    chime.start(0.3f * std::min(float(fe.settings.volume) / 5.f, 2.f) * float(fe.settings.effects) / 10.f);
+  }
 }
 
 bool SdlFront::menu_draw()
@@ -635,6 +703,7 @@ void SdlFront::play(std::vector<int16_t> &samples, bool turbo)
   if (audio && !turbo)
   {
     music.mix(samples, hide_attract ? 0.f : gain, limiter);
+    chime.mix(samples);                            /* a new achievement's */
     SDL_PutAudioStreamData(audio, samples.data(), int(samples.size() * sizeof(int16_t)));
   }
   else if (audio && (music.level() > 0 || (menu && fe.active() && music.ready())))
@@ -992,8 +1061,9 @@ void SdlFront::pause(VideoHost &v, Model2Board &b)
   uint64_t next = SDL_GetPerformanceCounter();
   for (int idle = 0; fe.over_game() && !quit;)
   {
+    achievements();
     const bool changed = menu_draw();
-    if (changed || fresh || ++idle >= 12)          /* and now and then, should the window need it */
+    if (changed || fresh || toast_from >= 0 || ++idle >= 12)   /* and now and then, should the window need it (an achievement's notice moving: always) */
     {
       if (!show(v, b, fresh, SDL_GetPerformanceCounter())) return;
       fresh = false; idle = 0;
@@ -1051,6 +1121,7 @@ void SdlFront::hold(VideoHost &v, Model2Board &b)
   std::vector<int16_t> none;
   while (menu_alone(b))
   {
+    achievements();
     menu_draw();
     if (!show(v, b, false, SDL_GetPerformanceCounter())) return;
     play(none, true);                              /* the tune alone */
@@ -1118,6 +1189,7 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
   if (quit) return;
   watch_attract(b);
   outputs_note();
+  achievements();
   if (menu_alone(b)) { hold(v, b); samples.clear(); t_in = SDL_GetPerformanceCounter(); held = true; if (quit) return; }
   inputs(b);
   if (snap_key)                                    /* F9: the film around this frame, and the window's picture of it */

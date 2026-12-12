@@ -44,6 +44,11 @@ const float BEHIND = 0.9999;                // REAL DEPTH between pieces: how fa
 const float ALONG = 0.9995, INLAID = 0.7;   // and the cosine between two faces from which one lies along the other, and is set into it (one object's)
 const float SET_IN = 0.98;                  // how far behind its own object's face what is set into it may be
 const int GROUPS = 16384;                   // (scene.vert's: an object's groups)
+#if defined(SCENE_DRAWN) && SCENE_DRAWN == 3
+const bool EXACT = true;                    // (this is REAL DEPTH between pieces' own pass)
+#else
+const bool EXACT = false;
+#endif
 // scale: of the picture over the board's 496x384; hud_k: HD HUD's pixels per atlas pixel (0 off), hud_w: the atlas's width;
 // smooth_checker: ALPHA BLENDING, the checkerboard polygons drawn whole (blended half over what is behind, vk_renderer)
 // shadow: SUN shadows on, shadow_k their strength, texel: a texel of the map, pad: how far they reach; m0-m2: the view to the map
@@ -484,8 +489,12 @@ void main()
     if (translucent)
     {
       // SMOOTH CUTOUTS: the scene's see-through textures (not the checkered ones, nor when the
-      // nearest depth is drawn: that keeps the board's half; vk_renderer draw_3d picks the same)
-      if (u.rd.z > 0.5 && u.rd.x < 1.5 && (f_sun & SCENE) != 0 && (th0 & 0x8000) == 0 && f_hud == 0)
+      // nearest depth is drawn: that keeps the board's half; vk_renderer draw_3d picks the same).
+      // REAL DEPTH between pieces' depth is what the picture draws solid of them, no more: with
+      // the board's half a grating's holes, its texels blended at a distance, hid what is behind
+      // it, and the picture drew those holes open on nothing (FILE 1's fire escapes: their
+      // landings' ends blinked pale as the camera moved)
+      if (u.rd.z > 0.5 && (u.rd.x < 1.5 || EXACT) && (f_sun & SCENE) != 0 && (th0 & 0x8000) == 0 && f_hud == 0)
       {
         alpha = soft_alpha(t);
         if (u.rd.z < 1.5 ? alpha < 0.999 : alpha <= 0.001 || alpha >= 0.999) discard;

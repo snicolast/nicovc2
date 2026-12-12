@@ -85,19 +85,19 @@ kept; files you edited are backed up to `out\update_backup\`.
 | Pause | Esc, or the gamepad's START / BACK | |
 
 **PLAY** puts a credit in and starts. While one plays, a shot from a second mouse or light gun, or
-START on another gamepad, joins in as player 2. **OPTIONS > CONTROLS > GUN TEST** shows every mouse
+START on another gamepad, joins in as player 2. **OPTIONS > GUNS > GUN TEST** shows every mouse
 and gun Windows sees: fire player 1's gun and then player 2's there to keep them as those
 players' guns.
 
-Every key above can be changed, for each player, in **OPTIONS > CONTROLS > PLAYER 1 KEYS** and
-**PLAYER 2 KEYS** (aim, shoot, reload, coin, start): choose a row and press the key. They are kept
+Every key above can be changed, for each player, in **OPTIONS > GUNS > PLAYER 1 KEYS** and
+**PLAYER 2 KEYS** (aim, shoot, reload, coin, start), two for each: choose one and press the key. They are kept
 in `controls.ini` next to the game, which can be edited by hand too (an arcade cabinet's J-PAC, for
 example). 5 / 1 and 6 / 2 always put the coins in and start, as light guns send them; Esc, F2, 9,
 F3, F9, F11, Tab and + / - stay the game's.
 A row takes a joystick's button too: a light gun's in gamepad mode (a GUN4IR's START and SELECT,
 for example, set per gun as in MAME) or a gamepad's, and a mouse's or light gun's middle, 4 or 5
-button (each gun's own). Press it on the row instead of a key: if the game cannot use what came,
-the panel on the right says what it was and from which device.
+button (each gun's own). Press it instead of a key: if the game cannot use what came, the line
+under the controls says what it was and from which device.
 
 Want your own crosshair? In **OPTIONS > CONTROLS**, **PLAYER 1 PICTURE** picks a PNG (with
 transparency), copied next to the game as `crosshair.png`; **PLAYER 2 PICTURE** gives player 2 their

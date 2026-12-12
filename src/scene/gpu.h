@@ -86,6 +86,8 @@ struct GpuInstance   /* 320 bytes */
   static constexpr int32_t SCENE_WINDOW = 1, HUD_WINDOW = 2, SUN_WINDOW = 4;   /* (VC2: its window's part in the picture) */
   static constexpr int32_t CUTOUTS = 8;   /* some of its faces have a see-through texture whose edges are drawn again, blended */
   static constexpr int32_t GONE = 16;     /* VC2 SUN shadows: not in the picture, only its shadow (gone from the list, its shadow going out) */
+  static constexpr int32_t STACKED = 32;  /* VC2: it meets another copy of its model (Model2Video::export_scene): more bits of sort depth (scene.vert) */
+  static constexpr int32_t STACK_SHIFT = 8;   /* VC2, STACKED: bits 8-11, how many copies come after it in its stack (scene.vert puts its faces that much behind) */
 };
 
 /* A mesh's faces (no more than `links`) painted from an object's two addresses, added to out */

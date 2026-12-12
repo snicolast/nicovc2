@@ -140,6 +140,7 @@ void start(const Point &p, bool credits, bool invincible_game)
 
 bool busy() { return phase != Phase::OFF; }
 void cancel() { phase = Phase::OFF; invincible = false; }
+bool on() { return phase != Phase::OFF || invincible; }
 
 void frame(Model2Board &b)
 {

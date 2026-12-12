@@ -44,12 +44,13 @@ int main()
     check(read(a.text()).gun_outputs, "GUN OUTPUTS on reads back");
     check(!read("crosshairs = 1\n").gun_outputs, "an older file without the key: GUN OUTPUTS off");
   }
-  {  /* NEW RENDERER (EXPERIMENTAL): off by default, on reads back */
+  {  /* OLD RENDERER (no row): off by default and not written, on reads back; the trial's key is not read */
     FrontendSettings a;
-    check(!a.new_renderer, "NEW RENDERER is off by default");
-    a.new_renderer = true;
-    check(read(a.text()).new_renderer, "NEW RENDERER on reads back");
-    check(!read("crosshairs = 1\n").new_renderer, "an older file without the key: NEW RENDERER off");
+    check(!a.old_renderer && a.text().find("renderer") == std::string::npos, "the new renderer by default, no key written");
+    a.old_renderer = true;
+    check(read(a.text()).old_renderer, "OLD RENDERER on reads back");
+    check(!read("new_renderer = 0\n").old_renderer, "a file from the trial, new renderer off: the new renderer all the same");
+    check(!read("new_renderer = 1\n").old_renderer, "a file from the trial, new renderer on: the new renderer");
   }
   {  /* LANGUAGE: English by default, Japanese reads back (issue #46) */
     FrontendSettings a;
@@ -68,7 +69,7 @@ int main()
     FrontendSettings a;
     a.experience = 1, a.display_mode = FrontendSettings::Mode::BORDERLESS, a.res_w = 2560, a.res_h = 1440;
     a.vsync = true, a.volume = 7, a.music = 3, a.effects = 8, a.mice = false, a.crosshair = false;
-    a.pad_speed = 9, a.pad_player = 2, a.crosshair_style = 0, a.new_renderer = true;
+    a.pad_speed = 9, a.pad_player = 2, a.crosshair_style = 0, a.old_renderer = true;
     a.debug_menu = true, a.debug_stage = 2, a.debug_area = 1, a.debug_wave = 7, a.debug_invincible = true;
     a.gun_p1 = "\\\\?\\HID#VID_16C0&PID_0F38#7&1", a.gun_p2 = "\\\\?\\HID#VID_16C0&PID_0F39#7&2";
     FrontendSettings::Look &l = a.look[0];

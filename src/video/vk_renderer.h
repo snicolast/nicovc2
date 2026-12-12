@@ -22,6 +22,8 @@
 #include "model2_video.h"
 #include "wide_hud.h"
 #include "hud_pack.h"
+#include "wait_picture.h"
+#include "../ui/toast_motion.h"
 
 struct VkRenderer
 {
@@ -57,6 +59,7 @@ struct VkRenderer
   VkFormat swap_format = VK_FORMAT_UNDEFINED;
   VkExtent2D extent{};
   bool swap_readable = false, swap_stale = false;
+  bool swap_writable = false;                      /* the window's pictures take a copy (show_wait) */
   std::vector<VkImage> swap_images;
   std::vector<VkImageView> swap_views;
   std::vector<VkSemaphore> rendered;               /* one per swapchain image */
@@ -73,8 +76,8 @@ struct VkRenderer
   /* the passes: the 3D picture (with depth), the join of the layers, the menu blended over
    * them and the main menu's moving background, BLOOM's reducing and blurring and HDR
    * LIGHTING's measure of the exposure, and the players' own crosshair pictures; each with its
-   * images and its pipeline */
-  enum { POLYGONS, JOIN, OVERLAY, BACKDROP, BLOOM, MEASURE, SIGHT, PASSES };
+   * images and its pipeline; and the achievement notice over everything */
+  enum { POLYGONS, JOIN, OVERLAY, BACKDROP, BLOOM, MEASURE, SIGHT, TOAST, PASSES };
   struct Pass
   {
     VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
@@ -96,6 +99,7 @@ struct VkRenderer
   bool smooth = true;                              /* the picture stretched to the window smoothly (else sharp pixels) */
   float saturation = 1.f, gamma = 1.f;             /* of the picture shown (1: as the board made it) */
   float sharpen = 0.f;                             /* SHARPEN's strength (0: off) */
+  float gun_border = 0.f;                          /* WHITE BORDER: a white frame round the window, this share of its height (0: none), over everything */
   bool fxaa = false;                               /* ANTI-ALIASING FXAA: the 3D picture's edges smoothed in the join */
   /* the smooth sky (PC EDITION): VideoHost::back_squeeze of the back planes shown (0: drawn as they are); the join
    * stretches them over the picture itself with a soft cubic filter, so the sky shows no pixels */
@@ -203,6 +207,14 @@ struct VkRenderer
   Buffer sight_staging[2];
   bool sight_new[2] = {}, sight_ok[2] = {};
   VkDescriptorSet sight_set2 = VK_NULL_HANDLE;
+  /* the achievement notice (ui/toast_motion.h): its picture, premultiplied, and where it goes;
+   * placed, faded and lit at each picture from the time since toast_from (SDL_GetTicksNS
+   * seconds), over the game and the menu */
+  Image toast_image;
+  Buffer toast_staging;
+  bool toast_new = false, toast_ok = false;
+  toast_motion::Box toast_box;
+  double toast_from = 0;
   /* the main menu's moving background (shaders/backdrop.frag), in place of the game: the picture
    * and a small blurred copy of it (behind the options) */
   Image backdrop_image, backdrop_small;
@@ -314,8 +326,54 @@ struct VkRenderer
 
   /* ---- start ---- */
 
-  /* the window must have been made with SDL_WINDOW_VULKAN */
+  /* the window must have been made with SDL_WINDOW_VULKAN. The pipelines are made last, with
+   * the window's wait picture shown (show_wait) */
   bool start(SDL_Window *w);
+
+  /* ---- compiled pipelines kept between runs, and the window while it waits (as Nico Engine's
+   * render/vk_presenter and render/wait_picture, and Sega Rally 2's) ---- */
+
+  /* Compiled pipelines kept between runs, in the file the owner names before start() (none:
+   * kept for this run alone): every vkCreateGraphicsPipelines goes through it (make_graphics).
+   * save_pipeline_cache() writes the file if it grew (after start-up and from stop()) */
+  void set_pipeline_cache_file(std::string path) { pipeline_cache_file = std::move(path); }
+  VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
+  void save_pipeline_cache();
+  /* the cache, with what the file holds when it was written on this GPU and driver */
+  bool make_pipeline_cache();
+  /* Whether the pipelines of these shaders were compiled in an earlier run and are in the file
+   * (shaders: a number that changes when they do, shaders_hash()). The file is then kept for
+   * them: the number goes beside it (<file>.for) the next time it is saved */
+  bool pipelines_kept(uint64_t shaders);
+  /* the shaders' own number: FNV-1a of their SPIR-V and of what else the pipelines are made
+   * for (MSAA samples, the window's format) */
+  uint64_t shaders_hash() const;
+  /* one pipeline, through the cache; at start-up, a step of the bar */
+  bool make_graphics(const VkGraphicsPipelineCreateInfo &ci, VkPipeline &p);
+  std::string pipeline_cache_file;
+  size_t pipeline_cache_saved = 0;                 /* bytes of the file as last loaded or written */
+  uint64_t shaders_kept = 0, shaders_now = 0;      /* the shaders the file is for (<file>.for) and this run's (0: not told) */
+
+  /* The window while the program has no picture of its own yet (wait_picture.h): the game's
+   * mark on a dark ground; under it a line (null: none) and a bar filled up to `done` (0 to 1;
+   * negative: none). start() shows the mark alone, or "Compiling shaders" with the bar while it
+   * compiles the pipelines the file does not hold; it stays, with the spinner, until the first
+   * picture finish() shows */
+  void show_wait(const char *line = nullptr, float done = -1.f);
+  /* again at the window's new size (MODE and RESOLUTION applied before the first picture) */
+  void show_wait_again();
+  /* start(): the wait begins, the bar's count chosen, once the window has a swapchain */
+  void start_wait();
+  static constexpr const char *WAIT_LINE = "Compiling shaders";
+  /* the pipelines start() makes: the polygons' 6 and SCENE DRAWN's 7, BLOOM, MEASURE, and the
+   * window's 5 (JOIN, OVERLAY, BACKDROP, SIGHT, TOAST) */
+  static constexpr int START_PIPELINES = 20;
+  bool starting = false, wait_started = false;     /* start() is running; start_wait() was called */
+  int wait_of = 0, wait_made = 0;                  /* pipelines the bar counts (0: no bar) and made */
+  bool waiting = false, in_wait = false;           /* show_wait's picture is in the window; it is being shown now */
+  std::string wait_line;
+  float wait_done = -1.f;
+  nico::WaitSpinner spinner;                       /* going round under the mark while there is no line */
 
   /* a Vulkan 1.3 GPU that can draw to the window; a graphics card before one built into the CPU */
   bool pick_gpu();
@@ -355,6 +413,10 @@ struct VkRenderer
   /* Player 0 or 1's own crosshair picture (0xAARRGGBB premultiplied, the size it is shown at);
    * nullptr: none (that player's sight stays drawn in the HUD). Only when it changed */
   bool set_sight(int player, const uint32_t *px, int w, int h);
+
+  /* The achievement notice's picture (0xAARRGGBB premultiplied, box.w x box.h) from the time
+   * `from` on (SDL_GetTicksNS in seconds); nullptr: none. Only when it changed */
+  bool set_toast(const uint32_t *px, const toast_motion::Box &box, double from);
 
   /* HD HUD: the pack's pictures on the GPU, once (the game's frames wait meanwhile). False when
    * they do not fit; the HUD then stays the board's */

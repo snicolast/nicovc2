@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <filesystem>
+#include <system_error>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_vulkan.h>
 #include "../common/files.h"
@@ -24,6 +26,7 @@ namespace vk_spirv
 #include "shadow.frag.h"
 #include "bloom.frag.h"
 #include "measure.frag.h"
+#include "toast.frag.h"
 #include "scene.vert.h"
 #include "scene.frag.h"
 #include "scene_near.frag.h"
@@ -197,7 +200,16 @@ bool VkRenderer::start(SDL_Window *w)
   if (!ok(vkCreateInstance(&ici, nullptr, &instance), "vkCreateInstance")) return false;
   volkLoadInstance(instance);
   if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) { printf("vulkan: %s\n", SDL_GetError()); return false; }
-  return pick_gpu() && make_device() && make_resources() && make_swapchain();
+  if (!pick_gpu() || !make_device() || !make_pipeline_cache() || !make_resources()) return false;
+  /* The pipelines last, once the window can show the wait (make_swapchain calls start_wait): the
+   * game's mark, and "Compiling shaders" with a bar while the ones the file does not hold are
+   * compiled, which takes a while (make_graphics) */
+  starting = true;
+  const bool made = make_swapchain() && make_pipeline(POLYGONS, COLOR_FORMAT) && make_pipeline(BLOOM, GLOW_FORMAT) && make_pipeline(MEASURE, EXPOSURE_FORMAT);
+  starting = false;
+  if (wait_of) show_wait();                        /* (compiled: the mark alone until the first picture) */
+  wait_of = 0;
+  return made;
 }
 
 bool VkRenderer::pick_gpu()
@@ -263,6 +275,206 @@ bool VkRenderer::make_device()
   return ok(vkCreateFence(device, &fi, nullptr, &fence), "vkCreateFence") && ok(vkCreateSemaphore(device, &si, nullptr, &acquired), "vkCreateSemaphore");
 }
 
+/* ---- compiled pipelines kept between runs (as Nico Engine's render/vk_presenter) ---- */
+
+/* What vkGetPipelineCacheData wrote for this very GPU and driver (header version one: size,
+ * version, vendor, device, cache UUID); anything else, a file from another card or an older
+ * driver, is left out */
+static bool cache_matches(const std::vector<uint8_t> &data, const VkPhysicalDeviceProperties &props)
+{
+  if (data.size() < 16 + VK_UUID_SIZE) return false;
+  uint32_t head[4];
+  memcpy(head, data.data(), sizeof(head));
+  return head[0] >= 16 + VK_UUID_SIZE && head[0] <= data.size() && head[1] == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+         head[2] == props.vendorID && head[3] == props.deviceID && !memcmp(data.data() + 16, props.pipelineCacheUUID, VK_UUID_SIZE);
+}
+
+/* Pipelines compiled in earlier runs (where the owner names a file for them,
+ * set_pipeline_cache_file): the drivers of NVIDIA and AMD keep their own disk cache, others do
+ * not and recompile every shader at start-up; and NVIDIA's is per program, so a new build
+ * compiled everything again */
+bool VkRenderer::make_pipeline_cache()
+{
+  VkPhysicalDeviceProperties props;
+  vkGetPhysicalDeviceProperties(gpu, &props);
+  std::vector<uint8_t> data;
+  if (!pipeline_cache_file.empty()) files::read(pipeline_cache_file, data);
+  if (!data.empty() && !cache_matches(data, props))
+  {
+    printf("vulkan: %s is from another GPU or driver: compiling the pipelines again\n", pipeline_cache_file.c_str());
+    data.clear();
+  }
+  VkPipelineCacheCreateInfo cci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+  cci.initialDataSize = data.size();
+  cci.pInitialData = data.empty() ? nullptr : data.data();
+  if (vkCreatePipelineCache(device, &cci, nullptr, &pipeline_cache) != VK_SUCCESS && !data.empty())
+  {
+    cci.initialDataSize = 0;                       /* the driver refused the file: an empty cache */
+    cci.pInitialData = nullptr;
+    vkCreatePipelineCache(device, &cci, nullptr, &pipeline_cache);
+  }
+  else pipeline_cache_saved = data.size();
+  return true;                                     /* (without a cache the pipelines are made all the same) */
+}
+
+void VkRenderer::save_pipeline_cache()
+{
+  if (!device || !pipeline_cache || pipeline_cache_file.empty()) return;
+  size_t size = 0;
+  if (vkGetPipelineCacheData(device, pipeline_cache, &size, nullptr) != VK_SUCCESS || size == 0) return;
+  if (size != pipeline_cache_saved)                /* (the same size: nothing new compiled since it was loaded or written) */
+  {
+    std::vector<uint8_t> data(size);
+    if (vkGetPipelineCacheData(device, pipeline_cache, &size, data.data()) != VK_SUCCESS) return;
+    namespace fs = std::filesystem;
+    std::error_code e;
+    /* (its folder, if it is not there yet: one level, as the game's save/) */
+    const fs::path file(pipeline_cache_file);
+    if (file.has_parent_path()) fs::create_directory(file.parent_path(), e);
+    /* written aside and then moved over: a run cut short leaves the old file whole */
+    const std::string tmp = pipeline_cache_file + ".tmp";
+    FILE *f = fopen(tmp.c_str(), "wb");
+    if (!f) return;
+    bool written = fwrite(data.data(), 1, size, f) == size;
+    written = fclose(f) == 0 && written;
+    if (written) fs::rename(tmp, pipeline_cache_file, e);
+    if (!written || e)
+    {
+      fs::remove(tmp, e);
+      return;
+    }
+    pipeline_cache_saved = size;
+  }
+  /* the shaders the file now holds the pipelines of (pipelines_kept) */
+  if (shaders_now && shaders_now != shaders_kept && pipeline_cache_saved)
+    if (FILE *f = fopen((pipeline_cache_file + ".for").c_str(), "w"))
+    {
+      fprintf(f, "%016llx\n", static_cast<unsigned long long>(shaders_now));
+      fclose(f);
+      shaders_kept = shaders_now;
+    }
+}
+
+bool VkRenderer::pipelines_kept(uint64_t shaders)
+{
+  shaders_now = shaders;
+  if (!shaders_kept && !pipeline_cache_file.empty())
+    if (FILE *f = fopen((pipeline_cache_file + ".for").c_str(), "r"))
+    {
+      unsigned long long kept = 0;
+      if (fscanf(f, "%llx", &kept) == 1) shaders_kept = kept;
+      fclose(f);
+    }
+  /* (pipeline_cache_saved: the file was there and the driver took it) */
+  return shaders && shaders == shaders_kept && pipeline_cache_saved > 0;
+}
+
+uint64_t VkRenderer::shaders_hash() const
+{
+  using namespace vk_spirv;
+  uint64_t h = 1469598103934665603ull;
+  auto mix = [&](const void *data, size_t bytes) {
+    for (size_t i = 0; i < bytes; i++) h = (h ^ static_cast<const uint8_t *>(data)[i]) * 1099511628211ull;
+  };
+#define VC2_MIX(spv) mix(spv, sizeof spv)
+  VC2_MIX(spv_poly_vert); VC2_MIX(spv_poly_frag); VC2_MIX(spv_join_vert); VC2_MIX(spv_join_frag); VC2_MIX(spv_overlay_frag);
+  VC2_MIX(spv_backdrop_frag); VC2_MIX(spv_shadow_vert); VC2_MIX(spv_shadow_frag); VC2_MIX(spv_bloom_frag); VC2_MIX(spv_measure_frag);
+  VC2_MIX(spv_toast_frag); VC2_MIX(spv_scene_vert); VC2_MIX(spv_scene_frag); VC2_MIX(spv_scene_near_frag); VC2_MIX(spv_scene_exact_frag);
+  VC2_MIX(spv_scene_shadow_frag);
+#undef VC2_MIX
+  const uint32_t made_for[2] = {uint32_t(samples), uint32_t(swap_format)};
+  mix(made_for, sizeof made_for);
+  return h;
+}
+
+bool VkRenderer::make_graphics(const VkGraphicsPipelineCreateInfo &ci, VkPipeline &p)
+{
+  const bool made = ok(vkCreateGraphicsPipelines(device, pipeline_cache, 1, &ci, nullptr, &p), "vkCreateGraphicsPipelines");
+  if (wait_of)
+  {
+    wait_made++;
+    if (!in_wait) show_wait(WAIT_LINE, std::min(1.f, float(wait_made) / float(wait_of)));   /* (not from inside it: a swapchain made again there) */
+  }
+  return made;
+}
+
+/* ---- the window while it waits (as Nico Engine's render/vk_presenter) ---- */
+
+void VkRenderer::start_wait()
+{
+  wait_started = true;
+  /* pipelines the file does not hold are compiled now, which takes a while: the window says so,
+   * with a bar that fills as they are made (make_graphics) */
+  wait_made = 0;
+  wait_of = pipelines_kept(shaders_hash()) ? 0 : START_PIPELINES;
+  if (wait_of) show_wait(WAIT_LINE, 0.f);
+  else show_wait();
+}
+
+void VkRenderer::show_wait_again()
+{
+  if (!waiting) return;
+  const std::string line = wait_line;
+  show_wait(line.empty() ? nullptr : line.c_str(), wait_done);
+}
+
+void VkRenderer::show_wait(const char *line, float done)
+{
+  if (!device || !swapchain) return;
+  wait_line = line ? line : "";
+  wait_done = done;
+  waiting = true;
+  /* the picture's bytes go to the window's image as they are */
+  const bool bgra = swap_format == VK_FORMAT_B8G8R8A8_UNORM || swap_format == VK_FORMAT_B8G8R8A8_SRGB;
+  const bool rgba = swap_format == VK_FORMAT_R8G8B8A8_UNORM || swap_format == VK_FORMAT_R8G8B8A8_SRGB;
+  if ((!bgra && !rgba) || !swap_writable) return;
+  bool shown = false;
+  in_wait = true;
+  /* (acquire() makes the swapchain again first if the window's size changed) */
+  if (acquire() > 0 && swapchain)
+  {
+    const uint32_t index = swap_index;
+    std::vector<uint32_t> px = nico::wait_picture(int(extent.width), int(extent.height), line, done);
+    if (rgba)
+      for (uint32_t &c : px) c = (c & 0xFF00FF00u) | ((c >> 16) & 255u) | ((c & 255u) << 16);
+    Buffer from;
+    const bool filled = !px.empty() && make_buffer(from, VkDeviceSize(px.size()) * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    if (filled) memcpy(from.data, px.data(), px.size() * 4);
+    begin();
+    barrier(swap_images[index], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    if (filled)
+    {
+      VkBufferImageCopy c{};
+      c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+      c.imageExtent = {extent.width, extent.height, 1};
+      vkCmdCopyBufferToImage(cmd, from.buffer, swap_images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+    }
+    else                                           /* (no buffer for it: the dark ground alone, not what the image held) */
+    {
+      const VkClearColorValue ground{{14.f / 255.f, 15.f / 255.f, 18.f / 255.f, 1.f}};
+      const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+      vkCmdClearColorImage(cmd, swap_images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &ground, 1, &all);
+    }
+    barrier(swap_images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    if (submit(acquired, rendered[index]))
+    {
+      VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+      pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &rendered[index]; pi.swapchainCount = 1; pi.pSwapchains = &swapchain; pi.pImageIndices = &index;
+      const VkResult r = vkQueuePresentKHR(queue, &pi);
+      if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swap_stale = true;
+      shown = filled && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR);
+    }
+    wait_gpu();                                    /* (the copy done before its buffer goes) */
+    free_buffer(from);
+  }
+  in_wait = false;
+  nico::wait_peek_messages();
+  /* No line (start-up's mark alone, or the compile done): the spinner says the program is still
+   * at work; with a line, its bar says it instead */
+  if (shown)
+    spinner.show(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr), wait_line.empty());
+}
+
 VkShaderModule VkRenderer::shader(const uint32_t *code, size_t bytes)
 {
   VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -319,7 +531,8 @@ bool VkRenderer::make_pipeline(int kind, VkFormat color_format)
                       : kind == JOIN ? shader(spv_join_frag, sizeof spv_join_frag)
                       : kind == BLOOM ? shader(spv_bloom_frag, sizeof spv_bloom_frag)
                       : kind == MEASURE ? shader(spv_measure_frag, sizeof spv_measure_frag)
-                      : kind == BACKDROP ? shader(spv_backdrop_frag, sizeof spv_backdrop_frag) : shader(spv_overlay_frag, sizeof spv_overlay_frag);
+                      : kind == BACKDROP ? shader(spv_backdrop_frag, sizeof spv_backdrop_frag)
+                      : kind == TOAST ? shader(spv_toast_frag, sizeof spv_toast_frag) : shader(spv_overlay_frag, sizeof spv_overlay_frag);
   if (!vs || !fs) return false;
   VkPipelineShaderStageCreateInfo stages[2]{};
   stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
@@ -354,7 +567,7 @@ bool VkRenderer::make_pipeline(int kind, VkFormat color_format)
   depth_state.depthTestEnable = polygons; depth_state.depthWriteEnable = polygons; depth_state.depthCompareOp = VK_COMPARE_OP_LESS;
   VkPipelineColorBlendAttachmentState blend{};
   blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-  if (kind == OVERLAY || kind == SIGHT)            /* colours already multiplied by their alpha */
+  if (kind == OVERLAY || kind == SIGHT || kind == TOAST)   /* colours already multiplied by their alpha */
   {
     blend.blendEnable = VK_TRUE; blend.colorBlendOp = blend.alphaBlendOp = VK_BLEND_OP_ADD;
     blend.srcColorBlendFactor = blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -375,12 +588,12 @@ bool VkRenderer::make_pipeline(int kind, VkFormat color_format)
   ci.pNext = &rendering; ci.stageCount = 2; ci.pStages = stages; ci.pVertexInputState = &vertex; ci.pInputAssemblyState = &assembly;
   ci.pViewportState = &viewport; ci.pRasterizationState = &raster; ci.pMultisampleState = &multisample; ci.pDepthStencilState = &depth_state;
   ci.pColorBlendState = &blending; ci.pDynamicState = &dynamic; ci.layout = pass.layout;
-  bool made = ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pass.pipeline), "vkCreateGraphicsPipelines");
+  bool made = make_graphics(ci, pass.pipeline);
   if (polygons && made)                            /* ALPHA BLENDING (record_3d) */
   {
     /* the checkerboard polygons' depth alone: the nearest of them in front of the rest keeps each pixel */
     blends[0].colorWriteMask = blends[1].colorWriteMask = 0;
-    made = ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pass.checker_depth), "vkCreateGraphicsPipelines");
+    made = make_graphics(ci, pass.checker_depth);
     /* then that one's colour, half of it over half of what is behind; where nothing of the 3D is
      * behind, half of it with half the alpha (the join takes the picture as premultiplied) */
     blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -390,7 +603,7 @@ bool VkRenderer::make_pipeline(int kind, VkFormat color_format)
     blends[0] = blends[1] = blend;
     for (float &k : blending.blendConstants) k = 0.5f;
     depth_state.depthWriteEnable = VK_FALSE; depth_state.depthCompareOp = VK_COMPARE_OP_EQUAL;
-    made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pass.checker_blend), "vkCreateGraphicsPipelines");
+    made = made && make_graphics(ci, pass.checker_blend);
     /* SMOOTH CUTOUTS: the see-through textures' edges over the picture, behind what is in front of
      * them, their colour by their alpha over what is behind (the picture's alpha alike:
      * premultiplied), their glow added; with their depth (drawn farthest first, the next edge is
@@ -403,7 +616,7 @@ bool VkRenderer::make_pipeline(int kind, VkFormat color_format)
       glow_add.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO; glow_add.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
       blends[0] = over; blends[1] = glow_add;
       depth_state.depthWriteEnable = VK_TRUE; depth_state.depthCompareOp = VK_COMPARE_OP_LESS;
-      made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pass.edges), "vkCreateGraphicsPipelines");
+      made = made && make_graphics(ci, pass.edges);
     }
     /* SUN shadows: the casters' depth alone, one sample a pixel, pushed back a little from the
      * surfaces they cover so that these do not shadow themselves */
@@ -418,7 +631,7 @@ bool VkRenderer::make_pipeline(int kind, VkFormat color_format)
     depth_state.depthWriteEnable = VK_TRUE; depth_state.depthCompareOp = VK_COMPARE_OP_LESS;
     VkPipelineColorBlendStateCreateInfo none{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     ci.pNext = &depth_only; ci.stageCount = 2; ci.pStages = only; ci.pMultisampleState = &one; ci.pColorBlendState = &none;
-    made = made && svs && sfs && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pass.shadow), "vkCreateGraphicsPipelines");
+    made = made && svs && sfs && make_graphics(ci, pass.shadow);
     if (svs) vkDestroyShaderModule(device, svs, nullptr);
     if (sfs) vkDestroyShaderModule(device, sfs, nullptr);
     /* REAL DEPTH: the scene's nearest depth, one sample a pixel, the greater the nearer, pushed
@@ -429,7 +642,7 @@ bool VkRenderer::make_pipeline(int kind, VkFormat color_format)
     VkPipelineDynamicStateCreateInfo biased{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     biased.dynamicStateCount = 3; biased.pDynamicStates = with_bias;
     ci.pDynamicState = &biased;
-    made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pass.real), "vkCreateGraphicsPipelines");
+    made = made && make_graphics(ci, pass.real);
   }
   vkDestroyShaderModule(device, vs, nullptr);
   vkDestroyShaderModule(device, fs, nullptr);
@@ -526,17 +739,17 @@ bool VkRenderer::make_scene_pipelines()
   ci.pNext = &rendering; ci.stageCount = 2; ci.pStages = stages; ci.pVertexInputState = &vertex; ci.pInputAssemblyState = &assembly;
   ci.pViewportState = &viewport; ci.pRasterizationState = &raster; ci.pMultisampleState = &multisample; ci.pDepthStencilState = &depth_state;
   ci.pColorBlendState = &blending; ci.pDynamicState = &dynamic; ci.layout = scene_layout;
-  bool made = ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_PICTURE]), "vkCreateGraphicsPipelines");
+  bool made = make_graphics(ci, scene_pipeline[SCENE_PICTURE]);
   /* ALPHA BLENDING: the checkered faces' depth alone, then the one that kept each pixel, half over what is behind */
   blends[0].colorWriteMask = blends[1].colorWriteMask = 0;
-  made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_CHECKER_DEPTH]), "vkCreateGraphicsPipelines");
+  made = made && make_graphics(ci, scene_pipeline[SCENE_CHECKER_DEPTH]);
   blend.blendEnable = VK_TRUE; blend.colorBlendOp = blend.alphaBlendOp = VK_BLEND_OP_ADD;
   blend.srcColorBlendFactor = blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_CONSTANT_ALPHA;
   blend.dstColorBlendFactor = blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
   blends[0] = blends[1] = blend;
   for (float &k : blending.blendConstants) k = 0.5f;
   depth_state.depthWriteEnable = VK_FALSE; depth_state.depthCompareOp = VK_COMPARE_OP_EQUAL;
-  made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_CHECKER_BLEND]), "vkCreateGraphicsPipelines");
+  made = made && make_graphics(ci, scene_pipeline[SCENE_CHECKER_BLEND]);
   /* SMOOTH CUTOUTS: the see-through textures' edges over the picture (make_pipeline's `edges`) */
   {
     VkPipelineColorBlendAttachmentState over = blend, glow_add = blend;
@@ -546,7 +759,7 @@ bool VkRenderer::make_scene_pipelines()
     glow_add.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO; glow_add.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     blends[0] = over; blends[1] = glow_add;
     depth_state.depthWriteEnable = VK_TRUE; depth_state.depthCompareOp = VK_COMPARE_OP_LESS;
-    made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_EDGES]), "vkCreateGraphicsPipelines");
+    made = made && make_graphics(ci, scene_pipeline[SCENE_EDGES]);
   }
   /* REAL DEPTH: the scene's nearest depth alone (make_pipeline's `real`), its own depth and not the board's order */
   stages[1].module = near_fs;
@@ -559,7 +772,7 @@ bool VkRenderer::make_scene_pipelines()
   depth_state.depthWriteEnable = VK_TRUE; depth_state.depthCompareOp = VK_COMPARE_OP_GREATER;
   dynamic.dynamicStateCount = 3;
   ci.pNext = &depth_only; ci.pMultisampleState = &one; ci.pColorBlendState = &none;
-  made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_NEAR]), "vkCreateGraphicsPipelines");
+  made = made && make_graphics(ci, scene_pipeline[SCENE_NEAR]);
   /* REAL DEPTH between pieces: the same depth, and the group and the facing of the face that has it */
   {
     stages[1].module = exact_fs;
@@ -570,7 +783,7 @@ bool VkRenderer::make_scene_pipelines()
     VkPipelineColorBlendStateCreateInfo one_group{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     one_group.attachmentCount = 1; one_group.pAttachments = &group;
     ci.pNext = &with_group; ci.pColorBlendState = &one_group;
-    made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_EXACT]), "vkCreateGraphicsPipelines");
+    made = made && make_graphics(ci, scene_pipeline[SCENE_EXACT]);
     ci.pNext = &depth_only; ci.pColorBlendState = &none;
   }
   /* SUN shadows: the depth alone of what casts one, seen from the sun (make_pipeline's `shadow`) */
@@ -578,7 +791,7 @@ bool VkRenderer::make_scene_pipelines()
   raster.depthBiasConstantFactor = 2.f; raster.depthBiasSlopeFactor = 2.5f;
   depth_state.depthCompareOp = VK_COMPARE_OP_LESS;
   dynamic.dynamicStateCount = 2;
-  made = made && ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &scene_pipeline[SCENE_CASTERS]), "vkCreateGraphicsPipelines");
+  made = made && make_graphics(ci, scene_pipeline[SCENE_CASTERS]);
   for (VkShaderModule m : {vs, fs, near_fs, exact_fs, cast_fs}) vkDestroyShaderModule(device, m, nullptr);
   return made;
 }
@@ -624,7 +837,7 @@ bool VkRenderer::make_resources()
   for (Image &im : bloom_image) if (!make_image(im, 1, 1, GLOW_FORMAT, to_draw)) return false;
   if (!make_layout(13, passes[POLYGONS]) || !make_layout(13, passes[JOIN]) || !make_layout(1, passes[OVERLAY]) ||
       !make_layout(2, passes[BACKDROP]) || !make_layout(4, passes[BLOOM]) || !make_layout(3, passes[MEASURE]) ||
-      !make_layout(1, passes[SIGHT]) || !make_scene_layout()) return false;
+      !make_layout(1, passes[SIGHT]) || !make_layout(1, passes[TOAST]) || !make_scene_layout()) return false;
   {
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     ai.descriptorPool = descriptors; ai.descriptorSetCount = 1; ai.pSetLayouts = &passes[SIGHT].set_layout;
@@ -668,7 +881,10 @@ bool VkRenderer::make_resources()
   sample_counts = unsigned(counts & (VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_2_BIT | VK_SAMPLE_COUNT_4_BIT | VK_SAMPLE_COUNT_8_BIT)) | 1u;
   max_samples = (counts & VK_SAMPLE_COUNT_8_BIT) ? 8 : (counts & VK_SAMPLE_COUNT_4_BIT) ? 4 : (counts & VK_SAMPLE_COUNT_2_BIT) ? 2 : 1;
   printf("vulkan: MSAA%s%s%s\n", (sample_counts & 2) ? " 2x" : "", (sample_counts & 4) ? " 4x" : "", (sample_counts & 8) ? " 8x" : "");
-  return make_pipeline(POLYGONS, COLOR_FORMAT) && make_pipeline(BLOOM, GLOW_FORMAT) && make_pipeline(MEASURE, EXPOSURE_FORMAT);
+  /* the polygons' pipelines are made for the samples MSAA asks for (want_samples set before
+   * start()), not for none and then again at the first picture (resize) */
+  samples = want_samples > 1 ? msaa_samples(want_samples, sample_counts) : 1;
+  return true;                                     /* (the pipelines: start()) */
 }
 
 void VkRenderer::bind_glow()
@@ -737,6 +953,25 @@ bool VkRenderer::set_sight(int player, const uint32_t *px, int w, int h)
   memcpy(sight_staging[player].data, px, size_t(w) * h * 4);
   sight_new[player] = true;
   return sight_ok[player] = true;
+}
+
+bool VkRenderer::set_toast(const uint32_t *px, const toast_motion::Box &box, double from)
+{
+  toast_ok = false;
+  if (!px || box.w <= 0 || box.h <= 0 || !device) return true;
+  if (toast_image.w != box.w || toast_image.h != box.h)
+  {
+    vkDeviceWaitIdle(device);
+    free_image(toast_image); free_buffer(toast_staging);
+    if (!make_image(toast_image, box.w, box.h, COLOR_FORMAT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+        !make_buffer(toast_staging, VkDeviceSize(box.w) * box.h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) return false;
+    bind_image(passes[TOAST].set, 0, toast_image, nearest);
+  }
+  else wait_gpu();                                 /* (the staging buffer may still be read) */
+  memcpy(toast_staging.data, px, size_t(box.w) * box.h * 4);
+  toast_box = box; toast_from = from;
+  toast_new = true;
+  return toast_ok = true;
 }
 
 bool VkRenderer::set_hud(const hud_pack::Pack &pack)
@@ -877,7 +1112,8 @@ bool VkRenderer::make_swapchain()
   if (caps.maxImageCount && ci.minImageCount > caps.maxImageCount) ci.minImageCount = caps.maxImageCount;
   ci.imageFormat = format.format; ci.imageColorSpace = format.colorSpace; ci.imageExtent = want; ci.imageArrayLayers = 1;
   swap_readable = caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT;          /* for pictures of the window */
-  ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (swap_readable ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+  swap_writable = caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT;          /* for the wait picture (show_wait) */
+  ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (swap_readable ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0) | (swap_writable ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0);
   ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE; ci.preTransform = caps.currentTransform;
   ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
   if (!(caps.supportedCompositeAlpha & ci.compositeAlpha))
@@ -901,9 +1137,10 @@ bool VkRenderer::make_swapchain()
     if (!ok(vkCreateImageView(device, &vi, nullptr, &view), "vkCreateImageView") || !ok(vkCreateSemaphore(device, &si, nullptr, &sem), "vkCreateSemaphore")) return false;
     swap_views.push_back(view); rendered.push_back(sem);
   }
+  if (starting && !wait_started) start_wait();     /* (start-up: the window can show the wait now) */
   if (join_format != swap_format)
   {
-    for (int kind : {JOIN, OVERLAY, BACKDROP, SIGHT})
+    for (int kind : {JOIN, OVERLAY, BACKDROP, SIGHT, TOAST})
       if (!make_pipeline(kind, swap_format)) return false;
     join_format = swap_format;
   }
@@ -1580,6 +1817,7 @@ bool VkRenderer::finish(int x, int y, int w, int h, const std::string *shot)
   const bool backdrop = backdrop_mode >= 0 && backdrop_image.view && passes[BACKDROP].pipeline;
   for (int p = 0; p < 2; p++)
     if (sight_ok[p] && sight_new[p]) { upload(sight_image[p], 0, sight_staging[p].buffer); sight_new[p] = false; }
+  if (toast_ok && toast_new) { upload(toast_image, 0, toast_staging.buffer); toast_new = false; }
   if (backdrop_image.view && backdrop_new)
   {
     upload(backdrop_image, 0, backdrop_staging.buffer);
@@ -1636,6 +1874,35 @@ bool VkRenderer::finish(int x, int y, int w, int h, const std::string *shot)
     use(OVERLAY);
     vkCmdDraw(cmd, 3, 1, 0, 0);
   }
+  if (toast_ok && passes[TOAST].pipeline)          /* the achievement notice, over everything */
+  {
+    const toast_motion::State st = toast_motion::at(double(SDL_GetTicksNS()) / 1e9 - toast_from);
+    const toast_motion::Box &b = toast_box;
+    const int tx = b.rest_x + int(std::lround(st.off * float(b.slide))), ty = b.rest_y;
+    const int x0 = std::max(tx, 0), y0 = std::max(ty, 0);
+    const int x1 = std::min(tx + b.w, int(extent.width)), y1 = std::min(ty + b.h, int(extent.height));
+    if (!st.done && st.alpha > 0.f && x1 > x0 && y1 > y0)
+    {
+      const VkViewport vp{float(tx), float(ty), float(b.w), float(b.h), 0.f, 1.f};
+      const VkRect2D sc{{x0, y0}, {uint32_t(x1 - x0), uint32_t(y1 - y0)}};
+      vkCmdSetViewport(cmd, 0, 1, &vp);
+      vkCmdSetScissor(cmd, 0, 1, &sc);
+      const float push[10] = {float(b.px0), float(b.py0), float(b.px1), float(b.py1), st.alpha, st.flash, st.shine, float(b.bar),
+                              float(b.w), float(b.h)};
+      use(TOAST, push, sizeof push);
+      vkCmdDraw(cmd, 3, 1, 0, 0);
+    }
+  }
+  if (gun_border > 0.f && extent.width >= 8 && extent.height >= 8)   /* WHITE BORDER (Sinden light guns), as The Lost World's: over everything */
+  {
+    const uint32_t ew = extent.width, eh = extent.height;
+    const uint32_t band = std::clamp(uint32_t(gun_border * float(eh) + 0.5f), 1u, std::min(ew, eh) / 4);
+    VkClearAttachment white{VK_IMAGE_ASPECT_COLOR_BIT, 0, {}};
+    white.clearValue.color = {{1.f, 1.f, 1.f, 1.f}};
+    const VkClearRect bands[4] = {{{{0, 0}, {ew, band}}, 0, 1}, {{{0, int32_t(eh - band)}, {ew, band}}, 0, 1},
+                                  {{{0, int32_t(band)}, {band, eh - 2 * band}}, 0, 1}, {{{int32_t(ew - band), int32_t(band)}, {band, eh - 2 * band}}, 0, 1}};
+    vkCmdClearAttachments(cmd, 1, &white, 4, bands);
+  }
   vkCmdEndRendering(cmd);
   const bool copy = shot && swap_readable && need_readback(VkDeviceSize(extent.width) * extent.height * 4);
   if (shot && !copy) printf("vulkan: this window's picture cannot be read back\n");
@@ -1663,20 +1930,30 @@ bool VkRenderer::finish(int x, int y, int w, int h, const std::string *shot)
   const uint64_t present_from = SDL_GetPerformanceCounter();
   const VkResult r = vkQueuePresentKHR(queue, &pi);
   presenting = SDL_GetPerformanceCounter() - present_from;
+  if (waiting && !in_wait)                         /* the program's own picture: start-up's is gone, and its spinner */
+  {
+    waiting = false;
+    spinner.stop();
+  }
   if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) { swap_stale = true; return true; }
   return ok(r, "vkQueuePresentKHR");
 }
 
 void VkRenderer::stop()
 {
+  spinner.stop();
+  waiting = false;
   if (device)
   {
     vkDeviceWaitIdle(device);
     free_swapchain();
-    for (Image *im : {&sheet[0], &sheet[1], &luma_image, &color_image, &back_image, &front_image, &target, &depth, &target_ms, &overlay_image, &backdrop_image, &backdrop_small, &sight_image[0], &sight_image[1],
+    save_pipeline_cache();
+    if (pipeline_cache) vkDestroyPipelineCache(device, pipeline_cache, nullptr);
+    pipeline_cache = VK_NULL_HANDLE; pipeline_cache_saved = 0;
+    for (Image *im : {&sheet[0], &sheet[1], &luma_image, &color_image, &back_image, &front_image, &target, &depth, &target_ms, &overlay_image, &backdrop_image, &backdrop_small, &sight_image[0], &sight_image[1], &toast_image,
                       &hud_pens_image, &hud_rest_image, &hud_table_image, &ref_image, &palette_image, &shadow_map, &near_depth, &exact_depth, &exact_group,
                       &exposure[0], &exposure[1], &glow, &glow_ms, &bloom_image[0], &bloom_image[1], &bloom_image[2]}) free_image(*im);
-    for (Buffer *b : {&staging, &vertex_buffer, &readback, &overlay_staging, &backdrop_staging, &sight_staging[0], &sight_staging[1]}) free_buffer(*b);
+    for (Buffer *b : {&staging, &vertex_buffer, &readback, &overlay_staging, &backdrop_staging, &sight_staging[0], &sight_staging[1], &toast_staging}) free_buffer(*b);
     for (Buffer &b : scene_buffer) free_buffer(b);
     for (VkPipeline &made : scene_pipeline) { if (made) vkDestroyPipeline(device, made, nullptr); made = VK_NULL_HANDLE; }
     if (scene_layout) vkDestroyPipelineLayout(device, scene_layout, nullptr);

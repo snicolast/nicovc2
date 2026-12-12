@@ -1,5 +1,6 @@
 /* GameWindow (game_window.h) */
 #include "game_window.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include "gun_inputs.h"
@@ -20,12 +21,24 @@ bool GameWindow::open(int scale, bool want_gpu, int aspect)
   {
     /* --aspect wider than 4:3 opens a window of that shape, for the tests */
     const int width = aspect >= 0 && aspect < FrontendSettings::AspectId::R4_3 ? int(float(H * scale) * FrontendSettings::ASPECTS[aspect].widest) : H * scale * 4 / 3;
-    window = SDL_CreateWindow("Virtua Cop 2", width, H * scale, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
+    /* Created hidden, put in the saved MODE and RESOLUTION and then shown (as Sega Rally 2 and Nico
+     * Engine open theirs): the window opens as it stays, with start-up's wait picture in it
+     * (VkRenderer::show_wait), not small and then full screen once the menu is ready */
+    window = SDL_CreateWindow("Virtua Cop 2", width, H * scale, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN | (open_in_mode ? SDL_WINDOW_HIDDEN : 0));
     if (!window) printf("vulkan: %s\n", SDL_GetError());
+    if (window && open_in_mode)
+    {
+      const FrontendSettings &s = *settings;
+      if (s.display_mode != FrontendSettings::Mode::WINDOW || s.res_w > 0) apply_display(s), opened_in_mode = true;
+      SDL_ShowWindow(window);
+      SDL_SyncWindow(window);
+      keep_composited(true);
+    }
     use_gpu = window && vk.start(window);
     if (!use_gpu)
     {
       printf("no Vulkan 1.3: drawing with the CPU\n");
+      opened_in_mode = false;                      /* (the CPU's window: put in its MODE as before, by the owner) */
       vk.stop();
       if (window) SDL_DestroyWindow(window);
       window = nullptr;
@@ -125,9 +138,10 @@ void GameWindow::apply_display(const FrontendSettings &s)
   }
   SDL_SyncWindow(window);
   keep_composited();
+  if (use_gpu) vk.show_wait_again();               /* (still start-up's picture in the window: again, at its new size) */
 }
 
-void GameWindow::keep_composited()
+void GameWindow::keep_composited(bool vulkan)
 {
 #ifdef _WIN32
   /* SDL's full screen window is a popup (WS_POPUP) over the whole monitor. Drawn with Vulkan, the
@@ -136,7 +150,7 @@ void GameWindow::keep_composited()
    * seen (SDL issues 12791 and 14391). The same window without WS_POPUP, as Lost World's and
    * Star Wars Trilogy's are, stays with the compositor. SDL sets the style again whenever it
    * puts the window in full screen (back from Alt+Tab too): see SdlFront::events() */
-  if (!use_gpu || !window || !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)) return;
+  if (!(use_gpu || vulkan) || !window || !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)) return;
   if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) return;
   HWND hwnd = HWND(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
   if (!hwnd) return;
@@ -149,6 +163,8 @@ void GameWindow::keep_composited()
   const RECT &m = mi.rcMonitor;
   SetWindowPos(hwnd, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
   printf("window: full screen without WS_POPUP (the compositor keeps the windows on top)\n");
+#else
+  (void)vulkan;
 #endif
 }
 
@@ -157,6 +173,7 @@ bool GameWindow::set_overlay_cpu(const std::vector<uint32_t> &px, int w, int h)
   if (!overlay_texture || overlay_w != w || overlay_h != h)
   {
     if (overlay_texture) SDL_DestroyTexture(overlay_texture);
+  if (toast_texture) SDL_DestroyTexture(toast_texture);
     overlay_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
     if (overlay_texture)
     {
@@ -167,6 +184,21 @@ bool GameWindow::set_overlay_cpu(const std::vector<uint32_t> &px, int w, int h)
   }
   if (overlay_texture) SDL_UpdateTexture(overlay_texture, nullptr, px.data(), w * 4);
   return overlay_texture != nullptr;
+}
+
+void GameWindow::set_toast_cpu(const std::vector<uint32_t> &px, const toast_motion::Box &box, double from)
+{
+  if (toast_texture && (px.empty() || toast_box.w != box.w || toast_box.h != box.h)) { SDL_DestroyTexture(toast_texture); toast_texture = nullptr; }
+  if (px.empty() || box.w <= 0 || box.h <= 0 || px.size() < size_t(box.w) * box.h) return;
+  if (!toast_texture)
+  {
+    toast_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, box.w, box.h);
+    if (!toast_texture) return;
+    SDL_SetTextureBlendMode(toast_texture, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+    SDL_SetTextureScaleMode(toast_texture, SDL_SCALEMODE_NEAREST);
+  }
+  SDL_UpdateTexture(toast_texture, nullptr, px.data(), box.w * 4);
+  toast_box = box; toast_from = from;
 }
 
 bool GameWindow::set_backdrop_cpu(const std::vector<uint32_t> &px, int w, int h)
@@ -234,6 +266,28 @@ void GameWindow::present_cpu(const uint32_t *frame, bool show_game, bool menu, i
     SDL_RenderTexture(renderer, texture, nullptr, &to);
   }
   if (menu && overlay_texture) SDL_RenderTexture(renderer, overlay_texture, nullptr, nullptr);
+  if (toast_texture)                               /* the achievement notice, placed and faded (no flash or light here) */
+  {
+    const toast_motion::State st = toast_motion::at(double(SDL_GetTicksNS()) / 1e9 - toast_from);
+    if (!st.done && st.alpha > 0.f)
+    {
+      const toast_motion::Box &b = toast_box;
+      const SDL_FRect to{float(b.rest_x) + st.off * float(b.slide), float(b.rest_y), float(b.w), float(b.h)};
+      SDL_SetTextureAlphaModFloat(toast_texture, st.alpha);
+      SDL_SetTextureColorModFloat(toast_texture, st.alpha, st.alpha, st.alpha);   /* (premultiplied: the colours fade too) */
+      SDL_RenderTexture(renderer, toast_texture, nullptr, &to);
+    }
+  }
+  if (gun_border > 0.f)                            /* WHITE BORDER (Sinden light guns), as with Vulkan: over everything */
+  {
+    int ww, wh;
+    output_size(ww, wh);
+    const float band = std::clamp(std::round(gun_border * float(wh)), 1.f, float(std::min(ww, wh) / 4));
+    const SDL_FRect bands[4] = {{0, 0, float(ww), band}, {0, float(wh) - band, float(ww), band},
+                                {0, band, band, float(wh) - 2 * band}, {float(ww) - band, band, band, float(wh) - 2 * band}};
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+    SDL_RenderFillRects(renderer, bands, 4);
+  }
   SDL_RenderPresent(renderer);
 }
 
@@ -279,6 +333,7 @@ void GameWindow::close()
 {
   if (use_gpu) vk.stop();
   if (overlay_texture) SDL_DestroyTexture(overlay_texture);
+  if (toast_texture) SDL_DestroyTexture(toast_texture);
   if (backdrop_texture) SDL_DestroyTexture(backdrop_texture);
   if (backdrop_small) SDL_DestroyTexture(backdrop_small);
   if (texture) SDL_DestroyTexture(texture);
