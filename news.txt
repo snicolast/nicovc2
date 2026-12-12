@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[25] 2026-12-13
+- A light gun's right button can be set too in Options > Guns
+
 [24] 2026-12-10
 - The new renderer is now the default
 - New OPTIONS > GUNS section and a PLAYER 1 / 2 KEYS page like The Lost World's

@@ -535,8 +535,10 @@ std::vector<Frontend::Item> Frontend::items() const {
                               : L"Every mouse and light gun Windows sees and what each one does; fire player 1's gun and then player 2's to keep them as those players' guns",
              mice_available && settings.mice},
             {OPT_EDGE_RELOAD, L"EDGE RELOAD", on_off(settings.edge_reload),
-             settings.edge_reload ? L"A shot at the very edge of the picture reloads, as a light gun pointed off the screen.  The right or middle button always reloads"
-                                  : L"A shot at the edge of the picture is a shot.  Only the right or middle button (or a gun's reload button) reloads"},
+             settings.edge_reload ? L"A shot at the very edge of the picture reloads, as a light gun pointed off the screen.  The right or middle button "
+                                    L"reloads too, unless PLAYER 1 / 2 KEYS gave it to a control"
+                                  : L"A shot at the edge of the picture is a shot.  Only the right or middle button (or a gun's reload button) reloads, "
+                                    L"unless PLAYER 1 / 2 KEYS gave it to a control"},
             {OPT_CROSSHAIR, L"CROSSHAIRS", on_off(settings.crosshair),
              settings.crosshair ? L"A sight shows where each gun aims" : L"No sights on the picture, as with the cabinet's light guns"},
             // (as Lost World's): the players' own pictures, crosshair.png and crosshair_p2.png beside the game
@@ -574,7 +576,7 @@ std::vector<Frontend::Item> Frontend::items() const {
             all.push_back({p ? OPT_KEYS_OPEN_P2 : OPT_KEYS_OPEN_P1, p ? L"PLAYER 2 KEYS" : L"PLAYER 1 KEYS", L"CHANGE...",
                            std::wstring(p ? L"Player 2's" : L"Player 1's") +
                                L" own keys to aim, shoot, reload, put a coin in and start: keys of the keyboard, a joystick's "
-                               L"buttons (a light gun's in gamepad mode) or a light gun's middle, 4 or 5 button.  " +
+                               L"buttons (a light gun's in gamepad mode) or a light gun's right, middle, 4 or 5 button.  " +
                                (p ? L"6 and 2" : L"5 and 1") + L" always work too",
                            !key_rows.empty()});
         std::vector<Item> list = {{TABS, L"", L"", pad_prompts ? L"LB / RB change the section" : L"Q / E or Tab change the section, or click one"}};
@@ -2537,7 +2539,7 @@ void Frontend::draw_gun_test(bool over_game) {
 // ---- PLAYER 1 KEYS and PLAYER 2 KEYS (GUNS), as The Lost World's and Star Wars Trilogy's KEYS ----
 // Each of the player's actions a row: its name and its two inputs, each a key of the keyboard, a
 // joystick's button (a light gun in gamepad mode: a GUN4IR's START and SELECT) or a mouse's or
-// light gun's middle, 4 or 5 button (runtime/bindings.h, kept in controls.ini). ENTER (a click)
+// light gun's right, middle, 4 or 5 button (runtime/bindings.h, kept in controls.ini). ENTER (a click)
 // and the next key or button pressed changes the cell chosen; Q / E the other player's
 
 namespace {
@@ -2626,7 +2628,7 @@ void Frontend::draw_keys(bool over_game) {
     int y = U(180);
     const std::wstring about = std::wstring(L"Two for each control, besides ") + (p ? L"6 and 2" : L"5 and 1") +
                                L" (coin and START), the mice, the light guns and the gamepads.  A key, a joystick's button "
-                               L"(a light gun in gamepad mode) or a light gun's middle, 4 or 5 button.";
+                               L"(a light gun in gamepad mode) or a light gun's right, middle, 4 or 5 button.";
     for (const std::wstring& line : wrap(BODY, U(23), about, list1 - list0 - U(20))) {
         text(BODY, U(23), line, margin, y, 0, {0xD6DEEA, 0xD6DEEA});
         y += U(32);

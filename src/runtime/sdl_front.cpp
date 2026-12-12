@@ -605,8 +605,8 @@ void SdlFront::events()
       }
       /* a joystick's button, a light gun's or a gamepad's: SDL sends it before the gamepad's own */
       if (e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN) { bind_take_joy(unsigned(e.jbutton.which), int(e.jbutton.button)); continue; }
-      /* a mouse's or light gun's button: the middle one, 4 and 5 are taken, and the prompt says
-       * what the others were (issue #77); Esc cancels. With the raw mice they come from there,
+      /* a mouse's or light gun's button: the right one, the middle one, 4 and 5 are taken, and the
+       * prompt says what the trigger was (issue #77); Esc cancels. With the raw mice they come from there,
        * with their device (below), else from SDL, of any mouse */
       if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) { if (!guns.mice.on) bind_take_mouse(int(e.button.button), ""); continue; }
       if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) continue;

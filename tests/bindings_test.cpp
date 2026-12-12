@@ -174,20 +174,32 @@ int main()
   check(bind_key_name(bind_keys(P2_START)[0]) == "MOUSE 4 @ GUN4IR Pro Micro P2", "a gun's button 4");
   check(keys_are(P2_COIN, -1), "not mouse buttons the game reads");
   check(bind_text().find("p2_start = MOUSE 4 @ GUN4IR Pro Micro P2\n") != std::string::npos, "written back");
-  check(bind_takes_mouse_button(SDL_BUTTON_MIDDLE) && bind_takes_mouse_button(SDL_BUTTON_X1) && !bind_takes_mouse_button(SDL_BUTTON_X2),
+  check(bind_takes_mouse_button(SDL_BUTTON_MIDDLE, 0) && bind_takes_mouse_button(SDL_BUTTON_X1, 1) && !bind_takes_mouse_button(SDL_BUTTON_X2, 1),
         "the buttons the actions have (the middle one stops reloading)");
-  struct Reader { std::string dev; int button = -1; } held_now;
-  bind_set_mouse_reader([](const std::string &d, int b, void *ctx) {
+  check(!bind_takes_mouse_button(SDL_BUTTON_X1, 0) && bind_takes_mouse_button(SDL_BUTTON_MIDDLE, 1),
+        "one pointer, player 1's: player 2's gun's button is not on it, any mouse's middle is");
+  struct Reader { std::string dev; int button = -1; int player = -1; } held_now;   /* player: the one pointer's (-1 raw mice) */
+  bind_set_mouse_reader([](const std::string &d, int b, int player, void *ctx) {
     const Reader &r = *static_cast<Reader *>(ctx);
-    return r.button == b && (d.empty() || d == r.dev);
+    return r.button == b && (d.empty() || (r.player < 0 ? d == r.dev : player == r.player));
   }, &held_now);
   const bool no_keys[SDL_SCANCODE_COUNT] = {};
   held_now = {"GUN4IR Pro Micro P2", SDL_BUTTON_X1};
   check(bind_held(P2_START, no_keys) && !bind_held(P1_COIN, no_keys), "player 2's gun's button 4: player 2's START");
   held_now = {"GUN4IR Pro Micro P1", SDL_BUTTON_MIDDLE};
   check(bind_held(P1_COIN, no_keys) && !bind_held(P2_START, no_keys), "any mouse's middle button: player 1's COIN");
+  /* SECOND MOUSE off (the reader as GunInputs::mouse_button_held): the same button on both
+   * guns is the pointer's player's action only, not both at once (Sergi's review of PR #98) */
+  bind_load_text("[keyboard]\np1_coin = MOUSE RIGHT @ GUN4IR Pro Micro #1\np2_start = MOUSE RIGHT @ GUN4IR Pro Micro #2\n");
+  held_now = {"", SDL_BUTTON_RIGHT, 0};
+  check(bind_held(P1_COIN, no_keys) && !bind_held(P2_START, no_keys), "one pointer, player 1's: only player 1's COIN");
+  held_now = {"", SDL_BUTTON_RIGHT, 1};
+  check(!bind_held(P1_COIN, no_keys) && bind_held(P2_START, no_keys), "the pointer player 2's (a pad took player 1): only player 2's START");
+  check(bind_takes_mouse_button(SDL_BUTTON_RIGHT, 0) && bind_takes_mouse_button(SDL_BUTTON_RIGHT, 1), "and the pointer's right button reloads no more");
+  bind_load_text("[keyboard]\np2_start = MOUSE RIGHT @ GUN4IR Pro Micro #2\n");
+  check(!bind_takes_mouse_button(SDL_BUTTON_RIGHT, 0), "player 2's gun's right button set: player 1's pointer still reloads with it");
   bind_load_text("");
-  check(!bind_takes_mouse_button(SDL_BUTTON_MIDDLE), "by default the middle button reloads");
+  check(!bind_takes_mouse_button(SDL_BUTTON_MIDDLE, 0), "by default the middle button reloads");
   bind_listen(P2_START);
   SDL_Delay(200);
   bind_take_mouse(SDL_BUTTON_LEFT, "GUN4IR Pro Micro P2");
@@ -198,6 +210,40 @@ int main()
   bind_take_mouse(SDL_BUTTON_X2, "GUN4IR Pro Micro P2");
   check(bind_key_name(bind_keys(P2_START)[0]) == "MOUSE 5 @ GUN4IR Pro Micro P2", "the gun's button 5 taken");
   bind_listen_cancel();
+  /* the right button too (a GUN4IR's A as COIN, issue #77): that gun's stops reloading, the
+   * other gun's goes on */
+  bind_listen(P1_COIN);
+  SDL_Delay(200);
+  bind_take_mouse(SDL_BUTTON_RIGHT, "GUN4IR Pro Micro P1");
+  check(bind_key_name(bind_keys(P1_COIN)[0]) == "MOUSE RIGHT @ GUN4IR Pro Micro P1", "the gun's right button taken");
+  bind_listen_cancel();
+  const std::vector<std::string> guns = {"GUN4IR Pro Micro P1", "GUN4IR Pro Micro P2"};
+  check(bind_takes_mouse_button(SDL_BUTTON_RIGHT, guns, 0) && !bind_takes_mouse_button(SDL_BUTTON_RIGHT, guns, 1),
+        "only that gun's right button stops reloading");
+  check(bind_takes_mouse_button(SDL_BUTTON_X2, guns, 1) && !bind_takes_mouse_button(SDL_BUTTON_MIDDLE, guns, 1),
+        "and player 2's gun's button 5, not its middle one");
+  held_now = {"GUN4IR Pro Micro P1", SDL_BUTTON_RIGHT};
+  check(bind_held(P1_COIN, no_keys) && !bind_held(P2_START, no_keys), "player 1's gun's right button: player 1's COIN");
+  bind_load_text("[keyboard]\np2_coin = mouse right\n");
+  check(bind_key_name(bind_keys(P2_COIN)[0]) == "MOUSE RIGHT" && bind_takes_mouse_button(SDL_BUTTON_RIGHT, guns, 0) &&
+        bind_takes_mouse_button(SDL_BUTTON_RIGHT, guns, 1), "any mouse's right button: every gun's");
+
+  /* which mouse controls.ini's device names: one rule for the button held and the reload left
+   * out (part of the name, #N the Nth of those that match), so a button is never COIN and
+   * RELOAD at once (Sergi's review of PR #98) */
+  const std::vector<std::string> alike = {"GUN4IR Pro Micro #1", "GUN4IR Pro Micro #2", "USB Optical Mouse"};
+  check(!bind_mouse_matches(alike, 0, "GUN4IR #2") && bind_mouse_matches(alike, 1, "GUN4IR #2") && !bind_mouse_matches(alike, 2, "GUN4IR #2"),
+        "part of the name and #2: the second of those that match");
+  check(bind_mouse_matches(alike, 0, "gun4ir pro micro") && bind_mouse_matches(alike, 1, "gun4ir pro micro") && !bind_mouse_matches(alike, 2, "gun4ir pro micro"),
+        "part of the name alone: every one that matches, in any case");
+  check(bind_mouse_matches(alike, 0, "GUN4IR Pro Micro #1") && !bind_mouse_matches(alike, 1, "GUN4IR Pro Micro #1"), "the name as the prompt writes it");
+  check(bind_mouse_matches(alike, 2, "optical") && !bind_mouse_matches(alike, 2, "") && !bind_mouse_matches(alike, 3, "optical"), "another mouse; none");
+  std::vector<std::string> ten;
+  for (int n = 1; n <= 10; n++) ten.push_back("Gun #" + std::to_string(n));
+  check(bind_mouse_matches(ten, 0, "Gun #1") && !bind_mouse_matches(ten, 9, "Gun #1") && bind_mouse_matches(ten, 9, "Gun #10"), "#1 is not #10");
+  bind_load_text("[keyboard]\np1_coin = MOUSE RIGHT @ GUN4IR #2\n");
+  check(!bind_takes_mouse_button(SDL_BUTTON_RIGHT, alike, 0) && bind_takes_mouse_button(SDL_BUTTON_RIGHT, alike, 1),
+        "the gun whose right button is COIN is the one that stops reloading");
   bind_set_mouse_reader(nullptr, nullptr);
   bind_load_text("");
 
