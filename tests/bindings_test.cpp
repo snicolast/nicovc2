@@ -198,6 +198,22 @@ int main()
   bind_take_mouse(SDL_BUTTON_X2, "GUN4IR Pro Micro P2");
   check(bind_key_name(bind_keys(P2_START)[0]) == "MOUSE 5 @ GUN4IR Pro Micro P2", "the gun's button 5 taken");
   bind_listen_cancel();
+  /* the right button too (a GUN4IR's A as COIN, issue #77): that gun's stops reloading, the
+   * other gun's goes on */
+  bind_listen(P1_COIN);
+  SDL_Delay(200);
+  bind_take_mouse(SDL_BUTTON_RIGHT, "GUN4IR Pro Micro P1");
+  check(bind_key_name(bind_keys(P1_COIN)[0]) == "MOUSE RIGHT @ GUN4IR Pro Micro P1", "the gun's right button taken");
+  bind_listen_cancel();
+  check(bind_takes_mouse_button("GUN4IR Pro Micro P1", SDL_BUTTON_RIGHT) && !bind_takes_mouse_button("GUN4IR Pro Micro P2", SDL_BUTTON_RIGHT),
+        "only that gun's right button stops reloading");
+  check(bind_takes_mouse_button("GUN4IR Pro Micro P2", SDL_BUTTON_X2) && !bind_takes_mouse_button("GUN4IR Pro Micro P2", SDL_BUTTON_MIDDLE),
+        "and player 2's gun's button 5, not its middle one");
+  held_now = {"GUN4IR Pro Micro P1", SDL_BUTTON_RIGHT};
+  check(bind_held(P1_COIN, no_keys) && !bind_held(P2_START, no_keys), "player 1's gun's right button: player 1's COIN");
+  bind_load_text("[keyboard]\np2_coin = mouse right\n");
+  check(bind_key_name(bind_keys(P2_COIN)[0]) == "MOUSE RIGHT" && bind_takes_mouse_button("any mouse at all", SDL_BUTTON_RIGHT),
+        "any mouse's right button: every gun's");
   bind_set_mouse_reader(nullptr, nullptr);
   bind_load_text("");
 

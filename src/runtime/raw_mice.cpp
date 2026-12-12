@@ -229,7 +229,9 @@ RawMice::Gun RawMice::gun(int player)
   const RECT a = area();
   g.x = float(m.x - a.left) / float(std::max(a.right - a.left, 1L));
   g.y = float(m.y - a.top) / float(std::max(a.bottom - a.top, 1L));
-  g.trigger = m.left; g.reload = m.right || (m.middle && middle_reloads); g.clicked = m.clicked;
+  const auto reloads = [&](int button) { return !button_taken || !button_taken(label(owner[player]), button); };
+  g.trigger = m.left; g.reload = (m.right && reloads(SDL_BUTTON_RIGHT)) || (m.middle && reloads(SDL_BUTTON_MIDDLE));
+  g.clicked = m.clicked;
   m.clicked = false;
   return g;
 }
@@ -268,7 +270,7 @@ bool RawMice::button_held(const std::string &device, int button)
     if (lower(name).find(want) == std::string::npos) continue;
     if (nth > 0 && ++seen != nth) continue;
     const Mouse &m = mice[i];
-    if (button == SDL_BUTTON_MIDDLE ? m.middle : button == SDL_BUTTON_X1 ? m.x1 : button == SDL_BUTTON_X2 && m.x2) return true;
+    if (button == SDL_BUTTON_RIGHT ? m.right : button == SDL_BUTTON_MIDDLE ? m.middle : button == SDL_BUTTON_X1 ? m.x1 : button == SDL_BUTTON_X2 && m.x2) return true;
   }
   return false;
 }

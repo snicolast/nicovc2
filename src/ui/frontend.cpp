@@ -574,7 +574,7 @@ std::vector<Frontend::Item> Frontend::items() const {
             all.push_back({p ? OPT_KEYS_OPEN_P2 : OPT_KEYS_OPEN_P1, p ? L"PLAYER 2 KEYS" : L"PLAYER 1 KEYS", L"CHANGE...",
                            std::wstring(p ? L"Player 2's" : L"Player 1's") +
                                L" own keys to aim, shoot, reload, put a coin in and start: keys of the keyboard, a joystick's "
-                               L"buttons (a light gun's in gamepad mode) or a light gun's middle, 4 or 5 button.  " +
+                               L"buttons (a light gun's in gamepad mode) or a light gun's right, middle, 4 or 5 button.  " +
                                (p ? L"6 and 2" : L"5 and 1") + L" always work too",
                            !key_rows.empty()});
         std::vector<Item> list = {{TABS, L"", L"", pad_prompts ? L"LB / RB change the section" : L"Q / E or Tab change the section, or click one"}};
@@ -2537,7 +2537,7 @@ void Frontend::draw_gun_test(bool over_game) {
 // ---- PLAYER 1 KEYS and PLAYER 2 KEYS (GUNS), as The Lost World's and Star Wars Trilogy's KEYS ----
 // Each of the player's actions a row: its name and its two inputs, each a key of the keyboard, a
 // joystick's button (a light gun in gamepad mode: a GUN4IR's START and SELECT) or a mouse's or
-// light gun's middle, 4 or 5 button (runtime/bindings.h, kept in controls.ini). ENTER (a click)
+// light gun's right, middle, 4 or 5 button (runtime/bindings.h, kept in controls.ini). ENTER (a click)
 // and the next key or button pressed changes the cell chosen; Q / E the other player's
 
 namespace {
@@ -2626,7 +2626,7 @@ void Frontend::draw_keys(bool over_game) {
     int y = U(180);
     const std::wstring about = std::wstring(L"Two for each control, besides ") + (p ? L"6 and 2" : L"5 and 1") +
                                L" (coin and START), the mice, the light guns and the gamepads.  A key, a joystick's button "
-                               L"(a light gun in gamepad mode) or a light gun's middle, 4 or 5 button.";
+                               L"(a light gun in gamepad mode) or a light gun's right, middle, 4 or 5 button.";
     for (const std::wstring& line : wrap(BODY, U(23), about, list1 - list0 - U(20))) {
         text(BODY, U(23), line, margin, y, 0, {0xD6DEEA, 0xD6DEEA});
         y += U(32);

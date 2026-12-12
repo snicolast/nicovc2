@@ -36,7 +36,9 @@ struct RawMice
   unsigned long long events = 0;       /* raw mouse reports seen, for the report at the end */
   bool on = false;
   bool join_allowed = false;           /* set by the window each frame: a second device may join now */
-  bool middle_reloads = true;          /* false: the middle button is a player's COIN, START... (bindings.h) */
+  /* a button of this mouse (its label) given to a player's COIN, START... (bindings.h): its right
+   * or middle button then no longer reloads (null: they reload) */
+  bool (*button_taken)(const std::string &device, int sdl_button) = nullptr;
   bool joined_now = false;             /* a second device has just joined (the window takes it) */
 
   /* GUN TEST: a device Windows lists as a mouse and what it is doing */

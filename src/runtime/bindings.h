@@ -56,8 +56,10 @@ void bind_close_joysticks();
 /* Who reads a mouse's button on the device controls.ini names ("" any mouse): GunInputs, which
  * has the raw mice */
 void bind_set_mouse_reader(bool (*held)(const std::string &device, int sdl_button, void *ctx), void *ctx);
-/* Some action has this mouse button (SDL_BUTTON_MIDDLE...), of any device */
+/* Some action has this mouse button (SDL_BUTTON_RIGHT, MIDDLE...), of any device; or of this
+ * mouse (RawMice's label: a button given to player 1's gun leaves player 2's reloading) */
 bool bind_takes_mouse_button(int sdl_button);
+bool bind_takes_mouse_button(const std::string &device, int sdl_button);
 
 /* OPTIONS > GUNS > PLAYER 1 KEYS and PLAYER 2 KEYS: a page each, one row per action (ACT_COUNT
  * rows here, player 1's then player 2's), two inputs a row (R: the player's as they came) */

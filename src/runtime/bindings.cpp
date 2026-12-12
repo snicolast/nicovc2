@@ -153,7 +153,7 @@ void *g_mouse_ctx = nullptr;
 
 int mouse_input(const std::string &device, int button)
 {
-  if (button != SDL_BUTTON_MIDDLE && button != SDL_BUTTON_X1 && button != SDL_BUTTON_X2) return -1;
+  if (button != SDL_BUTTON_RIGHT && button != SDL_BUTTON_MIDDLE && button != SDL_BUTTON_X1 && button != SDL_BUTTON_X2) return -1;
   size_t d = 0;
   while (d < g_mouse_devs.size() && g_mouse_devs[d] != device) d++;
   if (d == g_mouse_devs.size()) g_mouse_devs.push_back(device);
@@ -162,7 +162,7 @@ int mouse_input(const std::string &device, int button)
 }
 const std::string &mouse_device(int input) { return g_mouse_devs[size_t((input - MOUSE_INPUT) / MOUSE_BUTTONS)]; }
 int mouse_button(int input) { return (input - MOUSE_INPUT) % MOUSE_BUTTONS; }
-std::string mouse_button_name(int b) { return b == SDL_BUTTON_MIDDLE ? "MIDDLE" : b == SDL_BUTTON_X1 ? "4" : b == SDL_BUTTON_X2 ? "5" : std::to_string(b); }
+std::string mouse_button_name(int b) { return b == SDL_BUTTON_RIGHT ? "RIGHT" : b == SDL_BUTTON_MIDDLE ? "MIDDLE" : b == SDL_BUTTON_X1 ? "4" : b == SDL_BUTTON_X2 ? "5" : std::to_string(b); }
 
 bool mouse_held(int input)
 {
@@ -419,7 +419,7 @@ int bind_key_from_name(const std::string &name)
     const size_t at = s.find('@');
     const std::string b = lower(trimmed(s.substr(6, at == std::string::npos ? std::string::npos : at - 6)));
     const std::string dev = at == std::string::npos ? "" : trimmed(s.substr(at + 1));
-    const int button = b == "middle" ? SDL_BUTTON_MIDDLE : b == "4" ? SDL_BUTTON_X1 : b == "5" ? SDL_BUTTON_X2 : -1;
+    const int button = b == "right" ? SDL_BUTTON_RIGHT : b == "middle" ? SDL_BUTTON_MIDDLE : b == "4" ? SDL_BUTTON_X1 : b == "5" ? SDL_BUTTON_X2 : -1;
     return at != std::string::npos && dev.empty() ? -1 : mouse_input(dev, button);
   }
   if (const size_t at = s.find('@'); at != std::string::npos)   /* BUTTON 9 @ GUN4IR Pro Micro */
@@ -457,8 +457,10 @@ std::string bind_text()
       "; A joystick's button too (a light gun's in gamepad mode, a GUN4IR's START):\n"
       "; BUTTON 9 @ name, the name being part of the device's, or its VID:PID, with\n"
       "; #2 after it for the second of two alike; for example p1_start = BUTTON 9 @ GUN4IR\n"
-      "; And a mouse's or light gun's MOUSE MIDDLE, MOUSE 4, MOUSE 5, of any mouse or, with\n"
-      "; @ name, of that one; for example p2_start = MOUSE 4 @ GUN4IR Pro Micro P2\n"
+      "; And a mouse's or light gun's MOUSE RIGHT, MOUSE MIDDLE, MOUSE 4, MOUSE 5, of any\n"
+      "; mouse or, with @ name, of that one; for example p2_start = MOUSE 4 @ GUN4IR Pro\n"
+      "; Micro P2. A right or middle button given to an action no longer reloads (that\n"
+      "; gun's only): EDGE RELOAD, a shot beside the picture, still does\n"
       "\n[keyboard]\n";
   for (int a = 0; a < ACT_COUNT; a++)
   {
@@ -524,6 +526,16 @@ bool bind_takes_mouse_button(int sdl_button)
   for (int a = 0; a < ACT_COUNT; a++)
     for (int s = 0; s < BIND_SLOTS; s++)
       if (const int in = lay().key[a][s]; is_mouse_input(in) && mouse_button(in) == sdl_button) return true;
+  return false;
+}
+
+bool bind_takes_mouse_button(const std::string &device, int sdl_button)
+{
+  for (int a = 0; a < ACT_COUNT; a++)
+    for (int s = 0; s < BIND_SLOTS; s++)
+      if (const int in = lay().key[a][s]; is_mouse_input(in) && mouse_button(in) == sdl_button &&
+          (mouse_device(in).empty() || lower(device).find(lower(mouse_device(in))) != std::string::npos))
+        return true;
   return false;
 }
 
@@ -611,7 +623,7 @@ std::wstring bind_listen_hint()
   if (!g_l.on) return L"";
   if (g_l.done_at >= 0) return g_l.note.empty() ? L"Saved in controls.ini, beside the game" : g_l.note;
   return (g_l.reject.empty() ? L"" : g_l.reject + L".  ") + L"Press the key or button for " + act_name(g_l.act) +
-         L": a key, a gamepad's or joystick's button, or a mouse's or light gun's middle, 4 or 5 button.  Esc cancels.  Esc, 1, 2, 5, 6, 9, F2, F3, F9, F11, Tab and + / - stay the game's";
+         L": a key, a gamepad's or joystick's button, or a mouse's or light gun's right, middle, 4 or 5 button.  Esc cancels.  Esc, 1, 2, 5, 6, 9, F2, F3, F9, F11, Tab and + / - stay the game's";
 }
 
 std::wstring bind_listen_note()
@@ -644,10 +656,9 @@ void bind_take_mouse(int sdl_button, const std::string &device)
 {
   if (!g_l.on || g_l.done_at >= 0 || now_s() - g_l.since < SETTLE) return;
   const std::wstring from = device.empty() ? L"" : L" (" + widen(device) + L")";
-  if (sdl_button == SDL_BUTTON_LEFT || sdl_button == SDL_BUTTON_RIGHT)   /* said, still listening */
+  if (sdl_button == SDL_BUTTON_LEFT)   /* said, still listening */
   {
-    g_l.reject = (sdl_button == SDL_BUTTON_LEFT ? L"That was the mouse's left button" : L"That was the mouse's right button") + from +
-                 (sdl_button == SDL_BUTTON_LEFT ? L": the gun's trigger, kept" : L": it reloads, kept") + L".  Press another";
+    g_l.reject = L"That was the mouse's left button" + from + L": the gun's trigger, kept.  Press another";
     return;
   }
   if (const int in = mouse_input(device, sdl_button); in >= 0) take(in);
