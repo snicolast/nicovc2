@@ -168,7 +168,14 @@ bool GunInputs::read(Model2Board &b, PlayerSlots &slots, const Area &a, SDL_Wind
     }
     last_mouse[0] = mx; last_mouse[1] = my;
     /* right and middle (issue #58), unless a player's COIN, START... has them (issue #77) */
-    trigger[mp] = buttons & SDL_BUTTON_LMASK; reload[mp] = mice.on ? mice.any_reload() : bool(buttons & ((right_reloads ? SDL_BUTTON_RMASK : 0) | (middle_reloads ? SDL_BUTTON_MMASK : 0)));
+    /* (SDL's buttons, as before issue #77: the raw mice only say whose gun a button held is, a
+     * raw state never makes a reload by itself; a reload stuck on from it left no shot at all) */
+    const auto reloads = [&](Uint32 mask, int button, bool free) {
+      const int whose = mice.held_button_taken(button);
+      return (buttons & mask) && (whose < 0 ? free : whose == 0);
+    };
+    trigger[mp] = buttons & SDL_BUTTON_LMASK;
+    reload[mp] = reloads(SDL_BUTTON_RMASK, SDL_BUTTON_RIGHT, right_reloads) || reloads(SDL_BUTTON_MMASK, SDL_BUTTON_MIDDLE, middle_reloads);
     /* the mouse as player 2's gun: a click while player 1 plays alone joins player 2 */
     if (mp == 1 && trigger[1] && !hold_fire && playing[0] && !playing[1]) slots.join(1);
     /* the players' keys (player 2's: the arrows, Right Ctrl and Right Shift unless changed); the

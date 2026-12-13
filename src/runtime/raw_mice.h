@@ -113,8 +113,10 @@ struct RawMice
   std::vector<RawPress> presses_q;     /* since take_presses() (at most 16) */
   std::string label(int i) const;      /* mice[i] as controls.ini names it */
   std::vector<std::string> labels() const;   /* every mouse's, in mice' order (bind_mouse_matches) */
-  /* one gun playing (the window's pointer): some mouse's right or middle button that reloads on it */
-  bool any_reload() const;
+  /* one gun playing (the window's pointer, whose buttons SDL reads): whose is the right or middle
+   * button held now, by raw input. 1: a player's COIN, START... on every mouse holding it (it does
+   * not reload); 0: it reloads on one of them; -1: no mouse holds it by raw input (SDL decides) */
+  int held_button_taken(int sdl_button) const;
 
   /* back to one pointer for player 1 */
   void stop();
@@ -132,7 +134,7 @@ struct RawMice
   struct Press { int button; std::string device; };
   std::vector<Press> take_presses() { return {}; }
   bool button_held(const std::string &, int) { return false; }
-  bool any_reload() const { return false; }
+  int held_button_taken(int) const { return -1; }
   void stop() { on = false; }
   void set_saved(const std::string &, const std::string &) {}
   std::vector<Device> devices() { return {}; }
