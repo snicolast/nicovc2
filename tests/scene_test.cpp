@@ -163,10 +163,24 @@ int main()
     gpu_faces(model, 2, 0x10, 0x800020, words, faces);
     check(faces.size() == 2, "no more faces than the object's links");
 
+    /* With both texture addresses in ROM there is no texture hash to tell two lengths apart. */
+    Instance look;
+    look.model = 0x800000, look.texture_points = 0x10, look.texture_headers = 0x40;
+    look.links = 2;
+    const auto short_key = gpu_look_key(model, look, words);
+    look.links = 4;
+    const auto full_key = gpu_look_key(model, look, words);
+    check(short_key != full_key, "two limits on the same ROM model keep separate face ranges");
+    look.links = 0xfffff;
+    check(gpu_look_key(model, look, words) == full_key, "a limit past the end reuses the whole strip");
+
+    look.texture_headers = 0x800020;
+    const auto ram_key = gpu_look_key(model, look, words);
     const uint64_t hash = texture_words_hash(model, 0xfffff, 0x10, 0x800020, words);
     ram[0x28] = 5;
     check(texture_words_hash(model, 0xfffff, 0x10, 0x800020, words) == hash, "a word none of its faces reads: painted alike");
     ram[0x27] = 0x78;
+    check(gpu_look_key(model, look, words) != ram_key, "a changed RAM header gets a new face range");
     check(texture_words_hash(model, 0xfffff, 0x10, 0x800020, words) != hash, "a header of its own rewritten: not");
     check(texture_words_hash(model, 1, 0x10, 0x800020, words) == texture_words_hash(model, 1, 0x10, 0x800020, words) &&
           texture_words_hash(model, 1, 0x10, 0x800020, words) != hash, "fewer links: other words");

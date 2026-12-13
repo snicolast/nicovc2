@@ -14,7 +14,6 @@
 #include <cstring>
 #include <map>
 #include <memory>
-#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -515,9 +514,9 @@ private:
    * (once it is, m_sun_light and m_sun_share are the next list's, and m_cam this one's) */
   struct SceneSun { bool ready = false; float light[3] = {0.f, 0.f, 0.f}, share = 1.f, up[3] = {0.f, 1.f, 0.f}; } m_scene_sun;
   std::vector<scene::GpuFace> m_gpu_faces;
-  /* a model painted from two addresses (and, when one is in the RAM, with what words) */
+  /* a model's strip up to the object's limit, painted from two texture addresses */
   struct Look { u32 first_face = 0, faces = 0; bool cutouts = false; float box[6] = {}; };
-  std::map<std::tuple<u32, u32, u32, uint64_t>, Look> m_gpu_looks;
+  std::map<scene::GpuLookKey, Look> m_gpu_looks;
   /* SCENE DRAWN, SUN shadows: the casters as objects (the usual path: polygon by polygon,
    * m_casters). m_object_cast: each object of this list that casts, by its key (FrameMotion's),
    * with how much (coming in over CASTER_FADE lists, as m_caster_in) and where it is, to go on

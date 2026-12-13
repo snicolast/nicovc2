@@ -4910,9 +4910,8 @@ void Model2Video::picture_windows(int &scene_window, int &hud_window, float box[
     }
 }
 
-/* SCENE DRAWN: the object's faces for the GPU, made the first time a model is painted from these
- * two addresses (most are in the texture ROM: once and for all; with one in the rasterizer's
- * RAM, once for each set of words found there) */
+/* SCENE DRAWN: cache the faces, box and cutout flag for each length of a model's strip
+ * painted from these addresses (with one in RAM, once for each set of words found there) */
 void Model2Video::scene_faces_for(const scene::Instance &in, SceneMore &more)
 {
   if (!in.in_rom()) return;
@@ -4920,9 +4919,7 @@ void Model2Video::scene_faces_for(const scene::Instance &in, SceneMore &more)
   const scene::Mesh &mesh = m_meshes.get(in.model & m_geo->polygon_rom_mask);
   scene::TextureWords words;
   words.rom = raster->texture_rom, words.rom_mask = raster->texture_rom_mask, words.ram = raster->texture_ram;
-  const bool in_ram = ((in.texture_points | in.texture_headers) & 0x800000) != 0;
-  const uint64_t hash = in_ram ? scene::texture_words_hash(mesh, in.links, in.texture_points, in.texture_headers, words) : 0;
-  const auto found = m_gpu_looks.try_emplace(std::make_tuple(in.model, in.texture_points, in.texture_headers, hash));
+  const auto found = m_gpu_looks.try_emplace(scene::gpu_look_key(mesh, in, words));
   if (found.second)
   {
     const size_t first = m_gpu_faces.size();

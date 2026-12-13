@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[26] 2026-12-13
+- Fixed a bug that could make the new renderer draw too many or too few polygons when reusing a model
+
 [25] 2026-12-13
 - A light gun's right button can be set too in Options > Guns
 

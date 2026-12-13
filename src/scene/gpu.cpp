@@ -67,6 +67,14 @@ uint64_t texture_words_hash(const Mesh &mesh, uint32_t links, uint32_t texture_p
   return h;
 }
 
+GpuLookKey gpu_look_key(const Mesh &mesh, const Instance &in, const TextureWords &words)
+{
+  const uint32_t count = uint32_t(std::min<size_t>(in.links, mesh.faces.size()));
+  const bool in_ram = ((in.texture_points | in.texture_headers) & 0x800000) != 0;
+  const uint64_t hash = in_ram ? texture_words_hash(mesh, count, in.texture_points, in.texture_headers, words) : 0;
+  return {in.model, in.texture_points, in.texture_headers, count, hash};
+}
+
 bool face_placed(const Instance &in, const float *m, const GpuFace &face, uint32_t z_clip, float P[4][3])
 {
   if (((face.attr >> 8) & 3) == 0) return false;
