@@ -11,6 +11,7 @@
 #include "draw_list.h"
 #include "mesh.h"
 #include <cstdint>
+#include <tuple>
 #include <vector>
 
 namespace scene {
@@ -96,6 +97,11 @@ void gpu_faces(const Mesh &mesh, uint32_t links, uint32_t texture_points, uint32
 /* The same words gpu_faces reads, as one number: two objects of a model whose addresses are in
  * the RAM are painted alike when it is the same */
 uint64_t texture_words_hash(const Mesh &mesh, uint32_t links, uint32_t texture_points, uint32_t texture_headers, const TextureWords &words);
+
+/* A cached range of GPU faces depends on the part of the strip drawn as well as its
+ * textures. Limits beyond the end of the strip all describe the same range. */
+using GpuLookKey = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint64_t>;
+GpuLookKey gpu_look_key(const Mesh &mesh, const Instance &in, const TextureWords &words);
 
 /* ---- the board's arithmetic for a face, on the CPU ----
  * What a renderer that draws from faces and instances still has to know of a list before it is
