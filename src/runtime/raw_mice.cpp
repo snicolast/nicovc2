@@ -268,13 +268,19 @@ bool RawMice::button_held(const std::string &device, int button)
   return false;
 }
 
-bool RawMice::any_reload() const
+int RawMice::held_button_taken(int sdl_button) const
 {
-  if (!on) return false;
+  if (!on) return -1;
   const std::vector<std::string> names = labels();
+  int taken = -1;
   for (size_t i = 0; i < mice.size(); i++)
-    if (reloads(mice[i], i, names)) return true;
-  return false;
+  {
+    const Mouse &m = mice[i];
+    if (!(sdl_button == SDL_BUTTON_RIGHT ? m.right : sdl_button == SDL_BUTTON_MIDDLE && m.middle)) continue;
+    if (!bind_takes_mouse_button(sdl_button, names, i)) return 0;   /* a mouse it reloads on holds it */
+    taken = 1;
+  }
+  return taken;
 }
 
 std::vector<std::string> RawMice::labels() const
