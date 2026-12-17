@@ -57,8 +57,9 @@ struct Records
 
 struct Rush
 {
-  enum Mode { Off, Ready, Play, Party, Initials, Ranking };
+  enum Mode { Off, Ready, Play, Party, Initials, Ranking, Farewell };
   Mode mode=Off;
+  bool sign_off=false, logo_shown=false;
   static constexpr int hz=60, extension=20, party_ticks=192;
   static constexpr int escape_seconds=2, notice_ticks=42;
   static constexpr int loss_ticks=72, pulse_ticks=19;

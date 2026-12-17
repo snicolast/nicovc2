@@ -2,6 +2,7 @@
 #include "bonus.h"
 #include "guests.h"
 #include "rush_view.h"
+#include "rush_hud.h"
 #include "motion.h"
 #include "snow.h"
 #include <cstdio>
@@ -564,7 +565,7 @@ int main()
   last.age=last.life-1;
   last.move();
   // Filtering and HD atlas settings survive leaving the mini-game.
-  for(auto mode:{Rush::Off,Rush::Ready,Rush::Play,Rush::Party,Rush::Initials,Rush::Ranking})
+  for(auto mode:{Rush::Off,Rush::Ready,Rush::Play,Rush::Party,Rush::Initials,Rush::Ranking,Rush::Farewell})
     for(float atlas:{0.f,4.f})
     {
       Rush view;
@@ -631,6 +632,21 @@ int main()
   for(const auto &e:game.escapes) CHECK(!e.left);
   game.mode=Rush::Off;
 
+  // The sign-off covers the full frame, including wide margins. No
+  // writes outside the front plane, with or without the menu logo.
+  for(int side:{0,83,420})
+  {
+    const int width=496+side*2;
+    std::vector<uint32_t> frame(384*width+2,0u);
+    const christmas::Marquee card{{frame.data()+1+side,nullptr,width,side}};
+    for(bool logo:{false,true})
+    {
+      std::fill(frame.begin(),frame.end(),0u);
+      christmas::farewell_card(card,logo ? 0 : 179,logo);
+      CHECK(frame.front()==0 && frame.back()==0);
+      CHECK(std::all_of(frame.begin()+1,frame.end()-1,[](uint32_t v){return (v>>24)==255;}));
+    }
+  }
   // Separate music volume, buffer boundaries and an exact eight-beat loop.
   using christmas::Score;
   std::vector<int16_t> a(Score::duration*2), split(a);

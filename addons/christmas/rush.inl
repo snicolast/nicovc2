@@ -83,6 +83,10 @@ if (rush_requested && christmas::visible && !replaying)
   }
   if(game.mode==Rush::Initials) game.records.save();
   dance.active=false;
+  if(game.sign_off)
+  {
+    #include "farewell.inl"
+  }
   game.mode=Rush::Off;
   quit=true;
   return;

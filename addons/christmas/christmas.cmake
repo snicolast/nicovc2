@@ -144,8 +144,19 @@ function(vc2_christmas_build)
     xmas_replace(frontend "${marker}" "                         : it.id == PLAY && it.index == christmas::Session::rush_row
                                              ? Style{0xE3FFF5, 0x55ECA1, EDGE, U(2), 1, U(3)}
 ${marker}")
+    set(marker "        int tw = text(TITLE, px, it.label, ix, ty, 2, st);")
+    xmas_replace(frontend "${marker}" "${marker}
+        if (it.id == PLAY && it.index == christmas::Session::rush_row) {
+            const int h_tree = std::max(21, sp * 4 / 5), w_tree = h_tree * 17 / 21;
+            tw += w_tree + U(14);
+            const int x0 = ix - tw, y0 = y + (sp - h_tree) / 2;
+            christmas::tree([&](int x, int j, uint32_t rgb) {
+                fill(x0 + x*w_tree/17, y0 + j*h_tree/21,
+                     x0 + (x+1)*w_tree/17, y0 + (j+1)*h_tree/21, rgb, it.enabled ? 1.f : 0.4f);
+            });
+        }")
     set(ui_generated "${CMAKE_CURRENT_BINARY_DIR}/christmas_menu.cpp")
-    file(CONFIGURE OUTPUT "${ui_generated}" CONTENT "#include \"session.h\"\n@frontend@" @ONLY)
+    file(CONFIGURE OUTPUT "${ui_generated}" CONTENT "#include \"session.h\"\n#include \"tree.h\"\n@frontend@" @ONLY)
     set_source_files_properties("${ui_generated}" PROPERTIES INCLUDE_DIRECTORIES "${addon};${CMAKE_SOURCE_DIR}/src/ui")
     list(REMOVE_ITEM window_units "${ui}")
     list(APPEND window_units "${ui_generated}")
@@ -200,7 +211,7 @@ ${marker}")
       win.wide(), bus_ram(Ram::Work).data(), uint32_t(SDL_GetPerformanceCounter()));
   #include \"rush.inl\"
   #include \"interlude.inl\"")
-    xmas_replace(window "const bool sights = fe.settings.crosshair && !fe.active();\n  /* players" "const bool sights = fe.settings.crosshair && !fe.active() && !christmas::dance.active && !christmas::session.arriving();\n  /* players")
+    xmas_replace(window "const bool sights = fe.settings.crosshair && !fe.active();\n  /* players" "const bool sights = fe.settings.crosshair && !fe.active() && !christmas::dance.active && !christmas::session.arriving() && christmas::rush.mode!=christmas::Rush::Farewell;\n  /* players")
     xmas_replace(window "${hud_marker}" "    if (christmas::session.arriving())
     {
       std::fill(hud.begin(), hud.end(), 0u);
@@ -229,12 +240,29 @@ ${hud_marker}")
       christmas::bonus.sounds.mix(samples, 0.25f * gain * fx_gain);
     }
 ${audio_marker}")
+    # Show the card on an intentional exit, never on a window close,
+    # cancelled loading screen, renderer failure or an ordinary VC2 game.
+    xmas_replace(window "case Frontend::Action::Quit: quit = true; break;"
+        "case Frontend::Action::Quit: christmas::rush.sign_off = christmas::rush.active(); quit = true; break;")
+    xmas_replace(window "case Frontend::Action::QuitToMenu: case Frontend::Action::Restart:"
+        "case Frontend::Action::QuitToMenu:
+      christmas::rush.sign_off = christmas::rush.active();
+      [[fallthrough]];
+    case Frontend::Action::Restart:")
     set(marker "    if (e.type == SDL_EVENT_QUIT) quit = true;")
     xmas_replace(window "${marker}" "${marker}
+    if (christmas::rush.mode==christmas::Rush::Farewell)
+    {
+      if (e.type==SDL_EVENT_QUIT) { restart=false; christmas::rush.sign_off=false; }
+      if ((e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type==SDL_EVENT_MOUSE_BUTTON_DOWN ||
+          e.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+      { christmas::rush.sign_off=false; continue; }
+    }
     if (christmas::rush.active() && !fe.active() && e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat)
     {
       auto &game=christmas::rush;
       const auto key=e.key.key;
+      if (!menu && key==SDLK_ESCAPE) game.sign_off=true;
       if (key==SDLK_RETURN || key==SDLK_KP_ENTER) game.enter(christmas::bonus,win.wide());
       else if (game.mode==christmas::Rush::Initials)
       {

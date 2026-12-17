@@ -1,6 +1,7 @@
 #pragma once
 #include "bonus.h"
 #include "rush.h"
+#include "tree.h"
 #include <cstdio>
 
 namespace christmas {
@@ -63,12 +64,73 @@ inline void snowfall(const Canvas &c,int tick)
   }
 }
 
+// A winter postcard in the same pixel grid as the score. The signature
+// sits on the native-resolution overlay, independent of the HUD scale.
+inline void farewell_card(const Marquee &c,int tick,bool logo)
+{
+  using C=Canvas;
+  const int width=496+2*c.side;
+  for(int y=0;y<384;++y)
+  {
+    const int v=std::max(y-110,0);
+    const unsigned sky=0xff081534u + (v/12)*65536u + (v/4)*256u + v/3;
+    c.box(-c.side,y,width,1,sky);
+  }
+  // Layers of pine silhouettes on the horizon.
+  for(int layer:{0,1})
+  {
+    const int base=329+layer*23;
+    for(int j=-32;j<=32;++j)
+    {
+      const int x=248+j*24+layer*11;
+      const int h=21+(j*j*7+layer*23)%40;
+      for(int y=0;y<h;++y)
+      {
+        const int w=y/4+3*(y%14)/7;
+        c.box(x-w,base-h+y,2*w+1,1,layer ? 0xff0d2c4b : 0xff244e73);
+      }
+    }
+    c.box(-c.side,base,width,384-base,layer?0xff9fcae5:0xff537ead);
+  }
+  for(int i=0;i<width;++i)
+  {
+    const int x=i-c.side, y=356+int(6*std::cos((x-248)*0.033f));
+    c.box(x,y,1,384-y,0xffe1f6ff);
+    c.box(x,y,1,3,C::snow);
+  }
+  snowfall(c,tick/2);
+  for(int side:{-1,1})
+  {
+    const int x=248+side*181;
+    tree([&](int u,int v,uint32_t rgb){c.box(x+5*u-42,249+v*5,5,5,0xff000000u|rgb);});
+    c.gift(x-side*32,346,side<0?0:2,true,3);
+    c.gift(x-side*61,351,side<0?3:0,true,2);
+    c.star(x,256,3+(tick/9)%4,C::cream);
+    c.box(248+side*73-38,200,77,1,C::gold);
+    c.star(248+side*117,200,3,C::sun);
+    for(int i=0;i<4;++i)
+      c.star(248+side*(125+28*i),66+((i*73)%112),1+(tick/10+i)%4,i%2?C::sun:C::ice);
+  }
+  const int sx=-c.side-43+(width+86)*tick/180;
+  c.santa(sx,42+int(6*std::sin(tick*0.09f)),1,tick,0,5,0);
+  c.label(248,87,"MERRY",5,C::snow);
+  c.label(248,138,"CHRISTMAS!",6,C::crimson);
+  c.label(248,135,"CHRISTMAS!",6,C::sun);
+  c.label(248,193,"FROM",2,C::ice);
+  if(!logo) c.label(248,229,"SNICOLAST",4,C::snow);
+}
+
 inline void rush_hud(const Canvas &canvas,const Sleigh &s)
 {
   const Marquee c{canvas};
   using C=Canvas;
   const auto &g=rush;
   const int side=std::min(160,c.side);
+  if(g.mode==Rush::Farewell)
+  {
+    farewell_card(c,g.phase,g.logo_shown);
+    return;
+  }
   snowfall(c,g.tick);
   if(g.mode==Rush::Ready)
   {
