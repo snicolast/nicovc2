@@ -640,9 +640,10 @@ int main()
     std::vector<uint32_t> frame(384*width+2,0u);
     const christmas::Marquee card{{frame.data()+1+side,nullptr,width,side}};
     for(bool logo:{false,true})
+    for(int tick:{0,Rush::farewell_ticks/2,Rush::farewell_ticks-1})
     {
       std::fill(frame.begin(),frame.end(),0u);
-      christmas::farewell_card(card,logo ? 0 : 179,logo);
+      christmas::farewell_card(card,tick,logo);
       CHECK(frame.front()==0 && frame.back()==0);
       CHECK(std::all_of(frame.begin()+1,frame.end()-1,[](uint32_t v){return (v>>24)==255;}));
     }

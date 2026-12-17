@@ -111,8 +111,8 @@ inline void farewell_card(const Marquee &c,int tick,bool logo)
     for(int i=0;i<4;++i)
       c.star(248+side*(125+28*i),66+((i*73)%112),1+(tick/10+i)%4,i%2?C::sun:C::ice);
   }
-  const int sx=-c.side-43+(width+86)*tick/180;
-  c.santa(sx,42+int(6*std::sin(tick*0.09f)),1,tick,0,5,0);
+  const int sx=-c.side-43+(width+86)*tick/Rush::farewell_ticks;
+  c.santa(sx,42+int(6*std::sin(tick*0.045f)),1,tick,0,5,0);
   c.label(248,87,"MERRY",5,C::snow);
   c.label(248,138,"CHRISTMAS!",6,C::crimson);
   c.label(248,135,"CHRISTMAS!",6,C::sun);

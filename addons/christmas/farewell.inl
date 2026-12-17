@@ -10,12 +10,13 @@ Frontend::load_image(find_dir("res")+"/menu/snicolast.png",tag.px,tag.w,tag.h);
 int old_w=-1, old_h=-1;
 const uint64_t start=SDL_GetPerformanceCounter();
 uint64_t next_frame=start;
-int note=116*Score::step;
+// Line up the end of the carol with the sleigh leaving the screen.
+int note=128*Score::step-Rush::farewell_seconds*Score::rate;
 while(game.sign_off)
 {
   const uint64_t now=SDL_GetPerformanceCounter();
   game.phase=int((now-start)*Rush::hz/clock);
-  if(game.phase>=3*Rush::hz) break;
+  if(game.phase>=Rush::farewell_ticks) break;
   events();
   if(!game.sign_off) break;
   int w=0,h=0;
@@ -47,9 +48,8 @@ while(game.sign_off)
     if(n>0)
     {
       samples.assign(n*2,0);
-      // Finish with the last three seconds of the carol.
       Score::render(samples.data(),n,note,false,0.25f*gain*music_gain*
-                    std::min(1.f,(180-game.phase)/30.f));
+                    std::min(1.f,(Rush::farewell_ticks-game.phase)/(Rush::hz*0.5f)));
       SDL_PutAudioStreamData(audio,samples.data(),int(samples.size()*sizeof(int16_t)));
     }
   }

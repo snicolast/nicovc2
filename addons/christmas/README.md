@@ -4,7 +4,7 @@
 
 Choose **PLAY > CHRISTMAS RUSH** in the PC Edition main menu. The patrol car comes into view directly, skipping stage select and the File 1 card. The opening music continues through the instructions. The street stays fixed from the first playable frame. Shoot or press Enter to start the clock. Esc or the gamepad's Back button opens the usual pause menu. Resume or choose **QUIT TO MAIN MENU**. **PLAY > VIRTUA COP 2** launches the standard game. Rush requires Vulkan and the new 3D renderer.
 
-Look for the decorated tree beside **CHRISTMAS RUSH**. Leaving via **QUIT TO MAIN MENU**, **QUIT GAME** or standalone Escape shows a three-second holiday card with the existing menu logo. Press a key, click or press a gamepad button to skip. Closing the window exits immediately.
+Look for the decorated tree beside **CHRISTMAS RUSH**. Leaving via **QUIT TO MAIN MENU**, **QUIT GAME** or standalone Escape shows a six-second holiday card with the existing menu logo. Press a key, click or press a gamepad button to skip. Closing the window exits immediately.
 
 On Windows, `addons\christmas\play-menu.cmd` opens the menu using the separate test build when present. For rapid testing, `addons\christmas\play-arcade.cmd` skips both the menu and the patrol car and starts at the ready screen. Escape exits that standalone session.
 
