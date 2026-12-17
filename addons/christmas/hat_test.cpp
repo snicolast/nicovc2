@@ -453,6 +453,29 @@ int main()
   }
   CHECK(!screen.front() && !screen.back() && std::count(screen.begin(),screen.end(),0u)<496*384);
 
+  // Reusing the snow mesh must not append another set of faces.
+  {
+    using Decor=christmas::StreetDecor;
+    std::map<scene::GpuLookKey,Range> ranges;
+    std::vector<scene::GpuFace> faces;
+    Decor::prepare(faces,ranges);
+    const size_t n=faces.size();
+    Decor::prepare(faces,ranges);
+    CHECK(n>0 && n==faces.size() && ranges.size()==1);
+    const auto &range=ranges.at(Decor::key());
+    CHECK(range.first_face==0 && range.faces==n);
+    for(size_t f=0;f<n;++f)
+    {
+      const auto &face=faces[f];
+      CHECK(face.depth_from==int(f));
+      for(const auto &v:face.corner)
+      {
+        for(int k=0;k<3;++k) CHECK(v[k]>=range.box[k] && v[k]<=range.box[k+3]);
+        CHECK(Decor::depth+v[2]>26.5f && Decor::depth+v[2]<26.69f);
+      }
+    }
+  }
+
   // No live slots are needed to build a full 3D lineup. A new dance can
   // change the cast, while repeated draws of the same beat never do.
   dance.count=0;
@@ -503,6 +526,198 @@ int main()
     }
     CHECK(a.size>firstSize && std::abs(a.x-dest)<0.01f && a.run==0.f);
   }
+  // Both right-hand approaches pass the bumper before crossing in
+  // front of the hood. Include the furthest ultrawide stop and fast waves.
+  for(int lane:{3,5}) for(int life:{70,206}) for(float dest:{338.f,436.f,519.f,581.f})
+    for(float depth:{14.f,17.5f})
+    {
+      Rush::Actor a;
+      a.lane=lane; a.life=life;
+      a.route(145,dest,depth);
+      for(a.age=0;a.age<=100;++a.age)
+      {
+        a.move();
+        const float z=a.lens/a.size;
+        if(z>=25.5f) CHECK(Rush::Actor::ground(a.x,z).x<3.4f);
+        if(a.x>=362) CHECK(z<christmas::StreetDecor::depth-1.f && !a.blocked(a.x,231));
+      }
+      CHECK(std::abs(a.x-dest)<0.01f && std::abs(a.lens/a.size-depth)<0.01f);
+    }
+  // Synthetic joint chain. Elbows are hinges, shoes have absolute axes.
+  {
+    std::array<christmas::Point,16> offsets{};
+    offsets[4]={0.25f,0,0};
+    offsets[5]={0.20f,0,0};
+    std::array<int16_t,40> turns{};
+    turns[12]=turns[29]=16384;
+    auto f=christmas::StreetMotion::decode(offsets,{0,1,0},turns);
+    CHECK(std::abs(f.joint[5][0]+0.25f)<0.0001f && std::abs(f.joint[5][1]-0.8f)<0.0001f);
+    CHECK(f.axis[11][0][1]<-0.99f && f.axis[12][0][0]<-0.99f);
+    christmas::StreetMotion bad;
+    bad.load({},[](uint32_t){return 0u;});
+    CHECK(!bad.ready);
+  }
+  // Reflect the articulated pose, including the root tilt and both legs.
+  {
+    using M=christmas::StreetMotion;
+    std::array<christmas::Point,16> offset{};
+    offset[2]={0.4f,0,0};
+    offset[3]={0.29f,0,-0.24f}; offset[6]={0.29f,0,0.24f};
+    offset[4]=offset[7]={0.26f,0,0};
+    offset[5]=offset[8]={0.21f,0,0};
+    offset[10]={0.18f,0,-0.09f}; offset[13]={0.18f,0,0.09f};
+    offset[11]=offset[14]={0.39f,0,0};
+    offset[12]=offset[15]={0.44f,0,0};
+    std::array<int16_t,40> angles{};
+    for(int i=0;i<40;++i) angles[i]=int16_t(i*437-3500);
+    christmas::Point root{0.1f,1.f,-0.12f};
+    const auto f=M::decode(offset,root,angles);
+    M::mirror(root,angles);
+    const auto m=M::decode(offset,root,angles);
+    constexpr int swapped[]={0,1,2,6,7,8,3,4,5,9,13,14,15,10,11,12};
+    for(int j=0;j<16;++j) for(int k=0;k<3;++k)
+      CHECK(std::abs(m.joint[j][k]-(k ? 1.f : -1.f)*f.joint[swapped[j]][k])<0.0001f);
+  }
+  // A repeated head hit and an empty forearm entry must both keep the combo moving.
+  {
+    using Pose=christmas::RushPose;
+    using M=christmas::StreetMotion;
+    auto &table=christmas::street_motion.response;
+    table[0][0][2]=table[1][0][2]={M::HeadFall};
+    Pose a;
+    a.zone=Pose::Head;
+    a.hits=1; a.select_motion(false,-1);
+    CHECK(a.action.id==M::HeadFall && a.action.mirror);
+    a.hits=2; a.select_motion(false,1);
+    const int second=a.action.id;
+    CHECK(second && second!=a.first_clip);
+    a.hits=3; a.select_motion(false,1);
+    CHECK(a.action.id && a.action.id!=second && a.action.id!=a.first_clip);
+    table[0][0][2]=table[1][0][2]={};
+    Pose b;
+    b.zone=Pose::ForearmR;
+    b.hits=2; b.select_motion(true,1);
+    CHECK(b.action.id==M::Flinch && b.action.mirror);
+  }
+  // A second gun can fire before the first reaction, even mid-packet.
+  // A small SDL buffer must not delay a report or merge the MIDI bytes.
+  using Gun=christmas::RushGun;
+  {
+    struct Synth
+    {
+      uint64_t generated=100;
+      std::vector<uint64_t> times;
+      std::vector<uint8_t> bytes;
+      void midi(uint8_t b) { times.push_back(generated); bytes.push_back(b); }
+      void run_to(uint64_t t) { generated=t; }
+    } board;
+    Gun gun;
+    gun.fire(Gun::Silent,board.generated);
+    gun.fire(Gun::High,board.generated);
+    gun.render(board,1);
+    gun.fire(Gun::LowLeft,board.generated);
+    gun.render(board,200);
+    gun.fire(Gun::Fire,board.generated);
+    gun.render(board,3000);
+    const std::vector<uint8_t> expected={0xa0,0x13,0x28,0xa0,0x13,0x28,0xa0,0x13,0x28,
+                                         0xa0,0x12,0x10,0xa0,0x12,0x0f};
+    CHECK(board.bytes==expected && board.generated==3301);
+    CHECK(board.times[0]==100 && board.times[6]==301 && board.times[9]==100+Gun::delay);
+    for(size_t i=1;i<board.times.size();++i)
+      CHECK(board.times[i]>=board.times[i-1]+Gun::spacing);
+  }
+  // A held trigger never fires twice. A hit stops the countdown before
+  // the optional follow-ups, which track the posed joints, not the ring.
+  {
+    using Pose=christmas::RushPose;
+    Rush r;
+    christmas::Sleigh sleigh;
+    sleigh.advance(0,42,false);
+    r.start(sleigh,0);
+    auto &a=r.actors.back();
+    a.lane=0;
+    a.route(0,248,10);
+    a.age=a.life-1;
+    a.move();
+    const auto standing=a;
+    auto zone=[&](float x,float y){return a.zone_at(a.x+x*a.size,a.y+y*a.size);};
+    CHECK(zone(0,-0.54f)==Pose::Head && zone(0,0)==Pose::Chest);
+    CHECK(zone(-0.25f,-0.24f)==Pose::ArmL && zone(0.25f,-0.24f)==Pose::ArmR);
+    CHECK(zone(-0.16f,0.56f)==Pose::LegL && zone(0.16f,0.56f)==Pose::LegR);
+    CHECK(zone(0.55f,0.6f)==Pose::Miss);
+    auto tap=[&](float x,float y,bool on=true,int p=0){
+      const auto shot=r.press(sleigh,p,true,on,x,y,0);
+      r.press(sleigh,p,false,on,x,y,0);
+      return shot;
+    };
+    auto step=[&](int n){while(n--) r.step(sleigh,0);};
+    for(auto z:{Pose::Head,Pose::Chest,Pose::ArmL,Pose::ArmR,Pose::LegL,Pose::LegR})
+    {
+      auto copy=standing;
+      copy.strike(z,1);
+      copy.fall=6;
+      const auto rig=copy.rig();
+      if(z==Pose::Head) CHECK(rig.joint[2][2]>0.15f);
+      if(z==Pose::Chest) CHECK(rig.joint[2][2]<-0.20f);
+      if(z==Pose::ArmL) CHECK(rig.joint[5][1]>rig.joint[2][1] && rig.joint[5][0]<rig.joint[3][0]);
+      if(z==Pose::ArmR) CHECK(rig.joint[8][1]>rig.joint[2][1] && rig.joint[8][0]>rig.joint[6][0]);
+      if(z==Pose::LegL || z==Pose::LegR) CHECK(rig.joint[1][1]<-0.20f);
+    }
+    CHECK(r.press(sleigh,0,true,true,a.x,a.y-0.55f*a.size,0)==Gun::High);
+    CHECK(!r.flash && r.impacts[0].x==a.x && r.impacts[0].y==a.y-0.55f*a.size);
+    step(2);
+    CHECK(r.impacts[0].left==3 && !a.flashing() && !r.bursts[0].age);
+    step(2);
+    CHECK(r.impacts[0].left==1 && a.flashing() && !r.bursts[0].age);
+    step(4);
+    CHECK(!r.impacts[0].left && !a.flashing());
+    CHECK(r.press(sleigh,0,true,true,a.x,a.y,0)==Gun::Silent);
+    CHECK(a.hits==1 && !a.alive() && r.score==200 && r.ammo[0].left==5 && !r.loss_left);
+    r.press(sleigh,0,false,true,0,0,0);
+    tap(a.x,a.y);
+    CHECK(r.score==400 && a.hits==2 && r.combo==1 && a.hat_age==9);
+    step(Pose::window-1);
+    tap(a.x,a.y);
+    CHECK(r.score==600 && a.hits==3 && a.points==600 && !a.follow_up() && r.combo==1);
+    tap(a.x,a.y);
+    CHECK(r.score==600 && r.ammo[0].left==2);
+    tap(0,0); tap(0,0);
+    CHECK(!r.ammo[0].left && r.ammo[1].left==6);
+    sleigh.flying=true; sleigh.x=248; sleigh.y=70;
+    CHECK(tap(248,70)==Gun::Silent);
+    CHECK(!sleigh.hits && !r.ammo[0].left && r.empty_fx==0);
+    CHECK(tap(248,70,true,1)==Gun::Fire);
+    CHECK(sleigh.hits==1 && r.ammo[1].left==5);
+    CHECK(tap(248,70,false)==Gun::Silent);
+    CHECK(r.ammo[0].left==6 && r.ammo[1].left==5 && r.reload_fx==0 && sleigh.hits==1);
+    tap(248,70);
+    CHECK(sleigh.hits==2 && r.ammo[0].left==5);
+    step(34);
+    CHECK(a.lane<0 && r.bursts[0].age>0 && r.pop_fx==0);
+    a=standing;
+    tap(a.x,a.y);
+    step(Pose::window);
+    CHECK(!a.follow_up() && a.collapse()>0);
+    const int saved=r.score;
+    tap(a.x,a.y);
+    CHECK(r.score==saved && a.hits==1);
+    a=standing;
+    tap(a.x,a.y);
+    r.actors[0]=standing;
+    tap(a.x,a.y);
+    CHECK(a.hits==1 && r.actors[0].hits==1 && r.combo==2);
+    r.start(sleigh,0);
+    CHECK(r.ammo[0].left==6 && !r.ammo[1].used && r.ammo[1].left==6);
+    CHECK(!r.bursts[0].age && r.pop_fx<0 && !r.impacts[0].left);
+    r.actors={};
+    a=standing;
+    tap(a.x,a.y);
+    tap(a.x,a.y,true,1);
+    CHECK(r.impacts[0].left && r.impacts[1].left && a.hits==2 && !r.bursts[0].age);
+    a=standing;
+    CHECK(tap(a.x+0.16f*a.size,a.y+0.56f*a.size)==Gun::LowRight);
+    CHECK(tap(0,0)==Gun::Fire);
+  }
   const int intro=game.actors.back().entrance;
   for(int i=0;i<intro;++i) game.step(rs,93);
   CHECK(game.actors.back().age==0 && game.time==3600-intro && game.combo==0);
@@ -526,6 +741,8 @@ int main()
     const int oldtime=game.time, oldscore=game.score;
     for(int j=0;j<rs.target;++j)
     {
+      game.press(rs,0,true,false,0,0,93);
+      game.press(rs,0,false,false,0,0,93);
       rs.flying=true; rs.hits=0; rs.x=214; rs.y=75;
       for(int k=0;k<5;++k)
       {
@@ -534,7 +751,7 @@ int main()
       }
     }
     CHECK(game.mode==Rush::Party && game.time==oldtime+1200 && game.score==oldscore+1000);
-    CHECK(game.cleared==round+1 && game.living()>0);
+    CHECK(game.cleared==round+1 && game.living()>0 && game.ammo[0].left==6);
     auto cast=christmas::Guests(dance,posed,93);
     CHECK(cast.count>=game.living());
     for(int j=0;j<Rush::party_ticks;++j)
@@ -575,7 +792,9 @@ int main()
       params[9]=1.f;
       christmas::rush_view(view,params);
       CHECK(params[6]==(mode==Rush::Off ? atlas : -1.f));
-      CHECK(params[9]==1.f && (params[18]>=0)==(mode==Rush::Play));
+      CHECK(params[9]==1.f && (params[18]>=0)==(mode!=Rush::Off && mode!=Rush::Farewell));
+      if(mode==Rush::Party) CHECK(params[19]<=-1.f);
+      if(mode==Rush::Ready || mode==Rush::Ranking || mode==Rush::Initials) CHECK(params[19]==-0.5f);
     }
   float look[32]{};
   look[17]=1.f;
@@ -602,7 +821,6 @@ int main()
   christmas::rush_view(game,look);
   CHECK(look[19]==1.f && !look[20] && !look[21]);
   CHECK(look[30]==game.shot_x && look[31]==game.shot_y);
-  game.fx=-1;
   std::vector<int16_t> alert(christmas::Score::rate,0);
   game.sound(alert,0.25f);
   CHECK(*std::max_element(alert.begin(),alert.end())>500 && game.damage_fx==-1);
@@ -626,7 +844,7 @@ int main()
   CHECK(game.time==0 && game.mode==Rush::Initials && !game.living());
   CHECK(game.loss_seconds==2);
   christmas::rush_view(game,look);
-  CHECK(look[18]<0);
+  CHECK(look[18]>=0 && look[19]==-0.5f);
   game.start(rs,0);
   CHECK(!game.loss_left && !game.loss_seconds && game.damage_fx==-1);
   for(const auto &e:game.escapes) CHECK(!e.left);
@@ -645,8 +863,27 @@ int main()
       std::fill(frame.begin(),frame.end(),0u);
       christmas::farewell_card(card,tick,logo);
       CHECK(frame.front()==0 && frame.back()==0);
+      // The yellow racer follows the sleigh. Both clear the picture
+      // before the menu returns, even in the narrowest aspect ratio.
+      const auto yellow=std::count(frame.begin()+1,frame.begin()+1+width*80,0xffffca00u);
+      CHECK(tick==Rush::farewell_ticks/2 ? yellow>500 : yellow==0);
       CHECK(std::all_of(frame.begin()+1,frame.end()-1,[](uint32_t v){return (v>>24)==255;}));
     }
+  }
+  // Same car centre, different spoke phase, suspension and exhaust.
+  {
+    std::array<uint32_t,240*90> first{},second{};
+    christmas::holiday_gt({first.data(),nullptr,240,0},140,40,0);
+    christmas::holiday_gt({second.data(),nullptr,240,0},140,40,3);
+    int spoke=0, body=0, smoke=0;
+    for(int y=0;y<90;++y) for(int x=0;x<240;++x)
+      if(first[y*240+x]!=second[y*240+x])
+      {
+        if(x<78) ++smoke;
+        if(y<37 && x>90) ++body;
+        if(std::abs(x-111)<6 && std::abs(y-50)<6) ++spoke;
+      }
+    CHECK(spoke && body && smoke);
   }
   // Separate music volume, buffer boundaries and an exact eight-beat loop.
   using christmas::Score;

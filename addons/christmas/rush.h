@@ -1,5 +1,7 @@
 #pragma once
 #include "sleigh.h"
+#include "rush_pose.h"
+#include "rush_gun.h"
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -68,14 +70,28 @@ struct Rush
   float shot_x=0, shot_y=0;
   struct Escape { int x=0, y=0, left=0; };
   std::array<Escape,6> escapes{};
+  struct Burst { int x=0, y=0, age=0; };
+  std::array<Burst,6> bursts{};
+  // Two frames per cel at 60 Hz. Input is sampled before the first step.
+  static constexpr int hit_ticks=4;
+  struct Impact { float x=0, y=0; int left=0; };
+  std::array<Impact,2> impacts{};
+  int pop_fx=-1;
+  float light_time=0;  // seconds into the audible street music
   int time=0, tick=0, phase=0, score=0, cleared=0, combo=0, next=0, cursor=0;
-  int flash=0, fx=-1, last_x=0, last_y=0;
+  int flash=0, last_x=0, last_y=0;
   bool hit=false;
   bool down[2]{};
   Records records;
-  struct Actor
+  static constexpr int capacity=6;
+  struct Magazine { int left=capacity, blink=0; bool used=false; };
+  std::array<Magazine,2> ammo{};
+  int reload_fx=-1, empty_fx=-1;
+  struct Actor : RushPose
   {
-    int lane=-1, age=0, life=0, dir=1, fall=0, points=0;
+    int lane=-1, age=0, life=0, dir=1, points=0;
+    bool flashing() const { return fall==4 || fall==5; }
+    int first_award=0;
     bool shades=false;
     float x=0, y=0, size=0;
     // Project the opening street onto its ground plane. The original
@@ -126,13 +142,30 @@ struct Rush
       const float intro=std::min(1.f,1.f+float(age)/entrance);
       const float travel=std::clamp(float(age)/std::min(life*0.64f,98.f),0.f,1.f);
       const float brake=travel<0.6f ? travel*1.25f : 1.f-1.5625f*(1-travel)*(1-travel);
-      const Mark p=age<0 ? mix(origin,turn,intro) : mix(turn,stop,brake);
+      Mark p=age<0 ? mix(origin,turn,intro) : mix(turn,stop,brake);
+      // The near corner of the parked sedan is at X 4.01, Z 26.69.
+      // Keep the runner left of it until the trailing foot is clear.
+      // Preserve forward speed and the arrival tick even for a wide stop.
+      float heading=std::atan2(turn.x-stop.x,turn.z-stop.z);
+      if((lane==5 || lane==3) && stop.z<25.5f)
+      {
+        constexpr Mark corner{3.12f,25.5f};
+        const float approach=(corner.x-turn.x)/(turn.z-corner.z);
+        const float exit=(stop.x-corner.x)/(corner.z-stop.z);
+        if(exit>approach)
+        {
+          // Round the change of direction over two units of street depth.
+          const float dz=corner.z-p.z;
+          const float t=std::clamp((dz+1.f)*0.5f,0.f,1.f);
+          if(age>=0) p.x=corner.x+approach*dz+(exit-approach)*(dz>1.f ? dz : t*t);
+          heading=-std::atan(approach+(exit-approach)*t);
+        }
+      }
       run=1.f-smooth((travel-0.60f)/0.4f);
       const float from=std::atan2(origin.x-turn.x,origin.z-turn.z);
-      const float to=std::atan2(turn.x-stop.x,turn.z-stop.z);
       const float facing=std::atan2(p.x,p.z);
       const float bend=smooth((age+10)/22.f);
-      yaw=facing+(from+(to-from)*bend-facing)*run;
+      yaw=facing+(from+(heading-from)*bend-facing)*run;
       stride=0.27f*(age+entrance)+lane*1.3f;
       x=project(p);
       size=lens/p.z;
@@ -154,15 +187,14 @@ struct Rush
       if(lane==5) return px>=362 && py>=(px<397 ? 229 : 213);
       return false;
     }
-    bool contains(float px,float py) const
+    StreetFrame rig() const { return sample(*this); }
+    Zone zone_at(float px,float py) const
     {
-      if(px < -margin || px>=496+margin || blocked(px,py) || py>feet) return false;
-      const float dx=std::abs(px-x)/size, dy=(py-y)/size;
-      const float head=std::abs(px-x+std::sin(yaw)*size*(0.095f*run+0.16f*duck))/size;
-      return (dy>=-0.74f && dy< -0.30f && head<0.20f) ||
-             (dy>=-0.30f && dy<0.28f && dx<0.36f) ||
-             (dy>=0.28f && dy<=1.05f && dx<0.27f);
+      if(px < -margin || px>=496+margin || blocked(px,py) || py>feet+size*0.08f) return Miss;
+      if(std::abs(px-x)>1.3f*size || std::abs(py-y)>1.45f*size) return Miss;
+      return locate(*this,px,py);
     }
+    bool contains(float px,float py) const { return zone_at(px,py)!=Miss; }
   };
   int last_route=-1;
   std::array<Actor,5> actors{};
@@ -207,6 +239,9 @@ struct Rush
   void start(Sleigh &s,int wide)
   {
     actors={};
+    impacts={}; bursts={}; pop_fx=-1;
+    ammo={};
+    reload_fx=empty_fx=-1;
     escapes={};
     loss_left=loss_seconds=0;
     damage_fx=-1;
@@ -239,12 +274,32 @@ struct Rush
     auto &ch=records.rows[records.rank].name[i];
     ch=char('A'+(ch-'A'+26+dir)%26);
   }
-  void press(Sleigh &s,int player,bool held,bool on,float x,float y,int wide)
+  RushGun::Shot press(Sleigh &s,int player,bool held,bool on,float x,float y,int wide)
   {
     const bool edge=held && !down[player];
     down[player]=held;
-    if(mode==Play) s.press(player,held,on,x,y);
-    if(!edge || !on) return;
+    if(mode==Play)
+    {
+      auto &mag=ammo[player];
+      if(!held) s.press(player,false,on,x,y);
+      if(!edge) return RushGun::Silent;
+      mag.used=true;
+      if(!on)
+      {
+        if(mag.left<capacity)
+        {
+          mag.left=capacity; mag.blink=14;
+          reload_fx=0; empty_fx=-1;
+        }
+        return RushGun::Silent;
+      }
+      // An empty trigger must never count towards Santa's five hits.
+      if(!mag.left) { empty_fx=0; mag.blink=12; return RushGun::Silent; }
+      --mag.left;
+      mag.blink=0;
+      s.press(player,true,true,x,y);
+    }
+    if(!edge || !on) return RushGun::Silent;
     if(mode==Initials)
     {
       if(y>=263 && y<=322)
@@ -252,11 +307,10 @@ struct Rush
         for(int i=0;i<3;++i) if(std::abs(x-(153+45*i))<=21) cycle(i,y<294?1:-1);
         if(x>=265 && x<345) enter(s,wide);
       }
-      return;
+      return RushGun::Silent;
     }
-    if(mode!=Play) { enter(s,wide); return; }
+    if(mode!=Play) { enter(s,wide); return RushGun::Silent; }
     last_x=int(x); last_y=int(y); flash=6;
-    fx=0;
     hit=s.claimed[player];
     if(hit)
     {
@@ -264,24 +318,47 @@ struct Rush
       {
         mode=Party; phase=0;
         escapes={};
+        impacts={}; bursts={}; pop_fx=-1;
         loss_left=loss_seconds=0;
         damage_fx=-1;
         time+=extension*hz;
         ++cleared;
         score+=1000;
+        for(auto &mag:ammo) { mag.left=capacity; mag.blink=0; }
         for(auto &a:actors) if(a.fall) a={};
       }
-      return;
+      return RushGun::Fire;
     }
     Actor *best=nullptr;
+    auto zone=RushPose::Miss;
+    // A falling target must never steal a shot from a live red ring.
     for(auto &a:actors)
-      if(a.alive() && a.contains(x,y) && (!best || a.size>best->size)) best=&a;
-    if(!best) { combo=0; return; }
+    {
+      if(!a.alive() && !a.follow_up()) continue;
+      if(best && (a.alive()!=best->alive() ? !a.alive() : a.size<=best->size)) continue;
+      const auto part=a.zone_at(x,y);
+      if(part!=RushPose::Miss) { best=&a; zone=part; }
+    }
+    if(!best) { combo=0; return RushGun::Fire; }
     hit=true;
-    combo=std::min(combo+1,5);
-    best->points=(y<best->y-0.30f*best->size ? 200 : 100)*combo;
-    score+=best->points;
-    best->fall=1;
+    auto &a=*best;
+    a.before_hit=a.rig();
+    if(!a.hits)
+    {
+      combo=std::min(combo+1,5);
+      a.first_award=(zone==RushPose::Head ? 200 : 100)*combo;
+      a.hat_age=1;
+      a.hat_origin=Dance::Turn(a.yaw,{0,1,0}).rotate(a.before_hit.joint[2]);
+    }
+    a.strike(zone,x<a.x ? -1.f : 1.f,(a.feet-a.y)/a.size);
+    impacts[player]={x,y,hit_ticks+1};
+    flash=0;
+    // The first shot locks the value. The streak only counts new enemies.
+    a.points=a.first_award*a.hits;
+    score+=a.first_award;
+    if(a.hits==RushPose::limit) return RushGun::High;
+    return zone==RushPose::LegL ? RushGun::LowLeft :
+           zone==RushPose::LegR ? RushGun::LowRight : RushGun::High;
   }
   void step(Sleigh &s,int wide)
   {
@@ -301,12 +378,34 @@ struct Rush
       return;
     }
     if(mode!=Play) return;
+    for(auto &mag:ammo) if(mag.blink) --mag.blink;
+    for(auto &i:impacts) if(i.left) --i.left;
+    for(auto &b:bursts) if(b.age && ++b.age>32) b.age=0;
     for(auto &e:escapes) if(e.left) --e.left;
     if(loss_left) --loss_left;
     --time;
     for(auto &a:actors) if(a.lane>=0)
     {
-      if(a.fall) { if(++a.fall>=32) a={}; }
+      if(a.fall)
+      {
+        ++a.hat_age;
+        if(++a.fall>=a.settle()+24)
+        {
+          // Pop at the projected landing, not at the first hit. Free
+          // the actor immediately so particles never delay a spawn.
+          float x=a.x,y=a.feet;
+          if(street_motion.ready)
+          {
+            const auto hip=Dance::Turn(a.yaw,{0,1,0}).rotate(a.rig().joint[1]);
+            const float scale=Actor::lens/(Actor::lens/a.size+hip[2]);
+            x=248+((a.x-248)/a.size+hip[0])*scale;
+            y=192+((a.y-192)/a.size-hip[1])*scale;
+          }
+          bursts[a.lane]={int(x),int(y),1};
+          pop_fx=0;
+          a={};
+        }
+      }
       // The red ring is a warning. A hit on its last tick still counts.
       else if(++a.age>=a.life)
       {
@@ -341,6 +440,33 @@ struct Rush
   }
   void sound(std::vector<int16_t> &audio,float gain)
   {
+    for(size_t i=0;pop_fx>=0 && i+1<audio.size();i+=2)
+    {
+      const float t=float(pop_fx++)/Score::rate;
+      const float puff=float((uint32_t(pop_fx)*747796405u)>>16)/32768.f-1.f;
+      const float v=gain*(5200*puff*std::exp(-38*t)+6100*Score::wave(610*t-2200*t*t)*std::exp(-31*t));
+      for(int k:{0,1}) audio[i+k]=int16_t(std::clamp(audio[i+k]+v,-32768.f,32767.f));
+      if(pop_fx>=Score::rate/8) pop_fx=-1;
+    }
+    // Two bell notes on reload, a short dry tap on an empty trigger.
+    for(size_t i=0;(reload_fx>=0 || empty_fx>=0) && i+1<audio.size();i+=2)
+    {
+      float v=0;
+      if(reload_fx>=0)
+      {
+        const int beat=Score::rate/12;
+        const float t=float(reload_fx%beat)/Score::rate;
+        v+=5200*Score::wave((reload_fx<beat ? 880.f : 1320.f)*t)*std::exp(-51*t);
+        if(++reload_fx>=2*beat) reload_fx=-1;
+      }
+      if(empty_fx>=0)
+      {
+        const float t=float(empty_fx)/Score::rate;
+        v+=6200*Score::wave(225*t)*std::exp(-105*t);
+        if(++empty_fx>=Score::rate/16) empty_fx=-1;
+      }
+      for(int k:{0,1}) audio[i+k]=int16_t(std::clamp(audio[i+k]+v*gain,-32768.f,32767.f));
+    }
     // Keep the incoming shot separate from the player's trigger and bells.
     for(size_t i=0;damage_fx>=0 && i+1<audio.size();i+=2)
     {
@@ -352,15 +478,6 @@ struct Rush
       const float v=gain*(11300.f*impact+8300.f*tone);
       for(int k:{0,1}) audio[i+k]=int16_t(std::clamp(audio[i+k]+v,-32768.f,32767.f));
       if(damage_fx>=Score::rate/3) damage_fx=-1;
-    }
-    for(size_t i=0;fx>=0 && i+1<audio.size();i+=2)
-    {
-      const float t=float(fx++)/Score::rate;
-      const float noise=float((uint32_t(fx)*2654435761u)>>16)/32768.f-1.f;
-      const float ping=hit ? Score::wave((970+combo*86)*t)*std::exp(-24*t) : 0.f;
-      const float v=gain*(12500*noise*std::exp(-75*t)+7400*ping);
-      for(int k:{0,1}) audio[i+k]=int16_t(std::clamp(audio[i+k]+v,-32768.f,32767.f));
-      if(fx>=Score::rate/6) fx=-1;
     }
   }
 };

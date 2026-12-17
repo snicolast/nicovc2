@@ -273,7 +273,7 @@ ${audio_marker}")
       }
     }")
     set(front_generated "${CMAKE_CURRENT_BINARY_DIR}/christmas_front.cpp")
-    file(CONFIGURE OUTPUT "${front_generated}" CONTENT "#include \"rush_hud.h\"\n@window@" @ONLY)
+    file(CONFIGURE OUTPUT "${front_generated}" CONTENT "#include \"rush_hud.h\"\n#include \"../audio/sound_host.h\"\n@window@" @ONLY)
     # Extend only the holiday copy of the final compositing pass. Draw at
     # output resolution, under the HUD, with no full-window CPU upload.
     set(vk "src/video/vk_renderer.cpp")
@@ -302,7 +302,7 @@ ${audio_marker}")
     use(JOIN, look, sizeof look);")
     set(vk_generated "${CMAKE_CURRENT_BINARY_DIR}/christmas_vk.cpp")
     file(CONFIGURE OUTPUT "${vk_generated}" CONTENT "#include \"rush_view.h\"\n@renderer@" @ONLY)
-    set_source_files_properties("${vk_generated}" PROPERTIES INCLUDE_DIRECTORIES "${addon};${CMAKE_SOURCE_DIR}/src/video")
+    set_source_files_properties("${vk_generated}" PROPERTIES INCLUDE_DIRECTORIES "${addon};${CMAKE_SOURCE_DIR}/src/video;${CMAKE_SOURCE_DIR}/src/scene")
     list(REMOVE_ITEM window_units "${vk}")
     list(APPEND window_units "${vk_generated}" "${frag}.h")
     list(REMOVE_ITEM window_units "${front}" "${host}")

@@ -8,6 +8,34 @@ vec4 rushHud(vec2 uv)
   return texelFetch(u_front, clamp(pixel, ivec2(0), size - 1), 0);
 }
 
+// Three spans between the corners of the buildings, with a shorter
+// string further down the street. Evaluate just the nearest bulb.
+vec3 garland(vec3 c, vec2 p, vec2 ends, vec2 heights, float sag,
+             float count, float scale, float beat, bool party, float aa)
+{
+  float t=(p.x-ends.x)/(ends.y-ends.x);
+  if(t<0.0 || t>1.0) return c;
+  float y=mix(heights.x,heights.y,t)+4.0*sag*t*(1.0-t);
+  if(abs(p.y-y)>16.0*scale) return c;
+  float k=floor(t*count), at=(k+0.5)/count;
+  float base=mix(heights.x,heights.y,at)+4.0*sag*at*(1.0-at);
+  vec2 q=(p-vec2(mix(ends.x,ends.y,at),base))/scale;
+  float cable=abs(p.y-y)-0.69*scale;
+  float clip=max(abs(q.x)-1.0,abs(q.y-1.35)-1.55)*scale;
+  c=mix(c,vec3(0.036,0.105,0.096),1.0-smoothstep(-aa,aa,min(cable,clip)));
+  const vec3 bulbs[5]=vec3[5](vec3(1,.10,.14),vec3(1,.76,.08),
+      vec3(.04,1,.55),vec3(.23,.62,1),vec3(1,.42,.14));
+  vec3 tint=bulbs[int(mod(k+floor(ends.x),5.0))];
+  float pulse=0.5+0.5*cos(6.2831853*(beat-0.20*k));
+  float power=party ? 0.85+0.55*pulse : 0.46+0.54*pulse;
+  q.y-=4.6;
+  float r=length(q*vec2(1.0,0.78));
+  float edge=(r-2.14)*scale;
+  c+=tint*power*exp(-0.048*r*r)*0.6;
+  c=mix(c,tint*power+vec3(0.26*power),1.0-smoothstep(-aa,aa,edge));
+  return c+vec3(0.76*power*exp(-1.3*dot(q+vec2(0.6,0.72),q+vec2(0.6,0.72))));
+}
+
 // Christmas Rush, after the 3D picture and before the HUD and sights.
 // Distances are in units of picture height / 384. A pixel-wide transition
 // stays smooth at any internal render scale and in a letterboxed window.
@@ -16,7 +44,19 @@ vec3 rushPicture(vec3 scene)
   vec2 board = vec2(across(f_uv.x) * W, f_uv.y * 384.0);
   vec2 aspect = vec2(1.0/(dFdx(f_uv.x)*u.across*W*u.screen),1.0);
   float pixel = 1.0 / u.screen;
-  float angle = u.rushTime * 1.08;
+  bool party=u.rushHit<=-1.0;
+  float beat=party ? -1.0-u.rushHit : u.rushTime*2.0;
+  float aa=0.62*pixel;
+  if(board.y<136.0)
+  {
+    float phase=party ? beat*1.5 : beat;
+    scene=garland(scene,board,vec2(-223,76),vec2(24,42),38,17,1.0,phase,party,aa);
+    scene=garland(scene,board,vec2(76,353),vec2(42,28),31,18,.95,phase,party,aa);
+    scene=garland(scene,board,vec2(353,708),vec2(28,26),52,19,1.12,phase,party,aa);
+    scene=garland(scene,board,vec2(76,257),vec2(88,82),21,16,.64,phase,party,aa);
+  }
+  if(u.rushHit<0.0) return scene;
+  float angle = u.rushTime * 1.0799225;
   vec2 axis = vec2(cos(angle), sin(angle));
   for (int i=0; i<5; ++i)
   {
@@ -47,13 +87,13 @@ vec3 rushPicture(vec3 scene)
     float gap=0.145*max(local.x,local.y)-min(local.x,local.y);
     float d=length(vec2(edge,max(0.0,gap)));
     float w=clamp(0.032*radius,0.89,1.28)+0.32*pulse;
-    float aa=0.58*pixel;
-    float stroke=1.0-smoothstep(w-aa,w+aa,d);
-    float rim=1.0-smoothstep(w+0.70-aa,w+0.70+aa,d);
+    float ringAA=0.58*pixel;
+    float stroke=1.0-smoothstep(w-ringAA,w+ringAA,d);
+    float rim=1.0-smoothstep(w+0.70-ringAA,w+0.70+ringAA,d);
     float glow=exp(-0.18*d*d)*(0.28+0.5*pulse);
     scene+=ink*glow;
     scene=mix(scene,vec3(0.025,0.027,0.052),0.83*rim);
-    float glint=1.0-smoothstep(0.0,0.74+aa,abs(r-radius+0.38*w));
+    float glint=1.0-smoothstep(0.0,0.74+ringAA,abs(r-radius+0.38*w));
     scene=mix(scene,mix(ink,vec3(1.0),glint*0.46+0.12*pulse),stroke);
   }
 

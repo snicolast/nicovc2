@@ -12,8 +12,15 @@ inline void rush_view(const Rush &game,float (&look)[32])
   // shader. Keep the game's own HD atlas and filtering outside Rush.
   if(game.active()) look[6]=-1.f;
   look[18]=-1.f;
-  if(game.mode!=Rush::Play) return;
-  look[18]=float(game.tick)/Rush::hz;
+  if(!game.active() || game.mode==Rush::Farewell) return;
+  look[18]=game.light_time;
+  // Negative hit values skip rings. The checkpoint uses the same eight
+  // beats as the dancers and the interlude, with no extra push constants.
+  if(game.mode!=Rush::Play)
+  {
+    look[19]=game.mode==Rush::Party ? -1.f-dance.beat : -0.5f;
+    return;
+  }
   look[19]=std::max(0.f,1.f-float(Rush::loss_ticks-game.loss_left)/Rush::pulse_ticks);
   look[30]=game.shot_x;
   look[31]=game.shot_y;

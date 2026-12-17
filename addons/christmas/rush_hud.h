@@ -2,6 +2,7 @@
 #include "bonus.h"
 #include "rush.h"
 #include "tree.h"
+#include "holiday_gt.h"
 #include <cstdio>
 
 namespace christmas {
@@ -111,13 +112,56 @@ inline void farewell_card(const Marquee &c,int tick,bool logo)
     for(int i=0;i<4;++i)
       c.star(248+side*(125+28*i),66+((i*73)%112),1+(tick/10+i)%4,i%2?C::sun:C::ice);
   }
-  const int sx=-c.side-43+(width+86)*tick/Rush::farewell_ticks;
+  // Keep the sleigh's leisurely pace in the middle. Take the extra
+  // distance for the car at the two edges, leaving the music at six seconds.
+  const float u=2.f*tick/(Rush::farewell_ticks-1)-1.f;
+  const int centre=248+int(std::lround((width/2+43)*u+82*u*u*u));
+  const int sx=centre+75;
+  const int cx=centre-57+int(4*std::sin(tick*0.051f));
+  const int cy=44+int(5*std::sin((tick-44)*0.045f));
   c.santa(sx,42+int(6*std::sin(tick*0.045f)),1,tick,0,5,0);
+  holiday_gt(c,cx,cy,tick);
+  if(tick%76<9) c.star(cx+47,cy+1,1+std::min(tick%76,8-tick%76),C::cream);
   c.label(248,87,"MERRY",5,C::snow);
   c.label(248,138,"CHRISTMAS!",6,C::crimson);
   c.label(248,135,"CHRISTMAS!",6,C::sun);
   c.label(248,193,"FROM",2,C::ice);
   if(!logo) c.label(248,229,"SNICOLAST",4,C::snow);
+}
+
+// Six paper party poppers. Keep empty slots visible between reloads.
+inline void confetti_clip(const Marquee &c,int x,int player,const Rush::Magazine &m,bool pair,int tick)
+{
+  using C=Canvas;
+  const int y=361;
+  c.panel(x-52,y-12,104,26,!m.left ? C::wine : m.blink ? C::green : 0xff102038);
+  if(pair) c.label(x-40,y-3,player ? "P2" : "P1",1,player ? C::rose : C::ice);
+  const int centre=x+(pair ? 9 : 0);
+  if(!m.left)
+  {
+    c.label(centre,y-6,"RELOAD",2,m.blink || tick%30<15 ? C::sun : C::snow);
+    return;
+  }
+  for(int i=0;i<Rush::capacity;++i)
+  {
+    const int u=centre+(2*i-5)*(pair ? 6 : 8);
+    const bool full=i<m.left;
+    const auto color=full ? C::wraps[i%5] : 0xff35425c;
+    const auto trim=full ? C::sun : C::shade;
+    c.box(u-4,y-3,9,2,trim);
+    for(int j=0;j<4;++j)
+    {
+      const int w=4-j;
+      c.box(u-w,y-1+2*j,2*w+1,2,j==1 && full ? C::cream : color);
+    }
+    c.box(u,y+7,2,2,trim);
+    if(full)
+    {
+      c.box(u-4,y-7,2,2,C::rose);
+      c.box(u+3,y-6,2,2,C::mint);
+      c.star(u,y-8,m.blink ? 2 : 1,C::sun);
+    }
+  }
 }
 
 inline void rush_hud(const Canvas &canvas,const Sleigh &s)
@@ -138,10 +182,11 @@ inline void rush_hud(const Canvas &canvas,const Sleigh &s)
     c.label(248,76,"CHRISTMAS",5,C::snow);
     c.label(248,123,"RUSH",5,C::sun);
     for(int dir:{-1,1}) c.gift(248+dir*123,143,dir+1,true,3);
-    c.label(248,187,"HIT THE GANG FOR POINTS",2,C::snow);
+    c.label(248,187,"HIT EACH ENEMY UP TO 3 TIMES",2,C::snow);
     c.label(248,209,"EACH ESCAPE -"+digits(Rush::escape_seconds)+" SEC",2,C::rose);
     c.label(248,231,"FILL THE GIFTS FOR +20 SEC",2,C::sun);
-    c.label(248,281,"SHOOT TO START",3,g.tick%64<40 ? C::mint : C::snow);
+    c.label(248,253,"SHOOT OFF SCREEN TO RELOAD",2,C::ice);
+    c.label(248,293,"SHOOT TO START",3,g.tick%64<40 ? C::mint : C::snow);
     c.label(248,350,"HI SCORE "+digits(g.records.rows[0].score,7),2,C::sun);
     return;
   }
@@ -208,16 +253,31 @@ inline void rush_hud(const Canvas &canvas,const Sleigh &s)
     c.label(248,355,"+20 SEC",3,C::mint);
     return;
   }
+  for(const auto &b:g.bursts) if(b.age)
+  {
+    const float t=b.age/32.f;
+    if(b.age<8) c.star(b.x,b.y-4,19-2*b.age,C::cream);
+    // Independent arcs without touching the wave or gift random sequence.
+    uint32_t seed=uint32_t(b.x)*65537u+uint32_t(b.y);
+    auto roll=[&](int n){seed=1664525u*seed+1013904223u;return int((seed>>12)%n);};
+    for(int i=0;i<48;++i)
+    {
+      const int vx=roll(191)-95, vy=68+roll(119), spin=3+roll(4);
+      const float drift=std::sin(i+b.age*0.24f);
+      const int x=b.x+int(vx*t*(1.42f-0.55f*t)+drift*8*t);
+      const int y=b.y-int(vy*t-124*t*t);
+      const int k=b.age<20 ? 3 : b.age<27 ? 2 : 1;
+      const bool flip=((i+b.age)/spin)%2;
+      c.box(x,y,flip ? k : 2*k,flip ? 2*k : k,i%6 ? C::wraps[i%5] : C::sun);
+    }
+  }
   for(const auto &a:g.actors) if(a.fall)
   {
-    const int x=int(a.x),y=int(a.y-0.15f*a.size);
-    const float t=a.fall/32.f;
-    for(int i=0;i<20;++i)
-    {
-      const float angle=i*2.4f, r=(42+i%5*10)*t;
-      c.box(x+int(r*std::cos(angle)),y+int(r*std::sin(angle)+50*t*t),3,4,C::wraps[i%5]);
-    }
-    c.label(x,y-int(t*46),"+"+digits(a.points),2,C::sun);
+    const int x=std::clamp(int(a.x),34-c.side,461+c.side);
+    const float t=float(a.fall)/(a.settle()+24);
+    const int y=int(a.y-0.78f*a.size-8.f-t*28.f);
+    if(a.hits>1) c.label(x,y-18,"X"+digits(a.hits),2,a.hits==3 ? C::mint : C::ice);
+    c.label(x,y,"+"+digits(a.points),2,C::sun);
   }
   for(const auto &e:g.escapes) if(e.left)
   {
@@ -227,6 +287,10 @@ inline void rush_hud(const Canvas &canvas,const Sleigh &s)
   }
   if(g.flash) c.star(g.last_x,g.last_y,g.flash*2,g.hit?C::sun:C::snow);
   s.draw(c);
+  const bool pair=g.ammo[0].used && g.ammo[1].used;
+  for(int p:{0,1})
+    if(pair || p==int(g.ammo[1].used))
+      confetti_clip(c,248+(pair ? (p ? 59 : -59) : 0),p,g.ammo[p],pair,g.tick);
   c.label(left,360,"ROUND "+digits(g.cleared+1,2),2,C::ice);
   if(g.combo>=2) c.label(right,360,"COMBO X"+digits(g.combo),2,C::sun);
 }
