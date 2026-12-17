@@ -8,6 +8,9 @@ namespace christmas {
 // original 18. Keep ring centres subpixel-accurate at the final resolution.
 inline void rush_view(const Rush &game,float (&look)[32])
 {
+  // Negative hud_k selects the full pixel-art layer in the private join
+  // shader. Keep the game's own HD atlas and filtering outside Rush.
+  if(game.active()) look[6]=-1.f;
   look[18]=-1.f;
   if(game.mode!=Rush::Play) return;
   look[18]=float(game.tick)/Rush::hz;

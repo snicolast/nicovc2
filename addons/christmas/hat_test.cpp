@@ -563,6 +563,19 @@ int main()
   auto &last=game.actors.back();
   last.age=last.life-1;
   last.move();
+  // Filtering and HD atlas settings survive leaving the mini-game.
+  for(auto mode:{Rush::Off,Rush::Ready,Rush::Play,Rush::Party,Rush::Initials,Rush::Ranking})
+    for(float atlas:{0.f,4.f})
+    {
+      Rush view;
+      view.mode=mode;
+      float params[32]{};
+      params[6]=atlas;
+      params[9]=1.f;
+      christmas::rush_view(view,params);
+      CHECK(params[6]==(mode==Rush::Off ? atlas : -1.f));
+      CHECK(params[9]==1.f && (params[18]>=0)==(mode==Rush::Play));
+    }
   float look[32]{};
   look[17]=1.f;
   christmas::rush_view(game,look);

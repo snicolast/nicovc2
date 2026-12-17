@@ -259,7 +259,8 @@ ${audio_marker}")
     xmas_replace(join "void main()" "${effects}\nvoid main()")
     set(marker "vec4 f = u.hud_k > 0.0 ? front_hd")
     xmas_replace(join "${marker}" "if (u.rushTime >= 0.0) c = rushPicture(c);
-  ${marker}")
+  vec4 f = u.hud_k < 0.0 ? rushHud(vec2(side, f_uv.y)) :
+           u.hud_k > 0.0 ? front_hd")
     set(frag "${CMAKE_CURRENT_BINARY_DIR}/christmas_join.frag")
     file(CONFIGURE OUTPUT "${frag}" CONTENT "@join@" @ONLY)
     add_custom_command(OUTPUT "${frag}.h"

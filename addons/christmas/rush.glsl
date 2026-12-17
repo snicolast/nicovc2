@@ -1,3 +1,13 @@
+// The entire Rush front plane is pixel art. Fetch a single texel even
+// when the scene uses linear filtering. Bias exact half-way ties slightly
+// so interpolated UV rounding never splits a horizontal or vertical line.
+vec4 rushHud(vec2 uv)
+{
+  ivec2 size = textureSize(u_front, 0);
+  ivec2 pixel = ivec2(floor(uv * vec2(size) + 0.0002));
+  return texelFetch(u_front, clamp(pixel, ivec2(0), size - 1), 0);
+}
+
 // Christmas Rush, after the 3D picture and before the HUD and sights.
 // Distances are in units of picture height / 384. A pixel-wide transition
 // stays smooth at any internal render scale and in a letterboxed window.
