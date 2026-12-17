@@ -90,8 +90,7 @@ if (rush_requested && christmas::visible && !replaying)
     {
       const int queued=std::max(0,SDL_GetAudioStreamQueued(audio)/4);
       // Follow the sound reaching the player, including the menu intro.
-      constexpr int loop=Score::step*128;
-      if(!party) game.light_time=float((s.music.cursor+loop-queued%loop)%loop)/Score::rate;
+      if(!party) game.light_time=s.music.audible(queued);
       const int n=std::clamp(2205-queued,0,2205);
       if(n>0)
       {
@@ -112,7 +111,7 @@ if (rush_requested && christmas::visible && !replaying)
         SDL_PutAudioStreamData(audio,samples.data(),int(samples.size()*sizeof(int16_t)));
       }
     }
-    else game.light_time=float(game.tick)/Rush::hz;
+    else game.light_time=float(game.tick+game.snow_offset)/Rush::hz;
     last_parsed=~0ull;
     if (!show(v,b,true,now)) break;
     const auto next=now+clock/120, end=SDL_GetPerformanceCounter();

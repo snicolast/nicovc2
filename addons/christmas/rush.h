@@ -88,6 +88,7 @@ struct Rush
   struct Impact { float x=0, y=0; int left=0; };
   std::array<Impact,2> impacts{};
   int pop_fx=-1;
+  int snow_offset=0;  // continue the flakes from the drive in
   float light_time=0;  // seconds into the audible street music
   int time=0, tick=0, phase=0, score=0, cleared=0, combo=0, next=0, cursor=0;
   int flash=0, last_x=0, last_y=0;

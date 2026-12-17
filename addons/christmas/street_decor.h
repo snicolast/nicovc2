@@ -8,6 +8,55 @@ namespace christmas {
 struct StreetDecor
 {
   static constexpr float depth=26.6f;
+  // Parked sedan in File 1, expressed in the camera at the Ready screen.
+  // The sedan faces down the street, with its axes along -X, Y, -Z.
+  static constexpr uint32_t sedan=0x838789;
+  static constexpr Point basis[]={{-0.1772873f,-0.0200019f,0.9839559f},
+                                  {0.f,0.9997935f,0.02032385f},
+                                  {-0.9841591f,0.00360316f,-0.1772507f}};
+  static constexpr Point origin={6.860092f,-2.144410f,28.10625f};
+  static Point local(Point p)
+  {
+    Point v{};
+    for(int i=0;i<3;++i)
+      for(int j=0;j<3;++j) v[i]+=basis[i][j]*(p[j]-origin[j]);
+    return v;
+  }
+
+  // prepare(), export_scene() and stage() share the game's frame lock.
+  // The join pass runs after unlock, so it uses a render-thread snapshot.
+  inline static float intro_time=-1.f;
+  using View=std::array<float,12>;
+  inline static View prior{},current{};
+  inline static thread_local float time=-1.f;
+  inline static thread_local View camera{};
+
+  // Use the camera itself. The parked car can be culled in 4:3.
+  // The shader needs the current three axes and eye in Ready space.
+  static void capture(const Camera &cam,bool first)
+  {
+    prior=current;
+    for(int i=0;i<4;++i)
+    {
+      Point p{};
+      if(i<3)
+      {
+        p[i]=1.f;
+        p=cam.unturn(p);
+      }
+      else p={cam.eye[0]-96.f,cam.eye[1]+10.f,cam.eye[2]+262.5f};
+      for(int j=0;j<3;++j)
+        current[i*3+j]=-p[0]*basis[0][j]+p[1]*basis[1][j]-p[2]*basis[2][j]+(i==3 ? origin[j] : 0.f);
+    }
+    if(first) prior=current;
+  }
+  static void stage(float part)
+  {
+    time=intro_time;
+    if(time<0.f) return;
+    for(size_t i=0;i<camera.size();++i) camera[i]=std::lerp(prior[i],current[i],part);
+  }
+
   static scene::GpuLookKey key() { return {0,0,0,0,401}; }
   using XY=std::array<float,2>;
   template<class Looks>
@@ -26,8 +75,8 @@ struct StreetDecor
       int j=0;
       for(auto p:{a,b,c,d})
       {
-        const Point pos={(p[0]-248)*(depth+z)/Rush::Actor::lens,
-                         (192-p[1])*(depth+z)/Rush::Actor::lens,z};
+        const Point pos=local({(p[0]-248)*(depth+z)/Rush::Actor::lens,
+                         (192-p[1])*(depth+z)/Rush::Actor::lens,depth+z});
         for(int k=0;k<3;++k)
         {
           f.corner[j][k]=pos[k];
@@ -57,7 +106,7 @@ struct StreetDecor
   }
 
   template<class Looks,class Picture>
-  static void draw(const Looks &looks,Picture &out,int window,int wide,size_t setup)
+  static void draw(const Looks &looks,Picture &out,int window,int wide,size_t setup,size_t anchor=size_t(-1))
   {
     out.frame[4*(Picture::FRAME_HEAD+setup*Picture::SETUP+material)+1]=118.f;
     const auto &mesh=looks.at(key());
@@ -79,10 +128,36 @@ struct StreetDecor
     g.light[2]=-1.f;
     g.light[3]=g.view_focus[0]=g.view_focus[1]=g.matrix[0][3]=g.matrix[1][3]=Rush::Actor::lens;
     g.depth_adjust=0x3f800000;
-    g.matrix[0][0]=g.matrix[1][1]=g.matrix[2][2]=g.matrix[3][3]=1.f;
+    g.matrix[3][3]=1.f;
+    for(int i=0;i<4;++i)
+      std::copy_n(i<3 ? basis[i].data() : origin.data(),3,g.matrix[i]);
     g.matrix[2][3]=128.f;
-    g.matrix[3][2]=depth;
+    if(anchor!=size_t(-1))
+    {
+      const auto &car=out.instances[anchor];
+      std::memcpy(g.matrix,car.matrix,sizeof g.matrix);
+      std::memcpy(g.was,car.was,sizeof g.was);
+      std::memcpy(g.to,car.to,sizeof g.to);
+      std::copy_n(car.view_focus_was,2,g.view_focus_was);
+      g.motion=car.motion;
+    }
     std::fill_n(g.side_z,4,1.f);
+  }
+
+  template<class Looks,class Picture>
+  static void arrival(const std::vector<uint32_t> &models,const Looks &looks,Picture &out,int window,int wide)
+  {
+    if(intro_time<0.f || !looks.count(key())) return;
+    for(size_t i=0;i<models.size();++i)
+    {
+      if(models[i]!=sedan || out.instances[i].window!=window) continue;
+      if(out.instances[i].matrix[3][2]<4.f) return; // behind the camera
+      constexpr size_t stride=4*Picture::SETUP, head=4*Picture::FRAME_HEAD;
+      const size_t setup=(out.frame.size()-head+stride-1)/stride;
+      out.frame.resize(head+(setup+1)*stride,0.f);
+      draw(looks,out,window,wide,setup,i);
+      return;
+    }
   }
 };
 } // namespace christmas

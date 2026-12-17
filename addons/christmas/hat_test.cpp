@@ -471,9 +471,36 @@ int main()
       for(const auto &v:face.corner)
       {
         for(int k=0;k<3;++k) CHECK(v[k]>=range.box[k] && v[k]<=range.box[k+3]);
-        CHECK(Decor::depth+v[2]>26.5f && Decor::depth+v[2]<26.69f);
+        float z=Decor::origin[2];
+        for(int k=0;k<3;++k) z+=v[k]*Decor::basis[k][2];
+        CHECK(z>26.5f && z<26.69f);
       }
     }
+  }
+
+  // The last camera pose must recover the original spans even when
+  // the parked car is culled. Midpoints follow the same camera turn.
+  {
+    using Decor=christmas::StreetDecor;
+    christmas::Camera cam(ram.data());
+    cam.eye={122.482f,-8.42726f,-274.241f};
+    cam.cy=0.1772873f; cam.sy=-0.9841591f;
+    cam.cp=0.9997935f; cam.sp=0.02032385f;
+    Decor::capture(cam,true);
+    Decor::intro_time=2.5f;
+    Decor::stage(0.f);
+    float view[32]{};
+    christmas::rush_view(christmas::Rush{},view);
+    CHECK(view[18]==2.5f && view[19]==-0.75f);
+    for(int i=0;i<12;++i) CHECK(std::abs(view[20+i]-(i==0 || i==4 || i==8))<0.0001f);
+    cam.eye[1]+=2.f;
+    Decor::capture(cam,false);
+    Decor::stage(0.5f);
+    CHECK(std::abs(Decor::camera[10]-cam.cp)<0.0001f);
+    Decor::intro_time=-1.f;
+    Decor::stage(0.f);
+    christmas::rush_view(christmas::Rush{},view);
+    CHECK(view[18]<0.f);
   }
 
   // No live slots are needed to build a full 3D lineup. A new dance can

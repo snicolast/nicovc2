@@ -15,6 +15,12 @@ struct Score
   static constexpr float seconds = float(duration)/rate;
   int cursor = 0;
 
+  float audible(int queued) const
+  {
+    constexpr int loop=step*128;
+    return float((cursor+loop-queued%loop)%loop)/rate;
+  }
+
   static float wave(float cycles)
   {
     return std::sin(6.283185307f*cycles);

@@ -33,7 +33,9 @@ function(vc2_christmas_build)
     endif()
     # In this VC2 revision m_steady_light is set for PC Edition only
     # (!fe.settings.running && !check.on in SdlFront::game_options).
-    set(call "if (m_scene_listed && m_steady_light && christmas::active(m_workram))
+    set(call "if (m_scene_listed && m_steady_light && christmas::session.mode==christmas::Session::Arcade)
+      christmas::StreetDecor::prepare(m_gpu_faces,m_gpu_looks);
+    if (m_scene_listed && m_steady_light && christmas::active(m_workram))
     {
         static thread_local christmas::Holiday holiday;
         static thread_local christmas::Snow snow;
@@ -59,7 +61,8 @@ function(vc2_christmas_build)
     xmas_replace(source "${marker}" "${marker}
     if (christmas::dance.active) christmas::dance.apply(i, in, g.matrix);")
     set(marker "out.gone_from = out.instances.size();")
-    xmas_replace(source "${marker}" "if (christmas::dance.active || christmas::rush.active())
+    xmas_replace(source "${marker}" "christmas::StreetDecor::arrival(models,m_gpu_looks,out,scene_window,wide);
+  if (christmas::dance.active || christmas::rush.active())
     christmas::Guests::draw(christmas::dance, m_scene, m_gpu_looks, out, scene_window, wide);
   ${marker}")
     string(REPLACE "${anchor}" "${call}\n\t${anchor}" source "${source}")
@@ -182,8 +185,19 @@ ${marker}")
     xmas_replace(window "e.key.key == SDLK_F7 && fe.show_debug && win.use_gpu"
         "e.key.key == SDLK_F7 && fe.show_debug && win.use_gpu && christmas::session.mode == christmas::Session::Normal")
     # Supersample the 3D scene in small windows. Honour explicit overrides.
+    set(marker "  vk.hud_on = p.hud_on;")
+    xmas_replace(window "${marker}" "  christmas::StreetDecor::stage(t);
+${marker}")
     set(marker "  p.wide = win.wide();")
-    xmas_replace(window "${marker}" "  if (christmas::rush.active() && !scale_3d) p.want=std::max(p.want,3);
+    xmas_replace(window "${marker}" "  christmas::StreetDecor::intro_time=-1.f;
+  if (christmas::session.arriving())
+  {
+    const int frame=christmas::session.intro_frames;
+    christmas::rush.snow_offset=frame;
+    christmas::StreetDecor::intro_time=audio ?
+        christmas::bonus.music.audible(SDL_GetAudioStreamQueued(audio)/4) : float(frame)/christmas::Rush::hz;
+  }
+  if ((christmas::rush.active() || christmas::session.arriving()) && !scale_3d) p.want=std::max(p.want,3);
 ${marker}")
     # Only the car arrival runs in real time. Stage selection and the
     # FILE card stay behind the loading backdrop even with Motion Smooth.
@@ -199,6 +213,8 @@ ${marker}")
   if (menu && season.mode == christmas::Session::Arcade)
   {
     season.intro(debug_jump::busy(), vc2::state(), mem_read(vc2::STAGE,4));
+    if (season.arriving())
+      christmas::StreetDecor::capture(christmas::Camera(bus_ram(Ram::Work).data()),season.intro_frames==3);
     if (debug_jump::busy())
     {
       // Only the automatic stage selection may fire during the transition.
@@ -278,7 +294,7 @@ ${audio_marker}")
       }
     }")
     set(front_generated "${CMAKE_CURRENT_BINARY_DIR}/christmas_front.cpp")
-    file(CONFIGURE OUTPUT "${front_generated}" CONTENT "#include \"rush_hud.h\"\n#include \"../audio/sound_host.h\"\n@window@" @ONLY)
+    file(CONFIGURE OUTPUT "${front_generated}" CONTENT "#include \"rush_hud.h\"\n#include \"street_decor.h\"\n#include \"../audio/sound_host.h\"\n@window@" @ONLY)
     # Extend only the holiday copy of the final compositing pass. Draw at
     # output resolution, under the HUD, with no full-window CPU upload.
     set(vk "src/video/vk_renderer.cpp")

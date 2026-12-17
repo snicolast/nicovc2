@@ -1,5 +1,5 @@
 #pragma once
-#include "rush.h"
+#include "street_decor.h"
 #include <cstring>
 
 namespace christmas {
@@ -12,6 +12,15 @@ inline void rush_view(const Rush &game,float (&look)[32])
   // shader. Keep the game's own HD atlas and filtering outside Rush.
   if(game.active()) look[6]=-1.f;
   look[18]=-1.f;
+  if(!game.active() && StreetDecor::time>=0.f)
+  {
+    // No rings or hit flash during the drive in. Reuse their 12 floats.
+    look[6]=-1.f;
+    look[18]=StreetDecor::time;
+    look[19]=-0.75f;
+    std::copy_n(StreetDecor::camera.begin(),12,look+20);
+    return;
+  }
   if(!game.active() || game.mode==Rush::Farewell) return;
   look[18]=game.light_time;
   // Negative hit values skip rings. The checkpoint uses the same eight

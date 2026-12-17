@@ -47,6 +47,37 @@ vec3 rushPicture(vec3 scene)
   bool party=u.rushHit<=-1.0;
   float beat=party ? -1.0-u.rushHit : u.rushTime*2.0;
   float aa=0.62*pixel;
+  if(u.rushHit==-0.75)
+  {
+    // Intersect the viewing ray with the street spans in the final
+    // camera's coordinates. No screen-space slide as the player turns.
+    vec4 a=uintBitsToFloat(uvec4(u.rings[0],u.rings[1]));
+    vec4 b=uintBitsToFloat(uvec4(u.rings[2],u.rings[3]));
+    vec4 d=vec4(uintBitsToFloat(u.rings[4]),u.shot);
+    vec2 lens=(board-vec2(248,192))*vec2(1,-1)/811.38;
+    vec3 ray=a.xyz*lens.x+vec3(a.w,b.xy)*lens.y+vec3(b.zw,d.x);
+    vec3 eye=d.yzw;
+    const float reach=28.0;
+    vec2 dist=(reach-sign(ray.xz)*eye.xz)/max(abs(ray.xz),vec2(0.00001));
+    float t=min(dist.x,dist.y);
+    vec3 hit=(eye+ray*t)*(811.38/reach);
+    aa*=t/reach;
+    if(dist.x<dist.y || ray.z<0.0)
+    {
+      // The other end of the street and the side facing the patrol car.
+      bool side=dist.x<dist.y;
+      vec2 p=vec2(248.0+(side ? -hit.z : -hit.x),192.0-hit.y);
+      // Adjacent spans meet at the same height on each corner.
+      const float width=2.0*811.38/6.0;
+      float span=clamp(floor((p.x-248.0+811.38)/width),0.0,5.0);
+      float left=248.0-811.38+width*span;
+      vec2 heights=side ? mix(vec2(26),vec2(-45),smoothstep(1.0,6.0,span+vec2(0,1))) : vec2(-45);
+      return garland(scene,p,vec2(left,left+width),heights,32,17,.93,beat,false,aa);
+    }
+    board=vec2(248,192)+hit.xy*vec2(1,-1);
+    if(board.x>708.0)
+      return garland(scene,board,vec2(708,248.0+811.38),vec2(26),44,19,1.12,beat,false,aa);
+  }
   if(board.y<136.0)
   {
     float phase=party ? beat*1.5 : beat;

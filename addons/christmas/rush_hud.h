@@ -175,7 +175,7 @@ inline void rush_hud(const Canvas &canvas,const Sleigh &s)
     farewell_card(c,g.phase,g.logo_shown);
     return;
   }
-  snowfall(c,g.tick);
+  snowfall(c,g.tick+g.snow_offset);
   if(g.mode==Rush::Ready)
   {
     c.panel(67,60,362,111,C::wine);

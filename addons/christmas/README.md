@@ -2,7 +2,7 @@
 
 ## Christmas Rush
 
-Choose **PLAY > CHRISTMAS RUSH** in the PC Edition main menu. The patrol car comes into view directly, skipping stage select and the File 1 card. The opening music continues through the instructions. The street stays fixed from the first playable frame. The parked car carries snow on the roof, hood and trunk. The lights strung across the street follow the music. Shoot or press Enter to start the clock. Esc or the gamepad's Back button opens the usual pause menu. Resume or choose **QUIT TO MAIN MENU**. **PLAY > VIRTUA COP 2** launches the standard game. Rush requires Vulkan and the new 3D renderer.
+Choose **PLAY > CHRISTMAS RUSH** in the PC Edition main menu. The patrol car comes into view directly, skipping stage select and the File 1 card. The opening music continues through the instructions. The street stays fixed from the first playable frame. The camera turns past the lights and the snow on the parked car’s roof, hood and trunk. The lights follow the music from the first shot of the street through the instructions and gameplay. Shoot or press Enter to start the clock. Esc or the gamepad's Back button opens the usual pause menu. Resume or choose **QUIT TO MAIN MENU**. **PLAY > VIRTUA COP 2** launches the standard game. Rush requires Vulkan and the new 3D renderer.
 
 Look for the decorated tree beside **CHRISTMAS RUSH**. Leaving via **EXIT**, **QUIT TO MAIN MENU**, **QUIT GAME** or standalone Escape shows a six-second holiday card with the existing menu logo and a yellow #25 GT following the sleigh. The card plays in full and ignores button presses, clicks and keys. Closing the window exits immediately.
 
