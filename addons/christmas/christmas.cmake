@@ -138,11 +138,6 @@ function(vc2_christmas_build)
         break;]=])
     xmas_replace(frontend "return list[i].id == PLAY ||" "return (list[i].id == PLAY && !christmas::session.play_menu) ||")
     xmas_replace(frontend "if (screen_ != Screen::Main) keys.push_back(" "if (screen_ != Screen::Main || christmas::session.play_menu) keys.push_back(")
-    xmas_replace(frontend "if (screen_ == Screen::Pause || screen_ == Screen::Debug) {"
-        [=[if (christmas::session.play_menu) {
-        text(TITLE, U(64), L"PLAY", tx, y0 - U(6), 2, {GOLD_TOP, GOLD_BOTTOM, EDGE, U(3), 1, U(4)});
-        y0 += U(84);
-    } else if (screen_ == Screen::Pause || screen_ == Screen::Debug) {]=])
     set(marker "                         : debug_row(it.id)  ?")
     xmas_replace(frontend "${marker}" "                         : it.id == PLAY && it.index == christmas::Session::rush_row
                                              ? Style{0xE3FFF5, 0x55ECA1, EDGE, U(2), 1, U(3)}
