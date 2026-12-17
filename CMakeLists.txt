@@ -434,3 +434,9 @@ if(VC2_TESTS)
     # without the ROM's data both stop at once: ctest shows them as skipped, not passed
     set_tests_properties(boot interpreters PROPERTIES SKIP_REGULAR_EXPRESSION "ROM data missing: skipped")
 endif()
+
+# Seasonal branch. Removing the add-on directory restores the regular build.
+option(VC2_CHRISTMAS "Include Christmas Rush in the PC menu" ON)
+if(VC2_CHRISTMAS)
+    include(addons/christmas/christmas.cmake OPTIONAL)
+endif()
