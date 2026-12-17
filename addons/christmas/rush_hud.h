@@ -221,7 +221,24 @@ inline void rush_hud(const Canvas &canvas,const Sleigh &s)
     }
     else
     {
-      c.label(248,279,"SHOOT TO RETRY",3,C::mint);
+      for(auto action:{Rush::Retry,Rush::Exit})
+      {
+        const bool retry=action==Rush::Retry, selected=action==g.choice;
+        const int x=Rush::button_x(action), y=Rush::button_y;
+        const int w=Rush::button_w, h=Rush::button_h;
+        const auto trim=retry ? C::mint : C::rose;
+        c.panel(x,y,w,h,retry ? C::dark : C::wine);
+        c.box(x+3,y+4,w-6,h-9,retry ? C::green : C::crimson);
+        c.box(x+3,y+4,w-6,2,trim);
+        if(selected)
+        {
+          for(int j=0;j<7;++j)
+            for(int side:{-1,1})
+              c.box(x+w/2+side*(w/2-13-j)-1,y+h/2-7+j,3,15-2*j,C::sun);
+        }
+        c.label(x+w/2,y+h/2-10,retry ? "RETRY" : "EXIT",3,selected ? C::sun : C::snow);
+      }
+      c.label(248,321,"SHOOT TO SELECT",1,C::ice);
       if(!g.records.saved) c.label(248,352,"SCORE NOT SAVED",2,C::rose);
     }
     return;

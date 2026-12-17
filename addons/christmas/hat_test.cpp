@@ -772,6 +772,45 @@ int main()
   for(int points:{400,200,600,500,100,300}) CHECK(table.insert(points,1));
   CHECK(!table.insert(199,2));
   for(int j=0;j<5;++j) CHECK(table.rows[j].score==600-100*j);
+  // The ranking accepts fresh on-screen shots on the two buttons only.
+  // Neither the shot that saved initials nor a held trigger can pick Exit.
+  {
+    Rush r;
+    christmas::Sleigh s;
+    r.mode=Rush::Ranking;
+    r.score=750;
+    auto shot=[&](int p,bool held,float x,float y,bool on=true) {
+      return r.press(s,p,held,on,x,y,83);
+    };
+    CHECK(Rush::button_at(164,287)==Rush::Retry && Rush::button_at(332,287)==Rush::Exit);
+    CHECK(Rush::button_at(248,287)==Rush::Outside && Rush::button_at(332,260)==Rush::Outside);
+    CHECK(Rush::button_at(332,313)==Rush::Outside);
+    shot(0,true,332,287);
+    r.phase=40;
+    shot(0,true,332,287);
+    shot(0,false,332,287);
+    shot(0,true,248,287);
+    shot(0,false,248,287);
+    shot(1,true,332,287,false);
+    shot(1,false,332,287);
+    CHECK(r.mode==Rush::Ranking && !r.sign_off && r.score==750);
+    r.choice=Rush::Exit;
+    CHECK(shot(0,true,164,287)==Gun::Silent);
+    CHECK(r.mode==Rush::Play && r.time==3600 && r.score==0 && !r.sign_off);
+    shot(0,true,164,287);
+    CHECK(r.ammo[0].left==Rush::capacity);
+    r.time=1;
+    r.step(s,83);
+    CHECK(r.mode==Rush::Ranking && r.choice==Rush::Retry);
+    r.phase=40;
+    CHECK(shot(1,true,332,287)==Gun::Silent);
+    CHECK(r.mode==Rush::Farewell && r.sign_off);
+    r.enter(s,83);
+    CHECK(r.mode==Rush::Farewell && r.sign_off);
+    r={}; r.mode=Rush::Ranking; r.phase=40; r.choice=Rush::Exit;
+    r.enter(s,83);
+    CHECK(r.mode==Rush::Farewell && r.sign_off);
+  }
   game.mode=Rush::Ranking;
   game.phase=40;
   game.enter(rs,0);

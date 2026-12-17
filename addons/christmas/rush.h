@@ -62,6 +62,17 @@ struct Rush
   enum Mode { Off, Ready, Play, Party, Initials, Ranking, Farewell };
   Mode mode=Off;
   bool sign_off=false, logo_shown=false;
+  enum Choice { Retry, Exit, Outside };
+  Choice choice=Retry;
+  static constexpr int button_y=261, button_w=146, button_h=52;
+  static constexpr int button_x(Choice c) { return c==Retry ? 91 : 259; }
+  static Choice button_at(float x,float y)
+  {
+    if(y>=button_y && y<button_y+button_h)
+      for(auto c:{Retry,Exit})
+        if(x>=button_x(c) && x<button_x(c)+button_w) return c;
+    return Outside;
+  }
   static constexpr int hz=60, extension=20, party_ticks=192;
   static constexpr int farewell_seconds=6, farewell_ticks=farewell_seconds*hz;
   static constexpr int escape_seconds=2, notice_ticks=42;
@@ -258,8 +269,13 @@ struct Rush
   }
   void enter(Sleigh &s,int wide)
   {
-    if(mode==Ready || (mode==Ranking && phase>25)) start(s,wide);
-    else if(mode==Initials) { records.save(); mode=Ranking; phase=0; }
+    if(mode==Ready) start(s,wide);
+    else if(mode==Initials) { records.save(); mode=Ranking; phase=0; choice=Retry; }
+    else if(mode==Ranking && phase>25)
+    {
+      if(choice==Retry) start(s,wide);
+      else if(choice==Exit) { sign_off=true; mode=Farewell; }
+    }
   }
   void letter(char ch)
   {
@@ -306,6 +322,16 @@ struct Rush
       {
         for(int i=0;i<3;++i) if(std::abs(x-(153+45*i))<=21) cycle(i,y<294?1:-1);
         if(x>=265 && x<345) enter(s,wide);
+      }
+      return RushGun::Silent;
+    }
+    if(mode==Ranking)
+    {
+      const auto hit_button=button_at(x,y);
+      if(hit_button!=Outside && phase>25)
+      {
+        choice=hit_button;
+        enter(s,wide);
       }
       return RushGun::Silent;
     }
@@ -428,6 +454,7 @@ struct Rush
       time=0;
       mode=records.insert(score,cleared)?Initials:Ranking;
       phase=cursor=0;
+      choice=Retry;
       s.sounds.stop();
       return;
     }

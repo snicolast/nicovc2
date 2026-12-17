@@ -45,6 +45,7 @@ if (rush_requested && christmas::visible && !replaying)
     const uint64_t now=SDL_GetPerformanceCounter();
     elapsed+=(now-last)*Rush::hz;
     last=now;
+    const bool was_ranking=game.mode==Rush::Ranking;
     events();
     if(fe.over_game() && !quit)
     {
@@ -55,14 +56,22 @@ if (rush_requested && christmas::visible && !replaying)
       continue;
     }
     if(quit || restart || fe.active()) break;
-    inputs(b);
+    if(game.mode!=Rush::Farewell) inputs(b);
     for(int p:{0,1})
     {
+      // A selection by keyboard or either gun consumes the whole frame.
+      if(was_ranking && game.mode!=Rush::Ranking) break;
       const auto mask=p ? Model2Board::TRIGGER2 : Model2Board::TRIGGER1;
       const auto shot=game.press(s,p,(b.in1&mask)==0,!b.offscreen[p],guns.sight[p].x*495.f,
                  guns.sight[p].y*383.f,win.wide());
       if(effects) gun.fire(shot,effects->generated);
     }
+    if(game.mode==Rush::Farewell)
+    {
+      restart=menu;
+      break;
+    }
+    if(was_ranking && game.mode==Rush::Play) guns.hold_fire=true;
     while(elapsed>=clock)
     {
       game.step(s,win.wide());

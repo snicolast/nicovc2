@@ -21,7 +21,12 @@ while(game.sign_off)
   if(!game.sign_off) break;
   int w=0,h=0;
   win.output_size(w,h);
-  if(w<=0 || h<=0 || (SDL_GetWindowFlags(win.window)&SDL_WINDOW_MINIMIZED)) break;
+  if(w<=0 || h<=0 || (SDL_GetWindowFlags(win.window)&SDL_WINDOW_MINIMIZED))
+  {
+    SDL_Delay(16);
+    next_frame=SDL_GetPerformanceCounter();
+    continue;
+  }
   if(w!=old_w || h!=old_h)
   {
     old_w=w; old_h=h;

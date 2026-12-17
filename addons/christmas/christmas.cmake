@@ -254,9 +254,9 @@ ${audio_marker}")
     if (christmas::rush.mode==christmas::Rush::Farewell)
     {
       if (e.type==SDL_EVENT_QUIT) { restart=false; christmas::rush.sign_off=false; }
-      if ((e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type==SDL_EVENT_MOUSE_BUTTON_DOWN ||
-          e.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN)
-      { christmas::rush.sign_off=false; continue; }
+      // Keep window and device events alive, but never skip the card.
+      if (e.type==SDL_EVENT_KEY_DOWN || e.type==SDL_EVENT_MOUSE_BUTTON_DOWN ||
+          e.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type==SDL_EVENT_JOYSTICK_BUTTON_DOWN) continue;
     }
     if (christmas::rush.active() && !fe.active() && e.type==SDL_EVENT_KEY_DOWN && !e.key.repeat)
     {
@@ -264,6 +264,11 @@ ${audio_marker}")
       const auto key=e.key.key;
       if (!menu && key==SDLK_ESCAPE) game.sign_off=true;
       if (key==SDLK_RETURN || key==SDLK_KP_ENTER) game.enter(christmas::bonus,win.wide());
+      else if (game.mode==christmas::Rush::Ranking)
+      {
+        if (key==SDLK_LEFT) game.choice=christmas::Rush::Retry;
+        if (key==SDLK_RIGHT) game.choice=christmas::Rush::Exit;
+      }
       else if (game.mode==christmas::Rush::Initials)
       {
         if (key>=SDLK_A && key<=SDLK_Z) game.letter(char('A'+key-SDLK_A));
