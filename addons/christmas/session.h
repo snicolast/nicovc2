@@ -10,14 +10,17 @@ struct Session
 {
   enum Mode { Normal, FileOne, Arcade };
   Mode mode=Normal;
-  bool supported=false, disabled=false;
+  bool supported=false, disabled=false, play_menu=false;
   int intro_frames=0;
   // File 1 enters state 6 before the first complete 3D picture. Keep the
   // loading backdrop over the flash and first two lists, then show the car.
   bool arriving() const { return intro_frames>=3; }
   void intro(bool loading, unsigned state, unsigned stage)
   {
-    if(mode==Arcade && loading && state==6 && stage==0) ++intro_frames;
+    // State 7 and the first state 8 list bridge the car and Ready. Keep
+    // feeding the same music stream until the jump hands over to Rush.
+    if(mode==Arcade && loading && stage==0 &&
+       (state==6 || (arriving() && (state==7 || state==8)))) ++intro_frames;
     else intro_frames=0;
   }
   static constexpr int rush_row=1; // second PLAY variant in Frontend::Item::index
@@ -25,6 +28,7 @@ struct Session
   void configure(bool menu, const char *holiday, const char *standalone)
   {
     disabled=holiday && !std::strcmp(holiday,"0");
+    play_menu=false;
     intro_frames=0;
     mode=Normal;
     if(menu || disabled) return;
@@ -33,6 +37,7 @@ struct Session
   }
   void select(int row)
   {
+    play_menu=false;
     intro_frames=0;
     mode=!disabled && supported && row==rush_row ? Arcade : Normal;
   }

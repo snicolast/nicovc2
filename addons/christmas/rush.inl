@@ -18,7 +18,8 @@ if (rush_requested && christmas::visible && !replaying)
   interp_on=false;
   if(menu) menu_draw(); // remove LOADING before the first held frame
   gun_outputs::live().quiet();
-  if(audio) SDL_ClearAudioStream(audio);
+  // The menu intro already queued the opening bars. Let them finish.
+  if(audio && !menu) SDL_ClearAudioStream(audio);
   samples.clear();
   game.mode=Rush::Ready;
   const char *base=SDL_GetBasePath();

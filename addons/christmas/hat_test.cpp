@@ -40,10 +40,15 @@ int main()
   }
   session.intro(true,6,0);
   CHECK(session.arriving());
+  session.intro(true,7,0);
+  CHECK(session.arriving());
+  session.intro(true,8,0);
+  CHECK(session.arriving());
   session.intro(false,8,0);
   CHECK(!session.arriving());
+  session.play_menu=true;
   session.select(0);
-  CHECK(!christmas::active(work.data()));
+  CHECK(!session.play_menu && !christmas::active(work.data()));
   session.configure(true,"0",nullptr);
   session.select(Session::rush_row);
   CHECK(session.disabled && !christmas::active(work.data()));

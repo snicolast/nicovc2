@@ -100,16 +100,46 @@ function(vc2_christmas_build)
     endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/${ui}")
     file(READ "${CMAKE_SOURCE_DIR}/${ui}" frontend)
-    set(marker "        if (show_debug) list.insert(list.begin() + 1,")
-    xmas_replace(frontend "${marker}" "        const auto &season = christmas::session;
-        if (!season.disabled)
-            list.insert(list.begin() + 1, {PLAY, L\"CHRISTMAS RUSH\", L\"\",
-                season.supported ? L\"60 seconds. Shoot Santa for gifts and extra time!\"
-                                 : L\"Requires Vulkan and the new 3D renderer\",
-                season.supported, christmas::Session::rush_row});
-        if (show_debug) list.insert(list.begin() + (season.disabled ? 1 : 2),")
-    xmas_replace(frontend "case PLAY: push(Action::Play);" "case PLAY: christmas::session.select(it.index); push(Action::Play);")
-    xmas_replace(frontend "return list[i].id == PLAY ||" "return (list[i].id == PLAY && !list[i].index) ||")
+    # PLAY opens a second list in the same side menu. Both modes share
+    # the normal credit action and leave DEBUG and the pause menu alone.
+    xmas_replace(frontend [=[        if (show_debug) list.insert(list.begin() + 1,]=]
+        [=[        const auto &season = christmas::session;
+        if (season.play_menu)
+            return {{PLAY, L"VIRTUA COP 2", L"", list.front().hint},
+                    {PLAY, L"CHRISTMAS RUSH", L"",
+                     season.supported ? L"60 seconds. Shoot Santa for gifts and extra time!"
+                                      : L"Requires Vulkan and the new 3D renderer",
+                     season.supported, christmas::Session::rush_row},
+                    {BACK, L"BACK", L"", L"Return to the main menu"}};
+        if (!season.disabled) list.front().hint = L"Choose a game mode";
+        if (show_debug) list.insert(list.begin() + 1,]=])
+    xmas_replace(frontend "case PLAY: push(Action::Play); break;" [=[case PLAY:
+        if (!christmas::session.disabled && !christmas::session.play_menu) {
+            open(Screen::Main);
+            christmas::session.play_menu = true;
+            slide_from_ = now_seconds();
+            slide_intro_ = false;
+            break;
+        }
+        christmas::session.select(it.index);
+        push(Action::Play);
+        break;]=])
+    xmas_replace(frontend "case Screen::Main: selected_ = index_of(QUIT); dirty_ = true; break;"
+        [=[case Screen::Main:
+        if (christmas::session.play_menu) {
+            christmas::session.play_menu = false;
+            open(Screen::Main);
+            slide_from_ = now_seconds();
+            slide_intro_ = false;
+        } else { selected_ = index_of(QUIT); dirty_ = true; }
+        break;]=])
+    xmas_replace(frontend "return list[i].id == PLAY ||" "return (list[i].id == PLAY && !christmas::session.play_menu) ||")
+    xmas_replace(frontend "if (screen_ != Screen::Main) keys.push_back(" "if (screen_ != Screen::Main || christmas::session.play_menu) keys.push_back(")
+    xmas_replace(frontend "if (screen_ == Screen::Pause || screen_ == Screen::Debug) {"
+        [=[if (christmas::session.play_menu) {
+        text(TITLE, U(64), L"PLAY", tx, y0 - U(6), 2, {GOLD_TOP, GOLD_BOTTOM, EDGE, U(3), 1, U(4)});
+        y0 += U(84);
+    } else if (screen_ == Screen::Pause || screen_ == Screen::Debug) {]=])
     set(marker "                         : debug_row(it.id)  ?")
     xmas_replace(frontend "${marker}" "                         : it.id == PLAY && it.index == christmas::Session::rush_row
                                              ? Style{0xE3FFF5, 0x55ECA1, EDGE, U(2), 1, U(3)}
