@@ -11,6 +11,14 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[28] 2026-12-18
+- Christmas Rush! A little something for the holidays.
+- Available under PLAY > CHRISTMAS RUSH.
+- 60 seconds, endless bad guys, combos and an arcade-style high score table.
+- Shoot Santa, collect his presents and earn extra time.
+- Play solo or with a friend in local co-op.
+- Merry Christmas, everybody!
+
 [27] 2026-12-13
 - Fixed: with Second mouse on, the mouse could only reload
 
