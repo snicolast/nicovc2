@@ -60,9 +60,11 @@ struct VideoHost
   void sky_between(float t, float shift[2], float &zoom) const;
   /* The shot flash: at each shot the game fills its front planes with one opaque colour for a
    * frame (white). `flash` says this frame is one; with `no_flash` the last front planes
-   * without it are shown instead */
+   * without it are shown instead, and the last back planes too (compose()) */
   bool flash = false, no_flash = false;
-  std::vector<uint32_t> last_front;
+  std::vector<uint32_t> last_front, last_back;
+  bool last_back_wide = false;
+  float last_back_squeeze = 0.f;
   /* HD HUD (hud_pack.h). With a pack, compose(false) also gives front_ref: for each pixel of the
    * front planes Sys24Tiles::ref (front's layout), and the shot flash leaves it empty. With a
    * dumper, every frame's front planes (not a flash) and the textures of the HUD's polygons go to

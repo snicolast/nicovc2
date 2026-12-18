@@ -33,7 +33,7 @@ void VideoHost::reset(Model2Board &b)
   frame.assign(Model2Video::WIDTH * Model2Video::HEIGHT, 0);
   front.assign(frame.size(), 0);
   back.assign(size_t(wide_hud::WIDTH) * Model2Video::HEIGHT, 0);
-  last_front.clear(); flash = false;
+  last_front.clear(); last_back.clear(); flash = false;
   sky = SkyFollow{};
   video = std::make_unique<Model2Video>(texrom.data(), texrom.size(), polyrom.data(), polyrom.size());
   if (const char *sun = getenv("VC2_SUN"))      /* SUN prototype: azimuth,elevation[,gain,ambient,fill,shade], or 1 */
@@ -239,6 +239,19 @@ void VideoHost::compose(bool cpu_3d)
       }
     }
   }
+  /* The shot flash, told from the front planes (all one colour). With `no_flash` the back planes
+   * of the frame before it are kept too: the game may fill one of its planes with the flash and
+   * so lose what that plane held behind the 3D (the stage select's title and FILE pictures, a
+   * blink at each shot that missed them) */
+  if (layers & 4)
+  {
+    front_planes.wait();
+    flash = (front[0] >> 24) != 0 && std::all_of(front.begin(), front.end(), [c = front[0]](uint32_t p) { return p == c; });
+    std::vector<uint32_t> &planes = cpu_3d ? frame : back;   /* (the CPU's frame holds only the back planes yet) */
+    if (!no_flash) last_back.clear();
+    else if (!flash) { last_back = planes; last_back_wide = back_wide; last_back_squeeze = back_squeeze; }
+    else if (last_back.size() == planes.size()) { planes = last_back; back_wide = last_back_wide; back_squeeze = last_back_squeeze; }
+  }
   if (layers & 2)
   {
     polygons.wait();
@@ -252,8 +265,6 @@ void VideoHost::compose(bool cpu_3d)
   }
   if (layers & 4)
   {
-    front_planes.wait();
-    flash = (front[0] >> 24) != 0 && std::all_of(front.begin(), front.end(), [c = front[0]](uint32_t p) { return p == c; });
     if (hud_dump && !flash) hud_dump->tiles(tiles.tile_ram, tiles.char_ram, tiles.tile_mask, pens, cells.data());
     if (!flash) { last_front = front; last_front_ref = front_ref; }
     else if (no_flash && last_front.size() == front.size()) { front = last_front; front_ref = last_front_ref; flash = false; }
