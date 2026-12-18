@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[29] 2026-12-19
+- No more blink when shooting outside the FILEs on the stage select
+
 [28] 2026-12-18
 - Christmas Rush! A little something for the holidays.
 - Available under PLAY > CHRISTMAS RUSH.
