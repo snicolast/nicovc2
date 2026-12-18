@@ -55,6 +55,25 @@ struct GameHost : Host
   long replay_next(Machine &m, long i, long n) override { front.replay_marked = m.replay_marked; return front.replay_next(m.video, bus_board(), i, n); }
 };
 
+#ifdef _WIN32
+/* Saves and settings already go next to the program (SDL_GetBasePath), but the
+ * screenshots (out\snap), the logs and the dumps go to the current folder. A
+ * shortcut or a frontend can start the game from another one (its "Start in"):
+ * unless the current folder is a game folder (a developer's run from the source
+ * tree, the tests), the game goes to the folder of the program. */
+static void enter_game_folder()
+{
+  if (GetFileAttributesW(L"res\\menu") != INVALID_FILE_ATTRIBUTES) return;
+  wchar_t exe[MAX_PATH];
+  const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH) return;
+  std::wstring dir(exe, n);
+  dir.resize(dir.find_last_of(L"\\/") + 1);
+  if (GetFileAttributesW((dir + L"res\\menu").c_str()) == INVALID_FILE_ATTRIBUTES) return;
+  if (SetCurrentDirectoryW(dir.c_str())) printf("[files] started from another folder: using the game's own\n");
+}
+#endif
+
 static Machine g_machine;
 static GameHost g_host;
 
@@ -65,6 +84,7 @@ int main(int argc, char **argv)
    * any, unless the output already goes to a file or a pipe */
   if (!GetStdHandle(STD_OUTPUT_HANDLE) && AttachConsole(ATTACH_PARENT_PROCESS))
   { freopen("CONOUT$", "w", stdout); freopen("CONOUT$", "w", stderr); }
+  enter_game_folder();
 #endif
   Machine &m = g_machine;
   SdlFront &front = g_host.front;
