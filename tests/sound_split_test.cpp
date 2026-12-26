@@ -1,7 +1,8 @@
 /* SoundHost::route (src/audio/sound_host.h), MUSIC and EFFECTS apart: each three-byte command
  * a0 XX YY goes to the music board (XX 0x10, a tune), to the effects board (0x11 to 0x14,
  * effects and voices) or to both (anything else), byte by byte and as far apart as it came,
- * once its kind is known. A byte outside a command waits behind those still due. */
+ * once its kind is known. A byte outside a command waits behind those still due.
+ * SoundHost::when: what comes before the sound program has started waits for it (issue #105). */
 #include <cstdio>
 #include <memory>
 #include "sound_host.h"
@@ -49,6 +50,17 @@ int main()
         "a byte outside a command goes to both, after the ones still due");
   h.route(0xa0, 200); h.route(0x12, 200); h.route(0x30, 200);
   check(h.pending.size() == 7 && h.pending[4].to == 2 && h.pending[4].at == 200, "the next command keeps its own time and board");
+
+  auto early = std::make_unique<SoundHost>();
+  SoundHost &e = *early;
+  const uint64_t READY = SoundHost::READY, BYTE = SoundHost::BYTE_TIME;
+  check(e.when(46771) == READY && e.when(46785) == READY + BYTE && e.when(88944) == READY + 2 * BYTE,
+        "bytes from before the sound program's start wait for it, in order and a byte's time apart");
+  check(e.when(READY + 1) == READY + 3 * BYTE, "a byte that comes while those are going waits behind them");
+  check(e.when(READY + 1000) == READY + 1000 && e.when(READY + 1013) == READY + 1013, "later bytes go as they come");
+  e.split = true;
+  e.route(0x00, READY);
+  check(e.pending.size() == 1 && e.pending[0].at == READY && e.pending[0].to == 3, "a held byte outside a command is not given early");
 
   if (failures) return 1;
   printf("sound split: all checks passed\n");

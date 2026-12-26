@@ -15,11 +15,12 @@ bool SoundHost::start(const std::string &datadir, Model2Board &b, const char *wa
   sound.reset();
   b.wiring.on_sound_byte = [](Model2Board &board, uint8_t byte, void *self) {
     SoundHost *h = static_cast<SoundHost *>(self);
-    const uint64_t t = samples_at(board.time());
+    const uint64_t now = samples_at(board.time()), t = h->when(now);
     if (h->log_bytes) printf("sound byte %02x at sample %llu (frame %llu)\n", byte, (unsigned long long)t, (unsigned long long)board.frames);
-    if (!h->split) { h->sound.run_to(t); h->sound.midi(byte); return; }
-    h->advance(t);
-    h->route(byte, t);
+    h->advance(now);
+    if (h->split) { h->route(byte, t); return; }
+    if (h->pending.empty() && t <= now) h->sound.midi(byte);
+    else h->pending.push_back({h->pending.empty() ? t : std::max(t, h->pending.back().at + 1), 1, byte});
   };
   b.wiring.on_sound_ctx = this;
   if (wav_path)
@@ -39,6 +40,7 @@ void SoundHost::reset()
   sound.reset();
   packet_len = 0;
   pending.clear();
+  held_until = 0;
 }
 
 void SoundHost::advance(uint64_t t)
@@ -47,20 +49,20 @@ void SoundHost::advance(uint64_t t)
   for (; done < pending.size() && pending[done].at <= t; done++)
   {
     const Pending &p = pending[done];
-    sound.run_to(p.at); fx.run_to(p.at);
+    sound.run_to(p.at); if (split) fx.run_to(p.at);
     if (p.to & 1) sound.midi(p.byte);
     if (p.to & 2) fx.midi(p.byte);
   }
   pending.erase(pending.begin(), pending.begin() + done);
-  sound.run_to(t); fx.run_to(t);
+  sound.run_to(t); if (split) fx.run_to(t);
 }
 
 void SoundHost::route(uint8_t byte, uint64_t t)
 {
   if (packet_len == 0 && byte != 0xa0)
   {
-    if (pending.empty()) { sound.midi(byte); fx.midi(byte); }
-    else pending.push_back({std::max(t, pending.back().at + 1), 3, byte});   /* after the ones still due */
+    if (pending.empty() && t <= sound.generated) { sound.midi(byte); fx.midi(byte); }
+    else pending.push_back({pending.empty() ? t : std::max(t, pending.back().at + 1), 3, byte});   /* after the ones still due */
     return;
   }
   packet_at[packet_len] = t;
@@ -79,8 +81,7 @@ void SoundHost::catch_up(Model2Board &b)
 {
   if (!on) return;
   const size_t before = sound.out.size();
-  if (split) advance(samples_at(b.time()));
-  else sound.run_to(samples_at(b.time()));
+  advance(samples_at(b.time()));
   if (split)
   {
     const size_t base = sound.out.size() - std::min(fx.out.size(), sound.out.size());   /* both ran to the same time */
