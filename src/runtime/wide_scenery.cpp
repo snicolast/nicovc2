@@ -1,4 +1,4 @@
-/* Scenery for the sides of a wide picture (tools/recomp.py HOOKS, i960_rt.h).
+/* Scenery for the sides of a wide picture (tools/model2_game.py BEFORE, game_hooks.h).
  *
  * Virtua Cop 2 does not test what the camera sees for most of its scenery: the stage data says
  * it. Each stage and route (0x502010, 0x5060ec) is cut in stretches of the camera's ride
@@ -52,16 +52,19 @@
  * are shown before the game makes them (PROPS TO COME, below). */
 #include "i960_rt.h"
 #include "../common/screen.h"
-#include "../world/world.h"
-#include "../world/view.h"
-#include "../world/m2_model.h"
+#include "mesh.h"
+#include "scenery.h"
+#include "view.h"
+#include "world.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
+bool rt_gun_wide = false;
 float rt_wide_side = 0.f;
 bool rt_world_map = false;
 bool rt_world_known = false;
@@ -232,7 +235,7 @@ void find_prop_entries(uint32_t stage, uint32_t route, uint32_t stretch, const s
   }
 }
 
-/* ---- WORLD MAP (src/world/world.h) ---------------------------------------------------------
+/* ---- WORLD MAP (NicoEngine's model2/world/world.h) -----------------------------------------
  * The stretches' lists of the stage and route put together into one world: the extra scenery
  * is then what of it the camera can see that the game's own list has not, one of each set of
  * alternatives (another dressing of a place, a copy nudged a little), within rt_world_reach
@@ -248,8 +251,8 @@ struct Ride
 {
   uint32_t stage = ~0u, route = ~0u;
   world::World map;
-  std::vector<Entry> entry;   /* each instance's */
-  std::vector<uint8_t> prop;  /* each instance's: the game made a prop of it (rt_world_props) */
+  std::vector<Entry> entry;   /* each piece's */
+  std::vector<uint8_t> prop;  /* each piece's: the game made a prop of it (rt_world_props) */
   /* PROPS TO COME (below): each still thing's part, the stretches the game has it in (thing_in,
    * `stretches` for each), and whether the world shows it now (rt_props_to_come_shown) */
   std::vector<world::Prop> to_come;
@@ -285,6 +288,16 @@ void turned(uint32_t x, uint32_t y, uint32_t z, float r[3][3])
     }
 }
 
+/* The box of a model of the polygon ROM (made once: a stage's lists name a few hundred models
+ * thousands of times) */
+const world::Box &model_box(uint32_t oba)
+{
+  static std::unordered_map<uint32_t, world::Box> boxes;
+  const auto found = boxes.try_emplace(oba & 0x7fffff);
+  if (found.second) found.first->second = world::box_of(model2::read_mesh(rt_polygon_rom, rt_polygon_words, oba & 0x7fffff));
+  return found.first->second;
+}
+
 world::Placement placement(const Entry &e, world::Box &box)
 {
   world::Placement p;
@@ -295,7 +308,7 @@ world::Placement placement(const Entry &e, world::Box &box)
   if (e.w[0] > LAST_MODEL || !rt_polygon_rom) return p;
   const uint32_t oba = rd32(MODELS_ROM + 16 * e.w[0] + 12);   /* (the ROM's: the RAM's copy is not there yet at a stage's start) */
   if (!(oba & 0x00800000)) return p;                                   /* (polygon RAM: none in the lists) */
-  box = world::model2_box(rt_polygon_rom, rt_polygon_words, oba & 0x7fffff);
+  box = model_box(oba);
   turned(e.w[1], e.w[1] >> 16, e.w[2], p.pose.r);
   p.pose.t = {float(as_f(e.w[3])), float(as_f(e.w[4])), float(as_f(e.w[5]))};
   return p;
@@ -412,7 +425,7 @@ std::vector<world::Prop> prop_parts(uint32_t entry)
     if (part.place.model > LAST_MODEL) return {};
     const uint32_t oba = rd32(MODELS_ROM + 16 * part.place.model + 12);
     if (!(oba & 0x00800000)) return {};
-    const world::Box box = world::model2_box(rt_polygon_rom, rt_polygon_words, oba & 0x7fffff);
+    const world::Box &box = model_box(oba);
     if (box.empty()) continue;   /* (a part with nothing to draw) */
     part.box = world::placed(box, part.place.pose);
     part.place.tag = 1469598103934665603ull;
@@ -501,10 +514,10 @@ void build_ride(uint32_t stage, uint32_t route)
     if (!has_next(stage, route, k)) break;
   }
   ride.map = b.build();
-  for (const world::Instance &in : ride.map.instances)
+  for (const world::Piece &piece : ride.map.pieces)
     for (const auto &t : tagged)
-      if (t.first == in.place.tag) { ride.entry.push_back(t.second); break; }
-  ride.prop.assign(ride.map.instances.size(), 0);
+      if (t.first == piece.place.tag) { ride.entry.push_back(t.second); break; }
+  ride.prop.assign(ride.map.pieces.size(), 0);
   std::vector<Entry> scenery;
   for (const auto &t : tagged) scenery.push_back(t.second);
   build_props(stage, route, scenery);
@@ -534,7 +547,7 @@ std::vector<Entry> world_extras(uint32_t stage, uint32_t route, uint32_t stretch
 
 }  // namespace
 
-/* WORLD MAP: see i960_rt.h */
+/* WORLD MAP: see game_hooks.h */
 const std::vector<uint8_t> *rt_world_props() { return &ride.prop; }
 const std::vector<world::Prop> *rt_props_to_come() { return &ride.to_come; }
 const std::vector<uint8_t> *rt_props_to_come_shown() { return &ride.to_come_shown; }
@@ -613,7 +626,7 @@ void rt_wide_scenery(Ctx &c)
   {
     if (stage != ride.stage || route != ride.route) build_ride(stage, route);
     for (size_t i = 0; i < ride.entry.size(); i++)
-      if (ride.map.instances[i].distance(int(stretch)) <= rt_world_side_reach()) extra.push_back(ride.entry[i]);
+      if (ride.map.pieces[i].distance(int(stretch)) <= rt_world_side_reach()) extra.push_back(ride.entry[i]);
     find_prop_entries(stage, route, stretch, extra);
     for (size_t i = 0; i < ride.entry.size() && i < ride.prop.size(); i++) ride.prop[i] = prop_entries.count(entry_id(ride.entry[i])) != 0;
     show_props(stretch);

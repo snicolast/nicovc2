@@ -4,6 +4,10 @@ The board runs three programs, and all three run here as translated code: the i9
 the one it uploads to the geometry coprocessor, and the sound board's 68000 program. Back to
 [the architecture](ARCHITECTURE.md).
 
+The tools and the runtime are NicoEngine's ([its page](https://github.com/snicolast/NicoEngine/blob/main/docs/MODEL2_TOOLS.md)): the scripts in `tools/`
+run them for this game, with what `tools/model2_game.py` says of its ROMs and its program. The
+`model2/` files below are the engine's.
+
 ## What we already know about the program
 
 - Reset (i960KB initial memory image at address 0): SAT = `0x00000000`, PRCB = `0x000000C0`,
@@ -49,15 +53,15 @@ so only what changed is compiled again). Entries that only come from data pointe
 the functions they fall inside: they get their own copy of the code from that point.
 
 Registers, AC, the four FP registers and the local register cache live in `Ctx`
-(`src/runtime/i960_rt.h`); calls and returns reproduce MAME's `do_call`/`do_ret` including the
+(`model2/board/i960_rt.h`); calls and returns reproduce MAME's `do_call`/`do_ret` including the
 4-entry register cache, so the stack memory matches the reference byte for byte. Every generated
 function leaves in `c.ip` where execution continues and every call site checks it. Back branches
 call `POLL`, where the runtime handles events (interrupts, stopping).
 
 Multi-word loads and stores (`ldq`, `stq`...) only advance the address inside burst regions
-(`src/runtime/model2_burst.h`, from MAME's address map), which matters for the geometry FIFO.
+(`model2/board/model2_burst.h`, from MAME's address map), which matters for the geometry FIFO.
 
-`HOOKS` in `recomp.py` put host code before an instruction: the wide-screen guns use them (see
+`BEFORE` in `tools/model2_game.py` puts host code (`src/runtime/game_hooks.h`) before an instruction: the wide-screen guns use them (see
 [wide screen](video.md#wide-screen)), and STEADY TURNS (`src/runtime/steady_turns.cpp`), which
 fixes a slip of the game's own: where a vehicle's route changes stretch (the van at the far end
 of the street of stage 1, area 2), 0x44b9c gives it a heading a quarter of a turn off for one
@@ -68,7 +72,7 @@ a heading that jumps more than 22.5 degrees in a frame keeps the one before for 
 memory, so the tests that compare the program with the interpreter run without it
 (`vcop2_headless --steady-turns` turns it on).
 
-## Geometry coprocessor (`src/runtime/model2_tgp`, `src/runtime/mb86233`)
+## Geometry coprocessor (`model2/board/model2_tgp`, `model2/board/mb86233`)
 
 MAME's MB86233 interpreter (BSD-3) with Model 2's wiring: program upload through the FIFO port
 while `copro_ctl1` bit 31 is set, input and output FIFOs, the memory bank into buffer RAM, and the
@@ -91,7 +95,7 @@ with `TGP_INTERPRETER=1` `vcop2_headless` interprets too, which gives the same c
 scripted games (identical machine state and sound after 3,000 million instructions on each
 of the three stages, never handing back to the interpreter).
 
-## The 68000 program (`tools/recomp_m68k.py`, `src/audio/m68k_native.h`)
+## The 68000 program (`tools/recomp_m68k.py`, `model2/sound/m68k_native.h`)
 
 The sound program is small (about 3,700 instructions in 14 KB of the ROM) and it is translated
 to one C function, `m68kgen_execute()`, a drop-in replacement for Musashi's `m68k_execute()`.
@@ -100,9 +104,9 @@ and each translated instruction is the body of Musashi's handler for that opcode
 the generated `m68kops.c` and compiled inline with the opcode word as a constant. What goes
 away is the fetch, the decoding and the dispatch; register numbers and addressing modes are
 fixed at compile time, RAM and ROM are read directly, and branches to known places are gotos.
-Two small helpers built with Musashi give the translator what it needs: `tools/m68k_dasm.c`
-(instruction lengths, from Musashi's disassembler) and `tools/m68k_ops.c` (handler and cycle
-count of every opcode, from Musashi's own tables).
+Two small helpers built with Musashi give the translator what it needs, both in the engine's
+`tools/model2/`: `m68k_dasm.c` (instruction lengths, from Musashi's disassembler) and `m68k_ops.c`
+(handler and cycle count of every opcode, from Musashi's own tables).
 
 - Code is found from the reset and exception vectors, following branches. The program's jump
   tables are rows of `jmp (d16,PC)` reached through `lea (d8,PC,Dn),An` / `jmp (An)`; the rows

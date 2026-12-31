@@ -6,7 +6,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "../runtime/model2_board.h"
+#include "model2_board.h"
 #include "model2_video.h"
 #include "snapshot.h"
 #include "hud_pack.h"

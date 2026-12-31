@@ -13,25 +13,39 @@ its own:
 - [Sound](sound.md): the sound board, and music and effects apart.
 - [Window, controls and menu](window.md): the playable program, inputs, saved memory and the PC menu.
 
+What any Model 2 game needs is not here but in [NicoEngine](https://github.com/snicolast/NicoEngine),
+which the build downloads at the version `third_party/deps.txt` names: the recompilers, the board
+and its sound board, the models and the display list's words, and the map of a stage's scenery. This
+repository has what is Virtua Cop 2's own: its addresses, its window, its picture and its menu.
+
 ## Layout and build
 
 The repository follows the other recompiled ports (LostWorldNative, StarWarsTrilogyNative):
 
 | | |
 |---|---|
-| `tools/` | `romtool.py` (ROM to `data/`), the recompilers (`recomp.py` i960, `recomp_tgp.py` geometry program, `recomp_m68k.py` sound program) and build helpers |
-| `src/runtime/` | the machine both programs run (`machine.*`) and their two mains (`main_game.cpp`, `main_headless.cpp`), the window and its parts (`sdl_front.*` and what it lists), the i960 runtime, the memory map, the board's devices and what the port reads of the game's state (`game_state.h`) |
+| `tools/` | `romtool.py` (ROM to `data/`), `analyze.py` and the recompilers (`recomp.py` i960, `recomp_tgp.py` geometry program, `recomp_m68k.py` sound program): each runs NicoEngine's of that name with `model2_game.py`, this game's ROMs and addresses; and build helpers |
+| `src/runtime/` | the machine both programs run (`machine.*`) and their two mains (`main_game.cpp`, `main_headless.cpp`), the window and its parts (`sdl_front.*` and what it lists), what the game tells NicoEngine's board (`vc2_board.h`), what its recompiled code calls (`game_hooks.h`) and what the port reads of the game's state (`game_state.h`) |
 | `src/video/` | geometrizer and rasterizer, tilemaps, the Vulkan renderer and its shaders |
-| `src/audio/` | sound board: SCSP, the 68000's memory and glue |
+| `src/scene/` | the scene as the renderer takes it (`gpu.*`, `motion.*`), made from NicoEngine's lists and models (`kit.h`) |
+| `src/audio/` | the output's limiter |
 | `src/ui/` | the PC menu and its options (`frontend.*`) |
 | `src/common/` | small helpers shared by all of them: files, the screen's size, MSAA samples |
 | `res/` | pictures of the menu: the gamepad's buttons (CC0) and the port's credit |
-| `tests/` | ctest: unit tests, and the recompiled programs against their interpreters (`tests/i960_ref` is MAME's i960 core); `no_rom/`: stand-ins for the code made from the ROM, to build without it (the GitHub workflow) |
-| `third_party/` | Musashi; `deps.txt` lists what is downloaded at build time (SDL3); volk, the Vulkan headers and glslang (shader compiler); stb (fonts and PNG for the menu); minimp3 (CC0, the menu's music); `fonts/` (OFL) |
+| `tests/` | ctest: unit tests, and the recompiled programs against their interpreters; `no_rom/`: stand-ins for the code made from the ROM, to build without it (the GitHub workflow) |
+| `third_party/` | `deps.txt` lists what is downloaded at build time (SDL3, NicoEngine, the HD art); volk, the Vulkan headers and glslang (shader compiler); stb (fonts and PNG for the menu); minimp3 (CC0, the menu's music); `fonts/` (OFL) |
 
 `build.bat` (Windows, Visual Studio) or `tools/build.sh` (Linux) run the steps: extract the ROM,
 recompile the i960 and geometry programs into `build/gen` and `build/gen_tgp`, then CMake, which
 also builds Musashi's generator and recompiles the sound program as part of the build.
+
+NicoEngine's part, in its `model2/` (see its [board](https://github.com/snicolast/NicoEngine/blob/main/docs/MODEL2_BOARD.md),
+[scene](https://github.com/snicolast/NicoEngine/blob/main/docs/MODEL2_SCENE.md), [world](https://github.com/snicolast/NicoEngine/blob/main/docs/MODEL2_WORLD.md) and [tools](https://github.com/snicolast/NicoEngine/blob/main/docs/MODEL2_TOOLS.md) pages):
+`build.bat` and the recompilers download it (`tools/nico_tools.py`), and CMake too when it is run by
+itself. `python tools/pin_engine.py COMMIT` moves the version pinned, in `deps.txt` and `hub.toml` at
+once, and `--check` says whether the two agree. To build with an engine of your own, set
+`NICO_ENGINE_DIR` to its folder before `build.bat` or `tools/build.sh`.
+
 `hub.toml` describes the same steps for NicoLauncher with its own toolchain (llvm-mingw).
 The game is built and played on Windows with `build.bat`; GCC and clang on Linux and MinGW-w64
 GCC for Windows are checked too. GCC and clang build our own code with `-Wall -Wextra -Wshadow`
@@ -65,10 +79,10 @@ Sources: MAME `src/mame/sega/model2.cpp` (`ROM_START( vcop2 )`, `model2_base_mem
 
 ## Validation
 
-`tests/i960_ref` is MAME's i960 core running on its own (the reference, `i960_harness`);
-`src/runtime/machine.cpp` runs the recompiled code on the same memory map (`src/runtime/memory.cpp`)
-and the same board (`src/runtime/model2_board`: interrupt controller, timers, 315-5649 I/O chip,
-UART, geometry coprocessor). Devices tick only at taken back branches, where the recompiled code
+`i960_harness` is MAME's i960 core running on its own, the reference (NicoEngine's
+`model2/reference`); `src/runtime/machine.cpp` runs the recompiled code on the same memory map
+(NicoEngine's `model2/board/bus.cpp`) and the same board (`model2_board.*` there: interrupt
+controller, timers, 315-5649 I/O chip, UART, geometry coprocessor). Devices tick only at taken back branches, where the recompiled code
 calls `POLL`, so interrupts arrive at the same instruction in both.
 
 `bash tools/check_boot.sh [steps]` runs both from the reset and compares globals, AC and every

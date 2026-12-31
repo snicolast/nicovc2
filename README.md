@@ -143,7 +143,8 @@ Entirely optional: it supports the work on this project, not the game, which bel
 
 The code in this repository is under the [MIT License, with additional terms](LICENSE). The
 libraries and fonts in `third_party/` keep their own licenses, and so do the parts taken from MAME
-(BSD-3-Clause, named in each file). The port's own art (the HD HUD, the menus' pictures and music, the
+(BSD-3-Clause, named in each file). The board, its sound and the recompilers come from
+[NicoEngine](https://github.com/snicolast/NicoEngine), under its own license, downloaded when the game is built. The port's own art (the HD HUD, the menus' pictures and music, the
 gamepad button pictures) is in [Nico HD Packs](https://github.com/snicolast/nicohdpacks), downloaded when the game is built;
 the button pictures are [Controller Input Icons](https://opengameart.org/content/controller-input-icons) by ElDuderino (CC0), and
 the menu music was made with Suno for this port.

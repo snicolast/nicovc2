@@ -37,7 +37,7 @@ struct Snow
     });
     if (src == list.instances.end()) return;
     scene::Instance in = *src;
-    in.first_polygon = in.polygons = 0;
+    in.mesh = nullptr;
     in.scale = 1.f;
     size_t at = list.instances.size();
     while (at && list.instances[at-1].window!=in.window) --at;

@@ -289,7 +289,7 @@ ${audio_marker}")
       }
     }")
     set(front_generated "${CMAKE_CURRENT_BINARY_DIR}/christmas_front.cpp")
-    file(CONFIGURE OUTPUT "${front_generated}" CONTENT "#include \"rush_hud.h\"\n#include \"street_decor.h\"\n#include \"../audio/sound_host.h\"\n@window@" @ONLY)
+    file(CONFIGURE OUTPUT "${front_generated}" CONTENT "#include \"rush_hud.h\"\n#include \"street_decor.h\"\n#include \"sound_host.h\"\n@window@" @ONLY)
     # Extend only the holiday copy of the final compositing pass. Draw at
     # output resolution, under the HUD, with no full-window CPU upload.
     set(vk "src/video/vk_renderer.cpp")
@@ -327,7 +327,7 @@ ${audio_marker}")
 
     if(VC2_TESTS)
         add_executable(christmas_test "${addon}/hat_test.cpp" src/scene/motion.cpp)
-        target_include_directories(christmas_test PRIVATE src/scene src/runtime)
+        target_include_directories(christmas_test PRIVATE src/scene src/runtime ${NICO_MODEL2_INCLUDE})
         add_test(NAME christmas_hat COMMAND christmas_test)
         set_tests_properties(christmas_hat PROPERTIES ENVIRONMENT "VC2_CHRISTMAS=1")
     endif()

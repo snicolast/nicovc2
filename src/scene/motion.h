@@ -45,7 +45,7 @@ struct Motion
   void whole(uint32_t object, uint32_t faces, const float *box);
   void weigh(uint32_t object, uint32_t weight) { if (object < m_objects.size()) m_objects[object].weight = weight; }
   bool by_objects = false;
-  /* this list's object `object` is a fixed piece of the game's world (src/world/), known by its
+  /* this list's object `object` is a fixed piece of the game's world (world.h), known by its
    * model and place: never the car the players ride in */
   void mark_world(uint32_t object) { if (object < m_objects.size()) m_objects[object].world = true; }
   bool world(uint32_t object) const { return object < m_objects.size() && m_objects[object].world; }

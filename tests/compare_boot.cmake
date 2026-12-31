@@ -6,7 +6,9 @@ if(NOT EXISTS ${DATA}/program.bin)
     return()
 endif()
 file(MAKE_DIRECTORY ${OUT})
-execute_process(COMMAND ${HARNESS} --image ${DATA}/program.bin --steps ${STEPS} --dump ${OUT}/harness.bin
+# the harness is NicoEngine's: what src/runtime/vc2_board.h tells the game's own board
+set(BOARD --board 2a --guns 137 630 36 425 --guns2 134 627 36 425)
+execute_process(COMMAND ${HARNESS} --image ${DATA}/program.bin --steps ${STEPS} ${BOARD} --dump ${OUT}/harness.bin
     RESULT_VARIABLE r OUTPUT_QUIET)
 if(r)
     message(FATAL_ERROR "the interpreter failed: ${r}")

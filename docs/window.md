@@ -3,7 +3,7 @@
 The playable program, its inputs, what the board keeps without power and the PC menu. Back to
 [the architecture](ARCHITECTURE.md).
 
-## Inputs (`src/runtime/model2_board`)
+## Inputs (NicoEngine's `model2/board/model2_board`)
 
 As in MAME's `vcop2` driver: the 315-5649 I/O chip gives coins, test, service and start on
 port B (`in0`, active low) and the triggers on port C (`in1`); the gun board is read through the
@@ -97,7 +97,7 @@ parks a shot that misses the screen there (Lost World's `shot_outside_reloads`).
 in front, player 1's pointer and buttons are read wherever they are (`SDL_GetGlobalMouseState`),
 so a shot beside a window reloads too.
 
-## Saved memory (`src/runtime/eeprom93c46.h`, `Nvram` in `src/runtime/machine.cpp`)
+## Saved memory (NicoEngine's `model2/board/nvram.*` and `eeprom93c46.h`)
 
 The board keeps two things without power. The 16 KB of battery RAM at 0x1d00000 is where Virtua
 Cop 2 has everything: two copies of the settings with a checksum, the bookkeeping and the high

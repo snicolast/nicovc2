@@ -1,10 +1,10 @@
-/* Model2Board::aim (src/runtime/model2_board.h): a screen position into the gun board's values,
+/* Model2Board::aim (the engine's model2_board.h) with this game's guns (vc2_board.h): a screen position into the gun board's values,
  * as the game reads them. Off the screen (and NaN) is the reload; a wide picture's sides
  * (aim_side) are on the screen too, with x going on past the 4:3 screen's values within the
  * board's 10 bits. */
 #include <cmath>
 #include <cstdio>
-#include "model2_board.h"
+#include "vc2_board.h"
 
 static int failures = 0;
 
@@ -15,7 +15,8 @@ static void check(bool ok, const char *what)
 
 int main()
 {
-  Model2Board b;
+  static Model2Board b;
+  vc2::wire_board(b);
   /* gun[]: P1_Y, P1_X, P2_Y, P2_X */
   b.aim(0, 0.f, 0.f);
   check(!b.offscreen[0] && b.gun[1] == 137 && b.gun[0] == 36, "player 1, top left: the calibration's minimum");

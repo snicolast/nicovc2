@@ -1,5 +1,5 @@
 /* STEADY TURNS: a vehicle that follows a route no longer swings round for one frame where its
- * route changes stretch (tools/recomp.py HOOKS, i960_rt.h).
+ * route changes stretch (tools/model2_game.py BEFORE, game_hooks.h).
  *
  * 0x44b9c moves such a vehicle (the van at the far end of the street of stage 1, area 2, and the
  * like) and turns it as its route goes: it stores the heading the TGP works out (0x2e of the
@@ -34,7 +34,7 @@
  * It changes the game's memory (these headings only): the tests that compare it with the
  * cabinet run without it. */
 #include "i960_rt.h"
-#include "memory.h"
+#include "bus.h"
 #include "model2_board.h"
 #include <unordered_map>
 

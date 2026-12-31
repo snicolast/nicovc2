@@ -25,6 +25,16 @@ url = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3
 sha256 = "9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3"
 to = "third_party/downloads/SDL3-3.4.18.tar.gz"
 
+# NicoEngine, whose Model 2 kit (the board, its sound, the scene) the game runs
+# on and whose tools recompile the ROM's programs, in the steps below (tools/
+# nico_tools.py reads them from this archive). The same file, URL and SHA256 as
+# third_party/deps.txt (tools/pin_engine.py writes both)
+[[fetch]]
+name = "NicoEngine"
+url = "https://github.com/snicolast/NicoEngine/archive/6e24700b5fc58dfe35679806be8d46fb7e5f596b.zip"
+sha256 = "e591aec978d58a52e5afd4dec49ac03a3cc993a143d6e2a1cf8d96691abb9f39"
+to = "third_party/downloads/NicoEngine-6e24700b5fc58dfe35679806be8d46fb7e5f596b.zip"
+
 # The game's art (the HD HUD's sheets, the menus' pictures and music, the pads'
 # button icons): a release of Nico VC2's folder of Nico HD Packs, copied into
 # the game's folder when it is configured (cmake/hd_pack.cmake). The same file,

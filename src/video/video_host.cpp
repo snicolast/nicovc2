@@ -10,8 +10,8 @@
 #include "../common/workers.h"
 #include "sys24_tiles.h"
 #include "wide_hud.h"
-#include "../runtime/memory.h"
-#include "../runtime/i960_rt.h"
+#include "bus.h"
+#include "i960_rt.h"
 #include "../common/files.h"
 
 bool VideoHost::start(const std::string &datadir, Model2Board &b)
@@ -125,10 +125,10 @@ void VideoHost::vblank(Model2Board &b)
   v.m_bufferram = reinterpret_cast<const uint32_t *>(bus_ram(Ram::Buffer).data());
   v.m_workram = bus_ram(Ram::Work).data();
   v.keep_camera();
-  v.m_peek32 = bus_peek32;
   v.m_data_rom = bus_data().data(), v.m_data_rom_size = bus_data().size();
   v.m_geo_read_start_address = b.geo_read_start;
-  v.m_world = rt_world_map || rt_world_known ? rt_world_now() : nullptr;   /* WORLD MAP (wide_scenery.cpp), when asked for */
+  v.m_scenery = rt_world_now();   /* (wide_scenery.cpp) */
+  v.m_world = rt_world_map || rt_world_known ? v.m_scenery : nullptr;   /* WORLD MAP, when asked for */
   v.m_world_props = rt_world_props(), v.m_world_reach = rt_world_side_reach(), v.m_world_near = rt_world_near();
   v.m_props_to_come = rt_props_to_come(), v.m_props_to_come_shown = rt_props_to_come_shown();   /* PROPS TO COME */
   v.model2_3d_zclip_w(b.zclip);
