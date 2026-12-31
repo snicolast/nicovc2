@@ -11,8 +11,8 @@ geometry engine, Z-sort and textured rasterizer (`model2_v.cpp`, `model2rd.ipp`,
 own polygon scan converter in place of MAME's poly manager. The geometrizer runs at every vblank
 because it keeps state between frames (matrices, polygon RAM, texture and log RAM).
 
-The 2D planes (sky, text, HUD) come from the System 24 tilemap chip (`src/video/sys24_tiles`,
-after MAME's `segaic24.cpp`); `src/video/video_host.*` composes a frame as MAME's `screen_update`
+The 2D planes (sky, text, HUD) come from the System 24 tilemap chip, which NicoEngine's Model 2
+kit draws (`model2/scene/tile_planes.*` there, after MAME's `segaic24.cpp`); `src/video/video_host.*` composes a frame as MAME's `screen_update`
 does: palette through the colour translation table, back planes, polygons, front planes.
 
 STEADY LIGHT (PC EDITION, `Model2Video::m_steady_light`): every object is lit by one light, the
@@ -198,8 +198,9 @@ frames, at the monitor's refresh rate, one game frame behind.
 - It lives in `src/video/frame_motion.*` (FrameMotion), apart from MAME's code: Model2Video
   only calls it at a few points of the parse and of `export_polygons`. What it knows of the
   objects alone (their keys and copies, the camera's turn, the car's steady place, each object's
-  motion as a matrix) is `scene::Motion`, `src/scene/motion.*`, with nothing of the game or of
-  its polygons in it; FrameMotion adds the polygons followed one by one.
+  motion as a matrix) is `ObjectMotion`, of NicoEngine's Model 2 kit
+  (`model2/motion/object_motion.*` there), with nothing of the game or of its polygons in it;
+  FrameMotion adds the polygons followed one by one.
 - Each polygon gets a key while the list is parsed (the object's addresses, which copy of it in
   this list, the polygon's place in it: `FrameMotion::begin_object`) and keeps its corners
   before the clipping and the clip planes it was clipped with (`keep`). `keep_previous` keeps
@@ -290,7 +291,7 @@ screen to the other (the bars of the demonstration, the shade behind its message
 the picture's edges.
 
 The back planes (the sky is one: a tile map scrolled as the camera turns) are drawn out into the
-sides too (`Sys24Tiles::draw(..., stride, side, stretch)`, `VideoHost::back`, as wide as the front
+sides too (`TilePlanes::side` and `stretch_all` of the kit, `VideoHost::back`, as wide as the front
 planes). The game streams the sky's map, writing new columns just outside the 4:3 screen, so the
 map holds nothing more of it: while a stage plays (`vc2::in_stage()`) or when a layer scrolls
 across, the back planes are stretched over the whole wider picture; otherwise (stage select,
@@ -379,7 +380,7 @@ messages, the results screens); the revolvers are polygons (the HUD's window). H
 them from a picture of any resolution, as Sega Rally 2's HD HUD and liveries do, in two steps:
 
 - `--dump-hud [DIR]` (game and `vcop2_headless`; `out/hud` by default) keeps, at every frame
-  that is not a shot flash, the tiles the front planes show (`Sys24Tiles::cells`) and the
+  that is not a shot flash, the tiles the front planes show (`TilePlanes::Tags::cells`) and the
   textured polygons of the HUD's window (`Model2Video::hud_textures`, with how each shows texel
   values 0-15). Tiles next to each other (also corner to corner) are one piece, as they were on
   the screen, so an upscaler sees whole words and pictures; each piece counts the frames that
@@ -446,7 +447,7 @@ texels (`Pack::texture`, once a frame each). Where the maps show a whole piece o
 from its first tile, three quarters of its tiles in their places, or a third with the rest of its
 place blank, as two hearts of three) its cells take that piece's
 own copies, so a message or a word shows as it was painted even if the painter moved its
-letters; the other cells take each tile's chosen copy (`Sys24Tiles::tile_ref` is per map cell). A
+letters; the other cells take each tile's chosen copy (`TilePlanes::Tags::tags` is per map cell). A
 cell's copy alone keeps the board's pixels when it touches (corner to corner too, and through
 other such cells) a tile no sheet has (`Pack::drop_beside_unknown`): the same letter or frame
 painted in another text would otherwise show as squares in a text never dumped (a rank not

@@ -10,7 +10,7 @@
 #include "model2_video.h"
 #include "snapshot.h"
 #include "hud_pack.h"
-#include "sys24_tiles.h"
+#include "sky_panorama.h"
 
 struct VideoHost
 {
@@ -66,7 +66,7 @@ struct VideoHost
   bool last_back_wide = false;
   float last_back_squeeze = 0.f;
   /* HD HUD (hud_pack.h). With a pack, compose(false) also gives front_ref: for each pixel of the
-   * front planes Sys24Tiles::ref (front's layout), and the shot flash leaves it empty. With a
+   * front planes model2::TilePlanes' tag (front's layout), and the shot flash leaves it empty. With a
    * dumper, every frame's front planes (not a flash) and the textures of the HUD's polygons go to
    * it (--dump-hud) */
   hud_pack::Pack *hud = nullptr;
@@ -121,18 +121,16 @@ private:
                      uint16_t v_now = 0; double dv = 0.0, v_fine = 0.0, v_speed = 0.0; float focus_before = SKY_SCALE;
                      float eye[3] = {0.f, 0.f, 0.f}; };
   SkyFollow sky;
-  std::vector<int> sky_cols;
-  std::vector<float> sky_u, sky_c, sky_e;
-  /* map 3 with the panorama as palette indexes (Sys24Tiles::Sky::image), drawn again when its tiles change */
-  std::vector<uint16_t> sky_image;
-  uint64_t sky_image_key = 0;
-  std::vector<bool> sky_used;
+  /* the panorama as NicoEngine's Model 2 kit draws it, from its tiles and the camera of the moment (sky_ready) */
+  model2::SkyPanorama sky_picture;
+  model2::SkyPanorama::View sky_view;
+  std::vector<uint16_t> sky_tiles;
   /* the panorama's pixels a radian: the game's own (4096 a turn); the sky is that much of the
    * picture at a focus of as many pixels a radian, bigger as the camera zooms in */
   static constexpr double SKY_SCALE = 2048.0 / 3.141592653589793;
   void follow_sky();
-  /* the panorama, its x for each column from -side and whether map 3 holds what the game streamed of it */
-  bool sky_ready(Sys24Tiles::Sky &out, int side);
+  /* sky_picture and sky_view for this frame; false unless map 3 holds what the game streamed of the panorama */
+  bool sky_ready();
   /* of the buffer's columns beyond the 4:3 picture, how many a picture made from this frame can
    * show of the sky: the picture's own `side`, and what MOTION SMOOTH's pictures between frames
    * reach beyond it (sky_between). After sky_ready() */

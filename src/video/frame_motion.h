@@ -20,12 +20,13 @@
 #include <unordered_map>
 #include <vector>
 #include "model2_video.h"
-#include "../scene/motion.h"
+#include "object_motion.h"
 
-/* (the objects' part, with no polygon in it, is scene::Motion, src/scene/motion.h: keys, the
- * camera's turn, STEADY COCKPIT, WORLD MAP marks, whole objects (by_objects) and each object's
- * motion as a matrix, between(). Here: the polygons of the usual path, one by one) */
-struct FrameMotion : scene::Motion
+/* (the objects' part, with no polygon in it, is NicoEngine's model2::ObjectMotion,
+ * model2/motion/object_motion.h: keys, the camera's turn, STEADY COCKPIT (steady_cockpit), WORLD
+ * MAP marks (mark_world), whole objects (by_objects) and each object's motion as a matrix,
+ * between(). Here: the polygons of the usual path, one by one) */
+struct FrameMotion : model2::ObjectMotion
 {
   using u8 = Model2Video::u8; using u16 = Model2Video::u16; using u32 = Model2Video::u32;
   using poly_vertex = Model2Video::poly_vertex;
@@ -55,8 +56,8 @@ struct FrameMotion : scene::Motion
   void keep_previous(const polygon *list, u32 count);
 
   /* ---- exports between two lists ---- */
-  /* scene::Motion's turns, the objects weighed by their polygons in the list and near where they
-   * were by their polygons' corners (by_objects: scene::Motion's own) */
+  /* ObjectMotion's turns, the objects weighed by their polygons in the list and near where they
+   * were by their polygons' corners (by_objects: ObjectMotion's own) */
   Turns turns(const polygon *list, u32 count) const;
   /* this list's polygons outside the window (keep_outside) */
   const std::vector<polygon> &outside() const { return m_outside; }
@@ -65,7 +66,7 @@ struct FrameMotion : scene::Motion
    * drawn where it is now (new, its object not in the previous list, or too far from where it
    * was there) */
   int place(const polygon &poly, float t, const Turns &turns, poly_vertex *out) const;
-  /* STEADY COCKPIT (scene::Motion): poly drawn at the average of its object's places in this list
+  /* STEADY COCKPIT (ObjectMotion): poly drawn at the average of its object's places in this list
    * and the previous one, t of the way from the previous list's average. Its corners in `out` and
    * their count; 0 out of the window; -1 not one of the car's */
   int place_steady(const polygon &poly, float t, poly_vertex *out) const;

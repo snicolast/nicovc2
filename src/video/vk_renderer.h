@@ -6,7 +6,7 @@
  * machine's texture RAM, luma RAM and colour tables from integer textures. The picture is drawn
  * at `scale` times the board's 496x384; the per-pixel tests of the board (viewport, checkerboard
  * transparency) stay on the board's pixel grid.
- * The 2D planes are still drawn by the CPU (Sys24Tiles) and joined here (shaders/join.frag):
+ * The 2D planes are still drawn by the CPU (VideoHost::compose) and joined here (shaders/join.frag):
  * back planes, 3D, front planes.
  *
  * The window is SDL's, which also finds the Vulkan library and makes the surface; volk loads

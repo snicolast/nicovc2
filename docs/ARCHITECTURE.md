@@ -15,7 +15,8 @@ its own:
 
 What any Model 2 game needs is not here but in [NicoEngine](https://github.com/snicolast/NicoEngine),
 which the build downloads at the version `third_party/deps.txt` names: the recompilers, the board
-and its sound board, the models and the display list's words, and the map of a stage's scenery. This
+and its sound board, the models and the display list's words, the 2D planes, the motion of each
+object between two lists, and the map of a stage's scenery. This
 repository has what is Virtua Cop 2's own: its addresses, its window, its picture and its menu.
 
 ## Layout and build
@@ -26,8 +27,8 @@ The repository follows the other recompiled ports (LostWorldNative, StarWarsTril
 |---|---|
 | `tools/` | `romtool.py` (ROM to `data/`), `analyze.py` and the recompilers (`recomp.py` i960, `recomp_tgp.py` geometry program, `recomp_m68k.py` sound program): each runs NicoEngine's of that name with `model2_game.py`, this game's ROMs and addresses; and build helpers |
 | `src/runtime/` | the machine both programs run (`machine.*`) and their two mains (`main_game.cpp`, `main_headless.cpp`), the window and its parts (`sdl_front.*` and what it lists), what the game tells NicoEngine's board (`vc2_board.h`), what its recompiled code calls (`game_hooks.h`) and what the port reads of the game's state (`game_state.h`) |
-| `src/video/` | geometrizer and rasterizer, tilemaps, the Vulkan renderer and its shaders |
-| `src/scene/` | the scene as the renderer takes it (`gpu.*`, `motion.*`), made from NicoEngine's lists and models (`kit.h`) |
+| `src/video/` | geometrizer and rasterizer, how a frame is put together, the Vulkan renderer and its shaders |
+| `src/scene/` | the scene as the renderer takes it (`gpu.*`), made from NicoEngine's lists and models (`kit.h`) |
 | `src/audio/` | the output's limiter |
 | `src/ui/` | the PC menu and its options (`frontend.*`) |
 | `src/common/` | small helpers shared by all of them: files, the screen's size, MSAA samples |
@@ -61,7 +62,7 @@ Sources: MAME `src/mame/sega/model2.cpp` (`ROM_START( vcop2 )`, `model2_base_mem
 | CPU | Intel i960KB, 25 MHz | Code translated to C++ (static recompilation) |
 | Geometry | Fujitsu MB86234 "TGP", program uploaded by the i960 | Its uploaded program translated to C++ too, MAME's interpreter for anything else |
 | 3D | Sega/Lockheed Martin rasteriser, 4-bit intensity texels, no depth buffer | MAME's geometrizer, then an own Vulkan renderer (MAME's rasterizer on the CPU as reference and fallback) |
-| 2D | System 24 tilemaps | Drawn by the CPU after MAME's tilemap chip |
+| 2D | System 24 tilemaps | Drawn by the CPU after MAME's tilemap chip (NicoEngine's) |
 | Sound | 68000 + SCSP | 68000 program translated to C over Musashi's state, SCSP from MAME |
 | Guns | Analog position | Mice, light guns and game controllers |
 

@@ -4,7 +4,7 @@ layout(location = 0) in vec2 f_uv;
 layout(set = 0, binding = 0) uniform sampler2D u_back;
 layout(set = 0, binding = 1) uniform sampler2D u_3d;
 layout(set = 0, binding = 2) uniform sampler2D u_front;
-// HD HUD (hud_pack.h): the front planes' tiles (Sys24Tiles::ref) and the frame's pens, the pack
+// HD HUD (hud_pack.h): the front planes' tiles (tile_tag() in NicoEngine's model2/scene/tile_planes.h) and the frame's pens, the pack
 // (per pixel: two pens, how far between them, alpha / what is left over) and where its entries are
 layout(set = 0, binding = 3) uniform usampler2D u_ref;
 layout(set = 0, binding = 4) uniform sampler2D u_pens;

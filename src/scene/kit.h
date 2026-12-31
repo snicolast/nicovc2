@@ -3,8 +3,7 @@
  * The records (a list's objects, a model as a mesh, a stage's scenery as one map) are
  * NicoEngine's Model 2 kit's: model2/scene and model2/world in the engine (docs/MODEL2_SCENE.md,
  * docs/MODEL2_WORLD.md there). Here is what this port's renderer adds to them, in the same
- * `scene`: gpu.h, the faces and objects as a graphics card takes them; motion.h, their motion
- * between two frames. */
+ * `scene`: gpu.h, the faces and objects as a graphics card takes them. */
 #pragma once
 #include "board_words.h"
 #include "draw_list.h"

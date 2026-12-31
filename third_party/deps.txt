@@ -7,5 +7,5 @@
 # Download fails? Save the file from the URL in third_party\downloads\ with
 # the same name and run build.bat again.
 SDL3  SDL3-3.4.18.tar.gz  https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz  9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3
-NicoEngine NicoEngine-6e24700b5fc58dfe35679806be8d46fb7e5f596b.zip https://github.com/snicolast/NicoEngine/archive/6e24700b5fc58dfe35679806be8d46fb7e5f596b.zip e591aec978d58a52e5afd4dec49ac03a3cc993a143d6e2a1cf8d96691abb9f39
+NicoEngine NicoEngine-12169d655e3f13e5b2832e436f792053ac4679c4.zip https://github.com/snicolast/NicoEngine/archive/12169d655e3f13e5b2832e436f792053ac4679c4.zip 8fdd17e0f8b988048ec73c7f924d0af7f340438b65c24972a452558d60e0186b
 HDPack nicovc2-63894e1.zip https://github.com/snicolast/nicohdpacks/releases/download/nicovc2-63894e1/nicovc2.zip df2c8cbfc92208e3dbf24c503da91900ebd6556bc6c440fa0d88458d579c754f

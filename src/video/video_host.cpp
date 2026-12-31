@@ -8,7 +8,7 @@
 #include <filesystem>
 #include <iterator>
 #include "../common/workers.h"
-#include "sys24_tiles.h"
+#include "tile_planes.h"
 #include "wide_hud.h"
 #include "bus.h"
 #include "i960_rt.h"
@@ -148,6 +148,7 @@ void VideoHost::vblank(Model2Board &b)
 
 void VideoHost::compose(bool cpu_3d)
 {
+  constexpr int ROWS = 48;   /* the least of a picture worth a thread */
   Model2Video &v = *video;
   const std::vector<uint8_t> &pal = bus_ram(Ram::Palette), &xlat = bus_ram(Ram::ColorXlat);
   pal_kept.resize(pal.size() / 2); xlat_kept.resize(xlat.size() / 2);
@@ -157,18 +158,14 @@ void VideoHost::compose(bool cpu_3d)
   v.m_colorxlat = xlat_kept.data();
   /* MAME model2_state::screen_update: palette, back planes, 3D, front planes.
    * The 3D picture and the front planes are drawn on other threads meanwhile. */
-  for (int i = 0; i < 0x1000; i++)
-  {
-    const uint16_t c = v.m_palram[i];
-    const uint8_t r = v.m_gamma_table[v.m_colorxlat[0x0080 / 2 + ((c >> 0) & 0x1f) * 0x100] & 0xff];
-    const uint8_t g = v.m_gamma_table[v.m_colorxlat[0x4080 / 2 + ((c >> 5) & 0x1f) * 0x100] & 0xff];
-    const uint8_t bl = v.m_gamma_table[v.m_colorxlat[0x8080 / 2 + ((c >> 10) & 0x1f) * 0x100] & 0xff];
-    pens[i] = 0xff000000u | uint32_t(r) << 16 | uint32_t(g) << 8 | bl;
-  }
-  Sys24Tiles tiles;
+  model2::tile_pens(v.m_palram, v.m_colorxlat, pens);
+  model2::TilePlanes tiles;
   tiles.tile_ram = reinterpret_cast<const uint16_t *>(bus_ram(Ram::Tile).data());
   tiles.char_ram = reinterpret_cast<const uint16_t *>(bus_ram(Ram::Char).data());
   tiles.pens = pens;
+  /* only planes 1 and 0 come in front: a plane 2 picture with priority (the stage select's city)
+   * stays under plane 0's text */
+  tiles.back_pair_behind = true;
   std::vector<uint32_t> tile_ref, cells;
   Workers::Group polygons, front_planes;
   if (layers & 2)
@@ -185,60 +182,48 @@ void VideoHost::compose(bool cpu_3d)
   const bool with_ref = hud && !hud->empty() && !cpu_3d;
   if (layers & 4)
     front_planes.start([this, &tiles, &tile_ref, &cells, with_ref] {
-      std::fill(front.begin(), front.end(), 0);
-      Sys24Tiles t = tiles;
+      model2::TilePlanes::Tags tags;
       if (with_ref)
       {
-        hud->tile_refs(t.tile_ram, t.char_ram, t.tile_mask, tile_ref);
-        front_ref.assign(front.size(), 0);
-        t.ref = front_ref.data(); t.tile_ref = tile_ref.data();
+        hud->tile_refs(tiles.tile_ram, tiles.char_ram, tile_ref);
+        front_ref.resize(front.size());
+        tags.tags = tile_ref.data(), tags.tagged = front_ref.data();
       }
-      if (hud_dump) { cells.assign(front.size(), 0); t.cells = cells.data(); }
-      /* only planes 1 and 0 come in front: planes 3 and 2 are drawn whole behind (above), so a
-       * plane 2 picture with priority (the stage select's city) stays under plane 0's text */
-      for (int layer = 1; layer >= 0; layer--) t.draw(front.data(), (layer << 1) | 1, false);
+      if (hud_dump) { cells.resize(front.size()); tags.cells = cells.data(); }
+      Workers::shared().rows(0, screen::HEIGHT, ROWS, [&](int a, int b) { tiles.in_front(front.data(), screen::WIDTH, a, b, tags); });
     });
   if (!with_ref) front_ref.clear();
-  Sys24Tiles::Sky sky_now;
+  model2::TilePlanes behind = tiles;
+  std::vector<uint32_t> &planes = cpu_3d ? frame : back;   /* (the CPU's frame holds only the back planes yet) */
+  uint32_t *to = planes.data();
+  int stride = screen::WIDTH;
+  std::fill(planes.begin(), planes.end(), pens[0]);
+  const auto with_sky = [&](int side) { sky_view.side = side; sky_picture.look(sky_view); behind.sky = &sky_picture; };
   if (cpu_3d)
   {
-    std::fill(frame.begin(), frame.end(), pens[0]);
-    if (layers & 1)
-    {
-      Sys24Tiles turned = tiles;                   /* SKY TURN: the sky turned with the world */
-      if (sky_ready(sky_now, 0)) turned.sky = &sky_now;
-      for (int layer = 3; layer >= 2; layer--) turned.draw(frame.data(), layer << 1, true);
-      for (int layer = 1; layer >= 0; layer--) tiles.draw(frame.data(), layer << 1, false);
-    }
+    if ((layers & 1) && sky_ready()) with_sky(0);   /* SKY TURN: the sky turned with the world */
   }
   else
   {
-    std::fill(back.begin(), back.end(), pens[0]);
-    int side = std::clamp(back_side, 0, wide_hud::MARGIN);
+    to += wide_hud::MARGIN, stride = wide_hud::WIDTH;
+    behind.side = std::clamp(back_side, 0, wide_hud::MARGIN);
+    behind.stretch_all = back_stretch;
     back_squeeze = 0.f;
-    back_wide = back_stretch && (layers & 1) && sky_ready(sky_now, wide_hud::MARGIN);
-    uint32_t *to = back.data() + wide_hud::MARGIN;
+    back_wide = back_stretch && (layers & 1) && sky_ready();
     if (back_wide)
     {
-      /* SKY TURN: the sky over the whole buffer, from its panorama (nothing to stretch); what the
+      /* SKY TURN: the sky as wide as it is seen, from its panorama (nothing to stretch); what the
        * other back planes hold is stretched over the sides here, so the smooth sky only smooths */
       if (back_smooth) back_squeeze = 1.f;
-      Sys24Tiles turned = tiles;
-      turned.sky = &sky_now;
-      turned.sky_side = sky_reach(side);
-      for (int layer = 3; layer >= 2; layer--) turned.draw(to, layer << 1, true, wide_hud::WIDTH, wide_hud::MARGIN, true);
-      for (int layer = 1; layer >= 0; layer--) tiles.draw(to, layer << 1, false, wide_hud::WIDTH, side, back_stretch);
+      with_sky(sky_reach(behind.side));
     }
-    else
+    else if (back_stretch && back_smooth)
     {
-      if (back_stretch && back_smooth) { back_squeeze = float(Model2Video::WIDTH) / float(Model2Video::WIDTH + 2 * side); side = 0; }
-      if (layers & 1)
-      {
-        for (int layer = 3; layer >= 2; layer--) tiles.draw(to, layer << 1, true, wide_hud::WIDTH, side, back_stretch);
-        for (int layer = 1; layer >= 0; layer--) tiles.draw(to, layer << 1, false, wide_hud::WIDTH, side, back_stretch);
-      }
+      back_squeeze = float(screen::WIDTH) / float(screen::WIDTH + 2 * behind.side);
+      behind.side = 0;
     }
   }
+  if (layers & 1) Workers::shared().rows(0, screen::HEIGHT, ROWS, [&](int a, int b) { behind.behind(to, stride, a, b); });
   /* The shot flash, told from the front planes (all one colour). With `no_flash` the back planes
    * of the frame before it are kept too: the game may fill one of its planes with the flash and
    * so lose what that plane held behind the 3D (the stage select's title and FILE pictures, a
@@ -247,7 +232,6 @@ void VideoHost::compose(bool cpu_3d)
   {
     front_planes.wait();
     flash = (front[0] >> 24) != 0 && std::all_of(front.begin(), front.end(), [c = front[0]](uint32_t p) { return p == c; });
-    std::vector<uint32_t> &planes = cpu_3d ? frame : back;   /* (the CPU's frame holds only the back planes yet) */
     if (!no_flash) last_back.clear();
     else if (!flash) { last_back = planes; last_back_wide = back_wide; last_back_squeeze = back_squeeze; }
     else if (last_back.size() == planes.size()) { planes = last_back; back_wide = last_back_wide; back_squeeze = last_back_squeeze; }
@@ -265,7 +249,7 @@ void VideoHost::compose(bool cpu_3d)
   }
   if (layers & 4)
   {
-    if (hud_dump && !flash) hud_dump->tiles(tiles.tile_ram, tiles.char_ram, tiles.tile_mask, pens, cells.data());
+    if (hud_dump && !flash) hud_dump->tiles(tiles.tile_ram, tiles.char_ram, pens, cells.data());
     if (!flash) { last_front = front; last_front_ref = front_ref; }
     else if (no_flash && last_front.size() == front.size()) { front = last_front; front_ref = last_front_ref; flash = false; }
     else std::fill(front_ref.begin(), front_ref.end(), 0u);
@@ -290,7 +274,7 @@ constexpr uint32_t SKY_ON = 0x503004, SKY_LOADED = 0x503100, STAGE = 0x502010, F
 constexpr uint32_t HEADING = 0x506092, PITCH = 0x506090, SKY_V = 0x503008, EYE = 0x506054;
 constexpr int LEVEL = 544;                       /* the v of a camera that looks straight ahead: the horizon at row 192 */
 constexpr uint32_t SKY_TABLE = 0x8228, DATA = 0x02000000;
-constexpr int PANO = 1024, CENTRE = Model2Video::WIDTH / 2;
+constexpr int CENTRE = screen::WIDTH / 2;
 }
 
 void VideoHost::follow_sky()
@@ -357,7 +341,7 @@ void VideoHost::follow_sky()
   sky.on = true; sky.pano = pano; sky.rows = rows; sky.heading = heading; sky.focus = focus; sky.v_now = worked ? uint16_t(int16_t(std::lround(v))) : v_now;
 }
 
-bool VideoHost::sky_ready(Sys24Tiles::Sky &out, int side)
+bool VideoHost::sky_ready()
 {
   if (!sky_world || !sky.on) return false;
   /* map 3 must hold what the game streamed of this panorama (not a picture of its own) */
@@ -370,65 +354,34 @@ bool VideoHost::sky_ready(Sys24Tiles::Sky &out, int side)
     for (int r = 0; r < sky.rows; r++)
       if (std::memcmp(&t[0x3000 + r * 64 + g1 * 2], src + size_t(r) * 64, 4) != 0) return false;
   }
-  /* the frame's own v scroll, always (the register holds the game's, a frame or two late), and
-   * the horizon's row on the screen from it: map 3's row 224 is the panorama's horizon (0x8110:
-   * v = 736 - row, the TGP's projection of a far point, so the camera's own) */
-  out.pano = sky.pano; out.rows = sky.rows; out.vscr = uint16_t(0x2000 + sky.v_now);
-  const double horizon = 736.0 - sky.v_fine;
-  const double f = sky_open ? std::min(sky.focus_before, sky.focus) : sky.focus, k = SKY_SCALE / f;
-  const size_t n = size_t(Model2Video::WIDTH + 2 * side);
-  sky_cols.resize(n); sky_u.resize(n); sky_c.resize(n); sky_e.resize(Model2Video::HEIGHT);
-  for (int x = -side; x < Model2Video::WIDTH + side; x++)
-  {
-    /* a column's ray: its bearing from the middle (atan) and how far it reaches the cylinder (1 / cos) */
-    const double a = (x + 0.5 - CENTRE) / f, p = sky.x + SKY_SCALE * std::atan(a);
-    const double wrapped = p - PANO * std::floor(p / PANO);
-    sky_u[size_t(x + side)] = float(wrapped);
-    sky_c[size_t(x + side)] = float(1.0 / std::sqrt(1.0 + a * a));
-    sky_cols[size_t(x + side)] = int(wrapped);
-  }
-  for (int y = 0; y < Model2Video::HEIGHT; y++) sky_e[size_t(y)] = float((horizon - (y + 0.5)) * k);
-  /* the picture of map 3, from its tile words and the characters they use (not the colours: the
-   * palette is read as the sky is drawn) */
+  /* the whole of it: the ROM's, 4 strips of 32 tiles across, and under its last row map 3's own */
+  constexpr int ACROSS = model2::SkyPanorama::TILES_ACROSS, DOWN = model2::SkyPanorama::TILES_DOWN;
+  sky_tiles.resize(size_t(ACROSS) * DOWN);
+  for (int r = 0; r < DOWN; r++)
+    for (int x = 0; x < ACROSS; x++)
+    {
+      uint16_t &tile = sky_tiles[size_t(r) * ACROSS + size_t(x)];
+      if (r >= sky.rows) { tile = t[0x3000 + r * 64 + (x & 63)]; continue; }
+      const uint8_t *w = sky.pano + 2 * (size_t(x >> 5) * sky.rows * 32 + size_t(r) * 32 + size_t(x & 31));
+      tile = uint16_t(w[0] | w[1] << 8);
+    }
   const uint16_t *chars = reinterpret_cast<const uint16_t *>(bus_ram(Ram::Char).data());
-  uint64_t key = 1469598103934665603ull;
-  auto mix = [&](uint64_t v) { key = (key ^ v) * 1099511628211ull; };
-  mix(uint64_t(uintptr_t(sky.pano)));
-  std::vector<bool> &used = sky_used;
-  used.assign(0x4000, false);
-  auto use = [&](uint16_t val) { used[val & 0x3fff] = true; mix(val); };
-  for (int i = 0; i < sky.rows * 128; i++) use(uint16_t(sky.pano[2 * i] | sky.pano[2 * i + 1] << 8));
-  for (int i = sky.rows * 64; i < 64 * 64; i++) use(t[0x3000 + i]);
-  for (int c = 0; c < 0x4000; c++)
-    if (used[size_t(c)])
-      for (int i = 0; i < 16; i++) mix(chars[c * 16 + i]);
-  if (key != sky_image_key || sky_image.empty())
-  {
-    Sys24Tiles tiles;
-    tiles.tile_ram = t;
-    tiles.char_ram = chars;
-    Sys24Tiles::Sky pano;
-    pano.pano = sky.pano; pano.rows = sky.rows;
-    tiles.sky = &pano;
-    sky_image.resize(size_t(PANO) * 512);
-    for (int y = 0; y < 512; y++)
-      for (int x = 0; x < PANO; x++) sky_image[size_t(y) * PANO + size_t(x)] = tiles.index(3, x, y);
-    sky_image_key = key;
-  }
+  sky_picture.load(sky_tiles.data(), chars);
   /* above the panorama: map 2's colour, as the game shows there (one colour all over) */
-  {
-    Sys24Tiles fill;
-    fill.tile_ram = t; fill.char_ram = chars; fill.pens = pens;
-    out.fill = pens[0];
-    fill.pixel(2, 0, 0, 0, true, out.fill);
-  }
-  out.col = sky_cols.data();
-  out.image = sky_image.data(); out.u = sky_u.data(); out.c = sky_c.data(); out.e = sky_e.data(); out.horizon = 224.f;
-  out.smooth = back_smooth && k < 0.99;           /* zoomed in: filtered, not blown up pixels */
+  sky_picture.above = pens[model2::tile_index(chars, t[0x2000], 0, 0)];
+  /* the camera of the frame itself, always (the registers hold the game's, a frame or two late):
+   * the horizon's row on the screen comes from its v scroll, map 3's row 224 being the panorama's
+   * (0x8110: v = 736 - row, the TGP's projection of a far point) */
+  sky_view.middle = sky.x;
+  sky_view.focus = sky_open ? std::min(sky.focus_before, sky.focus) : sky.focus;
+  sky_view.horizon = 736.0 - sky.v_fine;
+  sky_view.panorama_horizon = 224.0;
+  sky_view.scale = SKY_SCALE;
+  sky_view.smooth = back_smooth && SKY_SCALE / sky_view.focus < 0.99;   /* zoomed in: filtered, not blown up pixels */
   sky_step[0] = float(sky.dx);
   sky_step[1] = float(sky.dv);
-  sky_focus[0] = sky.focus_before; sky_focus[1] = sky.focus; sky_horizon = float(horizon);
-  sky_drawn = float(f);
+  sky_focus[0] = sky.focus_before; sky_focus[1] = sky.focus; sky_horizon = float(sky_view.horizon);
+  sky_drawn = float(sky_view.focus);
   return true;
 }
 

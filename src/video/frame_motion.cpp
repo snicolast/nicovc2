@@ -1,6 +1,6 @@
 /* MOTION SMOOTH (frame_motion.h): polygons followed from one display list to the next. The
- * objects' part (keys, the camera's turn, each object's motion as a matrix) is scene::Motion's,
- * src/scene/motion.cpp. */
+ * objects' part (keys, the camera's turn, each object's motion as a matrix) is NicoEngine's
+ * (model2/motion/object_motion.h). */
 #include "frame_motion.h"
 #include <algorithm>
 #include <cmath>
@@ -11,7 +11,7 @@
 
 void FrameMotion::begin_object(uint64_t what, uint64_t shape, bool placed, const float *matrix, const poly_vertex &focus)
 {
-  Motion::begin_object(what, shape, placed, matrix, focus.x, focus.y);
+  ObjectMotion::begin_object(what, shape, placed, matrix, focus.x, focus.y);
   m_object_poly = 0;
 }
 
@@ -25,7 +25,7 @@ void FrameMotion::finish(polygon *list, u32 count)
     for (u32 i = 0; i < count; i++) if (list[i].object < m_objects.size()) polys[list[i].object]++;
     for (const polygon &p : m_outside) if (p.object < m_objects.size()) polys[p.object]++;
   }
-  Motion::finish(by_objects ? nullptr : polys.data());
+  ObjectMotion::finish(by_objects ? nullptr : polys.data());
   for (u32 i = 0; i < count; i++)
   {
     polygon &p = list[i];
@@ -61,7 +61,7 @@ void FrameMotion::keep_previous(const polygon *list, u32 count)
   for (const polygon &p : m_outside) add(p);
   for (u32 i = 0; i < count; i++) add(list[i]);
   m_outside.clear();
-  Motion::next();
+  ObjectMotion::next();
   m_planes.clear();
 }
 
@@ -78,8 +78,8 @@ std::vector<FrameMotion::u32> FrameMotion::weights(const polygon *list, u32 coun
 
 FrameMotion::Turns FrameMotion::turns(const polygon *list, u32 count) const
 {
-  if (by_objects) return Motion::turns();
-  Turns r = Motion::turns(weights(list, count).data());
+  if (by_objects) return ObjectMotion::turns();
+  Turns r = ObjectMotion::turns(weights(list, count).data());
   /* each object not too far from where it was in the previous list (else a camera cut, or the
    * object used again for another): told by most of its corners seen near the window, 80 pixels
    * at most and their depth by half at most; when none is (a road piece under the car, from far
@@ -116,15 +116,15 @@ FrameMotion::Turns FrameMotion::turns(const polygon *list, u32 count) const
       off_near[poly.object] += d < 0.25f * far;
     }
   }
-  r.near.assign(objects, 0);
+  r.close.assign(objects, 0);
   for (size_t o = 0; o < objects; o++)
-    r.near[o] = seen[o] ? 2 * seen_near[o] >= seen[o] : off[o] && off_near[o] == off[o];
+    r.close[o] = seen[o] ? 2 * seen_near[o] >= seen[o] : off[o] && off_near[o] == off[o];
   return r;
 }
 
 bool FrameMotion::scenery_axes(const polygon *list, u32 count, float up[3], float x[3], const float *near_up) const
 {
-  return Motion::scenery_axes(by_objects ? nullptr : weights(list, count).data(), up, x, near_up);
+  return ObjectMotion::scenery_axes(by_objects ? nullptr : weights(list, count).data(), up, x, near_up);
 }
 
 /* where a polygon was in the previous list: its corners there, or carried back with its object */
@@ -233,11 +233,11 @@ int FrameMotion::place(const polygon &poly, float t, const Turns &turns, poly_ve
   if (!previous(poly, before)) return -1;
   /* and its object not too far from where it was (turns()); else carried by its carrier, if that
    * is (the same picture of smoke over another car in the previous list) */
-  if (poly.object >= turns.near.size()) return -1;
-  if (!turns.near[poly.object])
+  if (poly.object >= turns.close.size()) return -1;
+  if (!turns.close[poly.object])
   {
     const int by = carrier(poly.object);
-    if (by < 0 || !turns.near[by] || (size_t(by) < turns.spins.size() && turns.spins[by]) || !carry_with(poly, by, before)) return -1;
+    if (by < 0 || !turns.close[by] || (size_t(by) < turns.spins.size() && turns.spins[by]) || !carry_with(poly, by, before)) return -1;
   }
   poly_vertex in[8], clipped[8];
   for (int i = 0; i < poly.corners; i++)
