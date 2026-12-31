@@ -20,10 +20,10 @@
 #include <cstring>
 #include <string>
 #include "machine.h"
-#include "memory.h"
+#include "bus.h"
 #include "sdl_front.h"
 #include "game_outputs.h"
-#include "i960_rt.h"
+#include "program.h"
 #include "../common/files.h"
 #include <SDL3/SDL_main.h>     /* on Windows, the WinMain that calls main() */
 #ifdef _WIN32
@@ -47,7 +47,7 @@ struct GameHost : Host
     front.frame(v, b, m.sound.sound.out);
     m.script(b);                                   /* tests: --press and --aim win over the window's inputs */
     if (b.frames % 300 == 0) m.nvram.save_later(); /* every few seconds, in case the program is killed; written on a thread */
-    if (front.quit) Machine::limit = 0;
+    if (front.quit) run_limit = 0;
   }
   bool restart() override { return front.restart; }
   void restarted() override { front.restarted(); }
@@ -147,7 +147,7 @@ int main(int argc, char **argv)
   front.sky_turn = m.sky_turn;
   if (!m.batch) window = true;                     /* started with no options: play (or --replay) */
   front.replaying = m.replay && window;
-  if (window && !m.steps_given) Machine::limit = ~0ull;
+  if (window && !m.steps_given) m.limit = ~0ull;
   std::string beside;                              /* data/ next to the program when it is not in the current directory */
   if (FILE *f = fopen(m.image, "rb")) fclose(f);
   else if (const char *base = SDL_GetBasePath()) { beside = std::string(base) + m.image; m.image = beside.c_str(); }

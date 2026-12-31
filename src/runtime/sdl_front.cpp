@@ -14,7 +14,7 @@
 #include "stats.h"
 #include "debug_jump.h"
 #include "bindings.h"
-#include "memory.h"
+#include "bus.h"
 #include "i960_rt.h"
 
 std::string SdlFront::find_dir(const char *name)

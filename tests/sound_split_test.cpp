@@ -1,11 +1,12 @@
-/* SoundHost::route (src/audio/sound_host.h), MUSIC and EFFECTS apart: each three-byte command
+/* SoundHost::route (the engine's sound_host.h) with this game's commands (vc2_board.h), MUSIC and
+ * EFFECTS apart: each three-byte command
  * a0 XX YY goes to the music board (XX 0x10, a tune), to the effects board (0x11 to 0x14,
  * effects and voices) or to both (anything else), byte by byte and as far apart as it came,
  * once its kind is known. A byte outside a command waits behind those still due.
  * SoundHost::when: what comes before the sound program has started waits for it (issue #105). */
 #include <cstdio>
 #include <memory>
-#include "sound_host.h"
+#include "vc2_board.h"
 
 static int failures = 0;
 
@@ -19,6 +20,7 @@ static int board_of(uint8_t kind)
 {
   auto host = std::make_unique<SoundHost>();   /* over 1 MB (two SCSPs' tables): not on the stack, 1 MB on Windows */
   SoundHost &h = *host;
+  vc2::wire_sound(h);
   h.split = true;
   h.route(0xa0, 10); h.route(kind, 11); h.route(0x01, 12);
   if (h.pending.size() != 3) return -1;
@@ -35,6 +37,7 @@ int main()
 
   auto host = std::make_unique<SoundHost>();
   SoundHost &h = *host;
+  vc2::wire_sound(h);
   h.split = true;
   h.route(0xa0, 100);
   h.route(0x10, 101);
@@ -53,7 +56,8 @@ int main()
 
   auto early = std::make_unique<SoundHost>();
   SoundHost &e = *early;
-  const uint64_t READY = SoundHost::READY, BYTE = SoundHost::BYTE_TIME;
+  vc2::wire_sound(e);
+  const uint64_t READY = vc2::SOUND_READY, BYTE = SoundHost::BYTE_TIME;
   check(e.when(46771) == READY && e.when(46785) == READY + BYTE && e.when(88944) == READY + 2 * BYTE,
         "bytes from before the sound program's start wait for it, in order and a byte's time apart");
   check(e.when(READY + 1) == READY + 3 * BYTE, "a byte that comes while those are going waits behind them");

@@ -1,4 +1,4 @@
-/* What the game and vcop2_headless share: the recompiled program on the machine of memory.h from
+/* What the game and vcop2_headless share: the recompiled program on the engine's Model 2 board from
  * its reset, the video and sound boards around it, the battery-backed memory and the scripted
  * inputs of the tests. Each program has its own main (main_game.cpp, main_headless.cpp); the
  * game hands the machine a Host, the window, which takes over at every frame.
@@ -29,17 +29,16 @@
  *   [--wide-scan FILE] (with --aim-side: the picture made as wide, and its sides measured each
  *                      frame of a stage: holes and pops, wide_scan.h; tools/wide_scan.py)
  *
- * --dump writes the machine state as tests/i960_ref/harness.cpp does, to compare the two. */
+ * --dump writes the machine state as the engine's reference interpreter does
+ * (i960_harness), to compare the two. */
 #pragma once
-#include <condition_variable>
 #include "wide_scan.h"
 #include <cstdint>
-#include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 #include "../video/video_host.h"
-#include "../audio/sound_host.h"
+#include "sound_host.h"
+#include "nvram.h"
 #include "debug_jump.h"
 
 struct Machine;
@@ -60,36 +59,11 @@ struct Host
   virtual long replay_next(Machine &, long i, long n) { return i + 1 < n ? i + 1 : -1; }
 };
 
-/* What the board keeps without power: the 16 KB of battery RAM (settings, bookkeeping,
- * high scores) and the 93C46 EEPROM. One small file: "VC2NV1", EEPROM words, RAM. */
-struct Nvram
-{
-  std::string path;
-
-  std::vector<uint8_t> image() const;
-  void load();
-  /* writes the file if something changed since the last time, and waits until it is written */
-  void save();
-  /* the same without waiting: the memory is copied now and written by a thread of its own, so
-   * a slow disk (or the antivirus looking at the new file) never holds the game (issue #54) */
-  void save_later();
-  /* the last save written, and the thread gone */
-  void stop();
-  ~Nvram() { stop(); }
-
-private:
-  std::vector<uint8_t> queued;   /* the last image handed to the writer (or read at the start) */
-  bool pending = false, busy = false, failed = false, quitting = false;
-  std::mutex lock;
-  std::condition_variable wake, done;
-  std::thread writer;
-  void write_loop();
-};
-
 struct Machine
 {
-  /* the run stops once the program has run this many instructions (rt_event) */
-  static inline uint64_t limit = 1000000;
+  /* the run stops once the program has run this many instructions; once it runs, the engine's
+   * run_limit (program.h) */
+  uint64_t limit = 1000000;
 
   const char *image = "data/program.bin";
   const char *dump = nullptr;
@@ -105,7 +79,7 @@ struct Machine
   bool steps_given = false;
   VideoHost video;
   SoundHost sound;
-  Nvram nvram;
+  Nvram nvram;                             /* the battery RAM and the EEPROM (the engine's nvram.h) */
   Host *host = nullptr;                    /* the window, if any; set before start() */
   bool has_video = false;
 

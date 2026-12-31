@@ -25,6 +25,52 @@ else()
     set(CMAKE_CXX_FLAGS_RELEASE "-O2")
 endif()
 
+# What is downloaded at build time (third_party/deps.txt: name, file, URL, SHA256): SDL3, NicoEngine
+# and the HD pack. build.bat and hub.toml download them first into third_party/downloads; a copy
+# there is used instead of the URL, so a file saved there by hand works too.
+include(FetchContent)
+function(vc2_dep name)
+    file(STRINGS ${CMAKE_SOURCE_DIR}/third_party/deps.txt line REGEX "^${name} ")
+    string(STRIP "${line}" line)
+    string(REGEX REPLACE "[ \t]+" ";" line "${line}")
+    list(GET line 1 file)
+    list(GET line 2 url)
+    list(GET line 3 hash)
+    if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/downloads/${file})
+        set(url ${CMAKE_SOURCE_DIR}/third_party/downloads/${file})
+    endif()
+    set(${name}_URL ${url} PARENT_SCOPE)
+    set(${name}_HASH SHA256=${hash} PARENT_SCOPE)
+endfunction()
+
+# NicoEngine: the Model 2 board the game runs on, its sound, what is on screen and the stage's map
+# are the engine's Model 2 kit (its model2/, docs/MODEL2_BOARD.md there), and so are the tools that
+# recompile the ROM's programs (its tools/model2/, run by tools/*.py here). Its sources are compiled
+# into the game, from that repository at the commit deps.txt fixes (tools/pin_engine.py moves it), or
+# from a checkout:
+#   cmake ... -DNICO_ENGINE_DIR=<a NicoEngine checkout>
+# Unpacked with the time of unpacking on its files, not the commit's (DOWNLOAD_EXTRACT_TIMESTAMP
+# FALSE): it lands in the same folder whatever its version, and with older times what the last build
+# made of the previous one would not be built again
+set(NICO_ENGINE_DIR "" CACHE PATH "A NicoEngine checkout (empty: downloaded at the commit in third_party/deps.txt)")
+file(TO_CMAKE_PATH "${NICO_ENGINE_DIR}" NICO_ENGINE_DIR)
+if(NOT NICO_ENGINE_DIR)
+    vc2_dep(NicoEngine)
+    # (SOURCE_SUBDIR: a folder with no CMakeLists.txt, so only its sources are taken, not its project)
+    FetchContent_Declare(nicoengine
+        URL ${NicoEngine_URL}
+        URL_HASH ${NicoEngine_HASH}
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+        SOURCE_SUBDIR model2/board)
+    FetchContent_MakeAvailable(nicoengine)
+    set(NICO_ENGINE_DIR ${nicoengine_SOURCE_DIR})   # (not in the cache: the next configure takes the commit fixed then)
+endif()
+if(NOT EXISTS ${NICO_ENGINE_DIR}/model2/world/world.cpp)
+    message(FATAL_ERROR "The NicoEngine in ${NICO_ENGINE_DIR} has no Model 2 kit with a world map (model2/world): pin a newer one (tools/pin_engine.py)")
+endif()
+message(STATUS "The Model 2 kit: NicoEngine's, from ${NICO_ENGINE_DIR}")
+include(${NICO_ENGINE_DIR}/model2/kit.cmake)
+
 # Code generated from the ROM before CMake runs (derived from the ROM, never
 # version-controlled): the i960 program by tools/recomp.py and the geometry
 # coprocessor's program by tools/recomp_tgp.py. build.bat and tools/build.sh
@@ -54,7 +100,7 @@ find_package(Threads REQUIRED)
 # of tools/recomp_m68k.py). When cross-compiling they cannot be the ones built
 # here: HOST_TOOLS names the folder of a native build that has them.
 set(HOST_TOOLS "" CACHE PATH "Build folder of a native build, for its generator programs (cross-compiling)")
-set(MUSASHI_DIR ${CMAKE_SOURCE_DIR}/third_party/musashi)
+set(MUSASHI_DIR ${NICO_ENGINE_DIR}/third_party/musashi)
 set(MUSASHI_GEN ${CMAKE_BINARY_DIR}/musashi)
 if(HOST_TOOLS)
     set(M68KMAKE ${HOST_TOOLS}/m68kmake)
@@ -77,15 +123,18 @@ add_custom_command(OUTPUT ${MUSASHI_GEN}/m68kops.c ${MUSASHI_GEN}/m68kops.h
     COMMENT "Musashi opcode handlers")
 
 if(NOT HOST_TOOLS)
-    add_executable(m68k_dasm tools/m68k_dasm.c ${MUSASHI_DIR}/m68kdasm.c)
-    add_executable(m68k_ops tools/m68k_ops.c ${MUSASHI_DIR}/m68kcpu.c ${MUSASHI_GEN}/m68kops.h)
+    add_executable(m68k_dasm ${NICO_ENGINE_DIR}/tools/model2/m68k_dasm.c ${MUSASHI_DIR}/m68kdasm.c)
+    add_executable(m68k_ops ${NICO_ENGINE_DIR}/tools/model2/m68k_ops.c ${MUSASHI_DIR}/m68kcpu.c ${MUSASHI_DIR}/softfloat/softfloat.c ${MUSASHI_GEN}/m68kops.h)
     foreach(t m68k_dasm m68k_ops)
         target_include_directories(${t} PRIVATE ${MUSASHI_DIR} ${MUSASHI_GEN})
         # helpers the build runs once, on the way to the 68000 code: quicker to build unoptimised
         target_compile_options(${t} PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/Od,-O0>)
+        if(NOT WIN32)
+            target_link_libraries(${t} PRIVATE m)
+        endif()
     endforeach()
     # m68k_ops.c includes the generated m68kops.c
-    set_source_files_properties(tools/m68k_ops.c PROPERTIES OBJECT_DEPENDS ${MUSASHI_GEN}/m68kops.c)
+    set_source_files_properties(${NICO_ENGINE_DIR}/tools/model2/m68k_ops.c PROPERTIES OBJECT_DEPENDS ${MUSASHI_GEN}/m68kops.c)
     set(M68K_DASM $<TARGET_FILE:m68k_dasm>)
     set(M68K_OPS $<TARGET_FILE:m68k_ops>)
 endif()
@@ -100,7 +149,8 @@ else()
         COMMAND ${CMAKE_COMMAND} -E make_directory ${M68K_GEN_DIR}
         COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/recomp_m68k.py ${DATA_DIR}/sound_program.bin
                 ${M68K_GEN_DIR} ${M68K_DASM} ${M68K_OPS} ${MUSASHI_GEN}/m68kops.c
-        DEPENDS ${CMAKE_SOURCE_DIR}/tools/recomp_m68k.py ${DATA_DIR}/sound_program.bin
+        DEPENDS ${CMAKE_SOURCE_DIR}/tools/recomp_m68k.py ${CMAKE_SOURCE_DIR}/tools/model2_game.py
+                ${NICO_ENGINE_DIR}/tools/model2/recomp_m68k.py ${DATA_DIR}/sound_program.bin
                 ${M68K_DASM} ${M68K_OPS} ${MUSASHI_GEN}/m68kops.c
         COMMENT "Recompiling the 68000 sound program")
 endif()
@@ -155,23 +205,6 @@ endforeach()
 add_custom_target(shaders DEPENDS ${SHADER_HEADERS})
 
 # SDL3 (window, input, sound output), built from its source on every system
-# (third_party/deps.txt: file, URL, SHA256). build.bat and hub.toml download it
-# first into third_party/downloads; a copy there is used instead of the URL,
-# so a file saved there by hand works too.
-include(FetchContent)
-function(vc2_dep name)
-    file(STRINGS ${CMAKE_SOURCE_DIR}/third_party/deps.txt line REGEX "^${name} ")
-    string(STRIP "${line}" line)
-    string(REGEX REPLACE "[ \t]+" ";" line "${line}")
-    list(GET line 1 file)
-    list(GET line 2 url)
-    list(GET line 3 hash)
-    if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/downloads/${file})
-        set(url ${CMAKE_SOURCE_DIR}/third_party/downloads/${file})
-    endif()
-    set(${name}_URL ${url} PARENT_SCOPE)
-    set(${name}_HASH SHA256=${hash} PARENT_SCOPE)
-endfunction()
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
@@ -198,31 +231,26 @@ include(cmake/hd_pack.cmake)
 # The sound board (68000 and SCSP), compiled once for the game and for the
 # tests that use it alone (sound_jukebox)
 add_library(sound OBJECT
-    src/audio/sound_board.cpp
-    src/audio/scsp.cpp
-    src/audio/scspdsp.cpp
+    ${NICO_MODEL2_SOUND_SOURCES}
     ${MUSASHI_DIR}/m68kcpu.c
+    ${MUSASHI_DIR}/softfloat/softfloat.c
     ${MUSASHI_GEN}/m68kops.c
     ${M68K_GEN}
 )
-target_include_directories(sound PUBLIC src/audio ${MUSASHI_DIR} ${MUSASHI_GEN})
+target_include_directories(sound PUBLIC ${NICO_MODEL2_INCLUDE} ${MUSASHI_DIR} ${MUSASHI_GEN})
 if(NOT MSVC)
-    set_source_files_properties(${MUSASHI_DIR}/m68kcpu.c ${MUSASHI_GEN}/m68kops.c ${M68K_GEN}
+    set_source_files_properties(${MUSASHI_DIR}/m68kcpu.c ${MUSASHI_DIR}/softfloat/softfloat.c ${MUSASHI_GEN}/m68kops.c ${M68K_GEN}
         PROPERTIES COMPILE_OPTIONS -w)
 endif()
 
 # The machine: everything but the program's main(), shared by the game and by
 # the headless program the tests use
 add_library(machine OBJECT
-    src/runtime/i960_rt.cpp
+    ${NICO_MODEL2_BOARD_SOURCES}
     src/runtime/wide_scenery.cpp
     src/world/world.cpp src/world/view.cpp src/world/m2_model.cpp src/world/weld.cpp
     src/runtime/steady_turns.cpp
     src/runtime/debug_jump.cpp
-    src/runtime/memory.cpp
-    src/runtime/model2_board.cpp
-    src/runtime/model2_tgp.cpp
-    src/runtime/mb86233.cpp
     src/video/model2_video.cpp
     src/video/frame_motion.cpp
     src/video/sys24_tiles.cpp
@@ -234,19 +262,18 @@ add_library(machine OBJECT
     ${TGP_GEN}
     ${GEN_SOURCES}
 )
-target_include_directories(machine PUBLIC src/runtime src/audio src/video ${MUSASHI_DIR} ${MUSASHI_GEN})
+target_include_directories(machine PUBLIC src/runtime src/audio src/video ${NICO_MODEL2_INCLUDE} ${MUSASHI_DIR} ${MUSASHI_GEN})
 target_include_directories(machine PRIVATE third_party/stb)
 if(NOT MSVC)
     # third-party and generated code: their warnings are not ours to fix
     set_source_files_properties(${TGP_GEN} ${GEN_SOURCES} PROPERTIES COMPILE_OPTIONS -w)
 endif()
 
-# Warnings for our own code. The ports of MAME (model2_video.cpp, mb86233.cpp, scsp*.cpp, the
-# i960 interpreter) keep the code as upstream has it, warnings included
+# Warnings for our own code. The ports of MAME (model2_video.cpp; the engine's kit has the rest) keep the code as upstream has it, warnings included
 # The machine as both programs run it (machine.h), and the game's window around it
 # RECORDS: the totals and achievements (stats.h), their files written by the disk writer
 set(VC2_STATS_SOURCES src/runtime/stats.cpp src/runtime/achievements_csv.cpp src/runtime/disk_writer.cpp)
-set(VC2_MACHINE_SOURCES src/runtime/machine.cpp src/runtime/game_outputs.cpp src/audio/sound_host.cpp src/video/video_host.cpp src/video/snapshot.cpp src/video/wide_scan.cpp
+set(VC2_MACHINE_SOURCES src/runtime/machine.cpp src/runtime/game_outputs.cpp src/video/video_host.cpp src/video/snapshot.cpp src/video/wide_scan.cpp
     ${VC2_STATS_SOURCES})
 # The achievement icons (res/achievements/*.png) built into the program as byte
 # arrays (achievement_icons.h): the game writes them next to
@@ -272,11 +299,11 @@ set(VC2_WORLD_SOURCES src/world/world.cpp src/world/view.cpp src/world/m2_model.
 set(VC2_OWN_SOURCES
     ${VC2_WORLD_SOURCES} tests/world_test.cpp
     src/runtime/main_game.cpp src/runtime/main_headless.cpp ${VC2_MACHINE_SOURCES} ${VC2_WINDOW_SOURCES}
-    src/runtime/i960_rt.cpp src/runtime/wide_scenery.cpp src/runtime/steady_turns.cpp src/runtime/debug_jump.cpp src/runtime/memory.cpp src/runtime/model2_board.cpp
-    src/runtime/model2_tgp.cpp src/video/frame_motion.cpp src/video/sys24_tiles.cpp src/video/hud_pack.cpp src/audio/sound_board.cpp
+    src/runtime/wide_scenery.cpp src/runtime/steady_turns.cpp src/runtime/debug_jump.cpp
+    src/video/frame_motion.cpp src/video/sys24_tiles.cpp src/video/hud_pack.cpp
     src/scene/mesh.cpp src/scene/board.cpp src/scene/gpu.cpp src/scene/motion.cpp
     src/ui/frontend.cpp src/ui/splash_video.cpp src/ui/menu_music.cpp
-    tests/menu_shots.cpp tests/sound_jukebox.cpp tests/eeprom_test.cpp tests/player_slots_test.cpp tests/i960_ref/harness.cpp
+    tests/menu_shots.cpp tests/sound_jukebox.cpp tests/player_slots_test.cpp
     tests/settings_test.cpp tests/bindings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp tests/scene_test.cpp tests/motion_test.cpp
     tests/stats_test.cpp tests/achievements_csv_test.cpp
     tests/no_rom/i960_gen.cpp tests/no_rom/tgp_gen.cpp)
@@ -333,15 +360,10 @@ if(VC2_TESTS)
         target_link_libraries(vcop2_headless PRIVATE ws2_32)   # GUN OUTPUTS' server (--outputs-port)
     endif()
 
-    add_executable(i960_harness
-        tests/i960_ref/harness.cpp
-        tests/i960_ref/i960_core.cpp
-        src/runtime/memory.cpp
-        src/runtime/model2_board.cpp
-        src/runtime/model2_tgp.cpp
-        src/runtime/mb86233.cpp)
+    add_executable(i960_harness ${NICO_MODEL2_REFERENCE_SOURCES})
+    target_include_directories(i960_harness PRIVATE ${NICO_MODEL2_INCLUDE})
     if(NOT MSVC)
-        set_source_files_properties(tests/i960_ref/i960_core.cpp PROPERTIES COMPILE_OPTIONS -w)
+        set_source_files_properties(${NICO_ENGINE_DIR}/model2/reference/i960_core.cpp PROPERTIES COMPILE_OPTIONS -w)
     endif()
 
     # the PC menu's pages drawn to files, to look at them without a window:
@@ -352,7 +374,7 @@ if(VC2_TESTS)
 
     # the game's tunes one by one, from the sound board alone (tests/sound_jukebox.cpp)
     add_executable(sound_jukebox tests/sound_jukebox.cpp $<TARGET_OBJECTS:sound>)
-    target_include_directories(sound_jukebox PRIVATE src/audio ${MUSASHI_DIR} ${MUSASHI_GEN})
+    target_include_directories(sound_jukebox PRIVATE ${NICO_MODEL2_INCLUDE} ${MUSASHI_DIR} ${MUSASHI_GEN})
 
     # RECORDS (src/runtime/stats.cpp): stages, continues, routes and the achievements from made-up game frames
     add_executable(stats_test tests/stats_test.cpp ${VC2_STATS_SOURCES})
@@ -364,10 +386,6 @@ if(VC2_TESTS)
     target_include_directories(achievements_csv_test PRIVATE src/runtime ${ICONS_DIR})
     target_link_libraries(achievements_csv_test PRIVATE Threads::Threads)
     add_test(NAME achievements_csv COMMAND achievements_csv_test WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-
-    add_executable(eeprom_test tests/eeprom_test.cpp)
-    target_include_directories(eeprom_test PRIVATE src/runtime)
-    add_test(NAME eeprom COMMAND eeprom_test)
 
     # what a gamepad's START does: credit and start, join, or the pause (no SDL, no ROM)
     add_executable(player_slots_test tests/player_slots_test.cpp src/runtime/player_slots.cpp)
@@ -386,12 +404,12 @@ if(VC2_TESTS)
     target_link_libraries(settings_test PRIVATE Threads::Threads)
     add_test(NAME settings COMMAND settings_test)
     # a screen position into the gun board's values, wide sides and reload (Model2Board::aim)
-    add_executable(gun_aim_test tests/gun_aim_test.cpp src/runtime/model2_board.cpp src/runtime/model2_tgp.cpp src/runtime/mb86233.cpp)
-    target_include_directories(gun_aim_test PRIVATE src/runtime)
+    add_executable(gun_aim_test tests/gun_aim_test.cpp ${NICO_ENGINE_DIR}/model2/board/model2_board.cpp ${NICO_ENGINE_DIR}/model2/board/model2_tgp.cpp ${NICO_ENGINE_DIR}/model2/board/mb86233.cpp)
+    target_include_directories(gun_aim_test PRIVATE src/runtime ${NICO_MODEL2_INCLUDE} ${MUSASHI_DIR} ${MUSASHI_GEN})
     add_test(NAME gun_aim COMMAND gun_aim_test)
     # MUSIC and EFFECTS apart: which sound board each command goes to (SoundHost::route)
-    add_executable(sound_split_test tests/sound_split_test.cpp src/audio/sound_host.cpp $<TARGET_OBJECTS:sound>)
-    target_include_directories(sound_split_test PRIVATE src/audio src/runtime ${MUSASHI_DIR} ${MUSASHI_GEN})
+    add_executable(sound_split_test tests/sound_split_test.cpp $<TARGET_OBJECTS:sound>)
+    target_include_directories(sound_split_test PRIVATE src/runtime ${NICO_MODEL2_INCLUDE} ${MUSASHI_DIR} ${MUSASHI_GEN})
     add_test(NAME sound_split COMMAND sound_split_test)
     # the window's sound: peaks brought down smoothly, not cut flat (src/audio/limiter.h)
     add_executable(limiter_test tests/limiter_test.cpp)

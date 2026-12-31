@@ -1,4 +1,4 @@
-/* Scenery for the sides of a wide picture (tools/recomp.py HOOKS, i960_rt.h).
+/* Scenery for the sides of a wide picture (tools/model2_game.py BEFORE, game_hooks.h).
  *
  * Virtua Cop 2 does not test what the camera sees for most of its scenery: the stage data says
  * it. Each stage and route (0x502010, 0x5060ec) is cut in stretches of the camera's ride
@@ -62,6 +62,7 @@
 #include <unordered_set>
 #include <vector>
 
+bool rt_gun_wide = false;
 float rt_wide_side = 0.f;
 bool rt_world_map = false;
 bool rt_world_known = false;

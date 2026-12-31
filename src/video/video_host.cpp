@@ -10,8 +10,8 @@
 #include "../common/workers.h"
 #include "sys24_tiles.h"
 #include "wide_hud.h"
-#include "../runtime/memory.h"
-#include "../runtime/i960_rt.h"
+#include "bus.h"
+#include "i960_rt.h"
 #include "../common/files.h"
 
 bool VideoHost::start(const std::string &datadir, Model2Board &b)

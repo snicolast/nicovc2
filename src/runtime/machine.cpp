@@ -1,160 +1,21 @@
-/* Machine (machine.h), and what the recompiled program asks of its host (i960_rt.h): memory,
- * events and the IAC messages */
+/* Machine (machine.h) */
 #include "machine.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include "tgp_native.h"
-#include "i960_rt.h"
-#include "memory.h"
+#include "program.h"
+#include "bus.h"
 #include "dump_state.h"
 #include "debug_jump.h"
 #include "game_outputs.h"
 #include "game_state.h"
 #include "stats.h"
+#include "vc2_board.h"
 #include "../common/files.h"
 #include "../common/screen.h"
 #include <cmath>
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>                   /* MoveFileExA (Nvram::save) */
-#endif
-
-/* ---- the program's host ---- */
-
-uint32_t mem_read(uint32_t a, int bytes) { return bus_read(a, bytes); }
-void mem_write(uint32_t a, uint32_t v, int bytes) { bus_write(a, v, bytes); }
-
-struct Stop {};
-#ifdef RT_TRACE
-uint64_t rt_trace_from = ~0ull, rt_trace_to = 0;
-void rt_trace(Ctx &c, uint32_t a) { printf("%llu %08x\n", (unsigned long long)c.insns, a); }
-#endif
-struct Reinit { uint32_t sat, prcb, ip; };
-
-void rt_event(Ctx &c, uint32_t to)
-{
-  if (c.insns >= Machine::limit) throw Stop{};
-  c.ip = to;
-  Model2Board &b = bus_board();
-  static FILE *ev = getenv("EVENT_LOG") ? fopen(getenv("EVENT_LOG"), "w") : nullptr;   /* debugging aid */
-  if (ev) fprintf(ev, "%llu %08x\n", (unsigned long long)c.insns, to);
-  b.advance(c.insns);
-  for (int l = 0; l < 4; l++) { if (b.dropped & (1 << l)) rt_set_input(c, l, 0); rt_set_input(c, l, b.line(l)); }
-  b.dropped = 0;
-  rt_check_immediate(c);
-  c.next_event = std::min<uint64_t>(b.next_event(), Machine::limit);
-  c.ip = to;
-}
-
-void rt_synmov(Ctx &c, uint32_t dst, uint32_t src, int words)
-{
-  if (words == 4 && dst == 0xff000010)            /* IAC message (MAME send_iac) */
-  {
-    uint32_t m[4] = {rd32(src), rd32(src + 4), rd32(src + 8), rd32(src + 12)};
-    if ((m[0] >> 24) == 0x93) throw Reinit{m[1], m[2], m[3]};
-    return;
-  }
-  if (words == 1 && dst == 0xff000004) { c.icr = rd32(src); return; }   /* interrupt control register */
-  for (int i = 0; i < words; i++) wr32(dst + 4 * i, rd32(src + 4 * i));
-}
-
-/* ---- battery-backed memory ---- */
-
-/* `to` replaced by `from` in one step: a crash in between leaves the old file or the new one,
- * never neither (a plain rename does not replace a file on Windows) */
-static bool replace_file(const std::string &from, const std::string &to)
-{
-#ifdef _WIN32
-  return MoveFileExA(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-#else
-  return rename(from.c_str(), to.c_str()) == 0;
-#endif
-}
-
-std::vector<uint8_t> Nvram::image() const
-{
-  std::vector<uint8_t> d = {'V', 'C', '2', 'N', 'V', '1', 0, 0};
-  for (uint16_t w : bus_board().eeprom.mem) { d.push_back(uint8_t(w)); d.push_back(uint8_t(w >> 8)); }
-  const std::vector<uint8_t> &ram = bus_ram(Ram::Backup1);
-  d.insert(d.end(), ram.begin(), ram.end());
-  return d;
-}
-
-void Nvram::load()
-{
-  if (path.empty()) return;
-  std::vector<uint8_t> now = image(), d(now.size());
-  FILE *f = fopen(path.c_str(), "rb");
-  const bool ok = f && fread(d.data(), 1, d.size(), f) == d.size() && !memcmp(d.data(), now.data(), 8);
-  if (f) fclose(f);
-  if (!ok) return;                               /* no file yet (or not ours): the board starts blank */
-  for (int i = 0; i < 64; i++) bus_board().eeprom.mem[i] = uint16_t(d[8 + i * 2] | d[9 + i * 2] << 8);
-  std::copy(d.begin() + 8 + 128, d.end(), bus_ram(Ram::Backup1).begin());
-  queued = d;
-}
-
-void Nvram::save_later()
-{
-  if (path.empty()) return;
-  std::vector<uint8_t> d = image();
-  std::lock_guard<std::mutex> g(lock);
-  if (d == queued && !failed) return;
-  queued = std::move(d);
-  pending = true;
-  failed = false;
-  if (!writer.joinable()) writer = std::thread(&Nvram::write_loop, this);
-  wake.notify_one();
-}
-
-void Nvram::save()
-{
-  save_later();
-  std::unique_lock<std::mutex> g(lock);
-  done.wait(g, [&] { return !pending && !busy; });
-}
-
-void Nvram::stop()
-{
-  {
-    std::lock_guard<std::mutex> g(lock);
-    if (!writer.joinable()) return;
-    quitting = true;
-    wake.notify_one();
-  }
-  writer.join();                                 /* the writer finishes what was pending first */
-  quitting = false;
-}
-
-void Nvram::write_loop()
-{
-  std::unique_lock<std::mutex> g(lock);
-  for (;;)
-  {
-    wake.wait(g, [&] { return pending || quitting; });
-    if (!pending) return;
-    const std::vector<uint8_t> d = queued;
-    pending = false;
-    busy = true;
-    g.unlock();
-    const std::string tmp = path + ".tmp";
-    FILE *f = fopen(tmp.c_str(), "wb");
-    bool ok = f != nullptr;
-    if (f)
-    {
-      ok = fwrite(d.data(), 1, d.size(), f) == d.size();
-      ok = fclose(f) == 0 && ok && replace_file(tmp, path);
-      if (!ok) remove(tmp.c_str());
-    }
-    g.lock();
-    busy = false;
-    if (!ok && !pending) failed = true;          /* tried again at the next save */
-    done.notify_all();
-  }
-}
 
 /* ---- the machine ---- */
 
@@ -342,6 +203,7 @@ static void on_frame(VideoHost &v, Model2Board &b)
 bool Machine::start(std::string &error)
 {
   g_machine = this;
+  vc2::wire_board(bus_board());
   if (!bus_load(image))
   {
     error = std::string("cannot read ") + image + "\n(the data extracted from the ROM set with tools/romtool.py goes in the data directory)";
@@ -349,10 +211,13 @@ bool Machine::start(std::string &error)
   }
   if (!getenv("TGP_INTERPRETER")) { bus_board().wiring.tgp_native = &tgp_native; bus_board().connect(); }   /* the harness keeps the interpreter */
   const std::string datadir = files::dir_of(image);
+  nvram.id = {'V', 'C', '2', 'N', 'V', '1', 0, 0};
   nvram.load();
   /* tests: VC2_STATS_TEST=FOLDER/ counts RECORDS without the menu, its save/ in that folder */
   if (const char *dir = getenv("VC2_STATS_TEST"); dir && !replay) stats_init(dir);
   const bool with_sound = wav != nullptr || host;
+  vc2::wire_sound(sound);
+  sound.log_bytes = getenv("VC2_SOUND_LOG") != nullptr;
   if (getenv("M68K_INTERPRETER")) sound.sound.use_native = false;
   if (host) sound.split = true;                  /* MUSIC and EFFECTS in the menu */
   if (with_sound && !sound.start(datadir, bus_board(), wav))
@@ -431,26 +296,16 @@ void Machine::run()
     return;
   }
   Ctx c;
+  run_limit = limit;
   for (;;)
   {
-    c = Ctx();                                    /* MAME device_reset */
-    c.sat = rd32(0); c.prcb = rd32(4); c.ip = rd32(12);
-    c.r[FP] = rd32(c.prcb + 24); c.r[SP] = c.r[FP] + 64;
-    c.next_event = std::min<uint64_t>(bus_board().next_event(), limit);
-    bus_board().wiring.clock = &c.insns;
-    bus_board().wiring.notify = &c.next_event;
-    for (;;)
-    {
-      try { rt_dispatch(c, c.ip, 0); printf("returned to the top with ip %08x\n", c.ip); break; }
-      catch (Stop &) { break; }
-      catch (Reinit &r) { c.sat = r.sat; c.prcb = r.prcb; c.ip = r.ip; printf("IAC reinit -> %08x\n", r.ip); }
-    }
+    run_program(c);
     if (host && host->restart())                  /* QUIT TO MAIN MENU: the machine from its reset, same window */
     {
       printf("reset after %llu frames\n", (unsigned long long)bus_board().frames);
       reset();
       host->restarted();
-      limit = ~0ull;
+      run_limit = ~0ull;
       continue;
     }
     break;
