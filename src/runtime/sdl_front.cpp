@@ -743,6 +743,7 @@ void SdlFront::game_options(VideoHost &v)
   v.no_flash = !fe.settings.cur().shot_flash;     /* SHOT FLASH */
   v.video->m_sun.on = sun;                       /* SUN, for the lists from now on */
   v.video->m_steady_light = !fe.settings.running && !check.on;   /* STEADY LIGHT: PC EDITION's */
+  v.video->m_seen_inside = !fe.settings.running && !check.on;    /* SEEN INSIDE: PC EDITION's */
   static const bool between_test = getenv("VC2_SHOT_T") != nullptr;   /* (tests: --gpu-check's pictures between two lists) */
   v.video->m_steady_cockpit = !check.on || between_test;   /* STEADY COCKPIT: both editions */
   v.video->m_heli_front = !check.on;             /* HELICOPTER IN FRONT: both editions, as REAL DEPTH */

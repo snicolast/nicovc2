@@ -2,6 +2,7 @@
  * (model2_3d_process_polygon). */
 #include "gpu.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace scene {
@@ -54,6 +55,23 @@ void gpu_faces(const Mesh &mesh, uint32_t links, uint32_t texture_points, uint32
       g.flags = (even_u ? GpuFace::U_EVEN : 0) | (even_v ? GpuFace::V_EVEN : 0);
     }
   });
+}
+
+float insides_depth(const float matrix[4][4], const float box[6])
+{
+  constexpr float NEAR_IT = 0.1f;   /* world units */
+  bool in_box = true;
+  float farthest = matrix[3][2];
+  for (int k = 0; k < 3; k++)
+  {
+    const float *axis = matrix[k];
+    const float size2 = axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2];
+    if (!(size2 > 0.f)) return 0.f;
+    const float eye = -(axis[0] * matrix[3][0] + axis[1] * matrix[3][1] + axis[2] * matrix[3][2]) / size2, margin = NEAR_IT / std::sqrt(size2);
+    in_box = in_box && eye > box[k] - margin && eye < box[3 + k] + margin;
+    farthest += std::max(box[k] * axis[2], box[3 + k] * axis[2]);
+  }
+  return in_box ? 0.f : std::max(farthest, 0.f);
 }
 
 uint64_t texture_words_hash(const Mesh &mesh, uint32_t links, uint32_t texture_points, uint32_t texture_headers, const TextureWords &words)

@@ -4846,6 +4846,17 @@ void Model2Video::scene_faces_for(const scene::Instance &in, SceneMore &more)
   std::copy(look.box, look.box + 6, more.box);
 }
 
+/* SEEN INSIDE: some of the game's cars are a shell of one-sided faces with holes for windows and
+ * nothing modelled inside. The board leaves out a face seen from behind, so what shows through a
+ * window is the street and not the car's other side, as if half of it were missing. The rest of
+ * its cars have dark glass or an inside of their own, which faces seen from behind would only
+ * cover. By the models' addresses, with their numbers in the table (MODELS) */
+static bool hollow_car(u32 model)
+{
+  static constexpr u32 CARS[] = {0x83780f /* 649 */, 0x837fcc /* 650 */, 0x843347 /* 757 */, 0x852969 /* 927 */, 0x880181 /* 1530 */};
+  return std::find(std::begin(CARS), std::end(CARS), model) != std::end(CARS);
+}
+
 void Model2Video::export_scene(ScenePicture &out, bool between) const
 {
   using scene::GpuInstance;
@@ -4995,6 +5006,8 @@ void Model2Video::export_scene(ScenePicture &out, bool between) const
     }
     out.boxes.emplace_back();
     std::copy(more.box, more.box + 6, out.boxes.back().begin());
+    g.insides = m_seen_inside && !shadow_only && int(in.window) == scene_window && hollow_car(in.model) ? scene::insides_depth(g.matrix, more.box) : 0.f;
+    std::fill(std::begin(g.unused), std::end(g.unused), 0.f);
     models.push_back(in.model);
     {   /* the planes its polygons are cut by, as the rasterizer makes them from its window (model2_3d_push) */
       const int16_t *c = w.center[in.center & 3];
