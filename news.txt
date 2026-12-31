@@ -11,6 +11,10 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[32] 2026-12-31
+- Parked cars with open windows no longer look hollow: you can see their other side through them (PC EDITION)
+- Under the hood: Motion Smooth and the 2D layers now run on NicoEngine too. They look the same
+
 [31] 2026-12-31
 - Under the hood: the game's program, board and sound now run on NicoEngine, the engine our other games share. It plays the same
 - Steadier sun and shadows in the attract demo
