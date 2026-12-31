@@ -65,8 +65,8 @@ if(NOT NICO_ENGINE_DIR)
     FetchContent_MakeAvailable(nicoengine)
     set(NICO_ENGINE_DIR ${nicoengine_SOURCE_DIR})   # (not in the cache: the next configure takes the commit fixed then)
 endif()
-if(NOT EXISTS ${NICO_ENGINE_DIR}/model2/world/world.cpp)
-    message(FATAL_ERROR "The NicoEngine in ${NICO_ENGINE_DIR} has no Model 2 kit with a world map (model2/world): pin a newer one (tools/pin_engine.py)")
+if(NOT EXISTS ${NICO_ENGINE_DIR}/model2/motion/object_motion.cpp)
+    message(FATAL_ERROR "The NicoEngine in ${NICO_ENGINE_DIR} has no Model 2 kit with the objects' motion (model2/motion): pin a newer one (tools/pin_engine.py)")
 endif()
 # The game had its own copy of these headers before it took NicoEngine's. An update that only
 # copies files over an older folder (update.bat's first one after a "Download ZIP") leaves them,
@@ -260,9 +260,10 @@ if(NOT MSVC)
         PROPERTIES COMPILE_OPTIONS -w)
 endif()
 
-# What of the kit's scene this port draws from: the models as meshes, and the
-# board's words from them (its own display list and tile planes are in src/video)
-set(VC2_SCENE_SOURCES ${NICO_ENGINE_DIR}/model2/scene/mesh.cpp ${NICO_ENGINE_DIR}/model2/scene/board_words.cpp)
+# What of the kit's scene this port draws from: the models as meshes, the
+# board's words from them, and the 2D planes (its own display list is in src/video)
+set(VC2_SCENE_SOURCES ${NICO_ENGINE_DIR}/model2/scene/mesh.cpp ${NICO_ENGINE_DIR}/model2/scene/board_words.cpp
+    ${NICO_ENGINE_DIR}/model2/scene/tile_planes.cpp ${NICO_ENGINE_DIR}/model2/scene/sky_panorama.cpp)
 
 # The machine: everything but the program's main(), shared by the game and by
 # the headless program the tests use
@@ -270,15 +271,14 @@ add_library(machine OBJECT
     ${NICO_MODEL2_BOARD_SOURCES}
     ${VC2_SCENE_SOURCES}
     ${NICO_MODEL2_WORLD_SOURCES}
+    ${NICO_MODEL2_MOTION_SOURCES}
     src/runtime/wide_scenery.cpp
     src/runtime/steady_turns.cpp
     src/runtime/debug_jump.cpp
     src/video/model2_video.cpp
     src/video/frame_motion.cpp
-    src/video/sys24_tiles.cpp
     src/video/hud_pack.cpp
     src/scene/gpu.cpp
-    src/scene/motion.cpp
     ${TGP_GEN}
     ${GEN_SOURCES}
 )
@@ -316,8 +316,8 @@ set(VC2_WINDOW_SOURCES
 set(VC2_OWN_SOURCES
     src/runtime/main_game.cpp src/runtime/main_headless.cpp ${VC2_MACHINE_SOURCES} ${VC2_WINDOW_SOURCES}
     src/runtime/wide_scenery.cpp src/runtime/steady_turns.cpp src/runtime/debug_jump.cpp
-    src/video/frame_motion.cpp src/video/sys24_tiles.cpp src/video/hud_pack.cpp
-    src/scene/gpu.cpp src/scene/motion.cpp
+    src/video/frame_motion.cpp src/video/hud_pack.cpp
+    src/scene/gpu.cpp
     src/ui/frontend.cpp src/ui/splash_video.cpp src/ui/menu_music.cpp
     tests/menu_shots.cpp tests/sound_jukebox.cpp tests/player_slots_test.cpp
     tests/settings_test.cpp tests/bindings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp tests/scene_test.cpp tests/motion_test.cpp
@@ -449,7 +449,7 @@ if(VC2_TESTS)
     target_include_directories(scene_test PRIVATE ${NICO_MODEL2_INCLUDE})
     add_test(NAME scene COMMAND scene_test)
     # MOTION SMOOTH: an object's motion between two lists as matrices against its polygons placed one by one (no ROM)
-    add_executable(motion_test tests/motion_test.cpp src/video/frame_motion.cpp src/scene/motion.cpp)
+    add_executable(motion_test tests/motion_test.cpp src/video/frame_motion.cpp ${NICO_MODEL2_MOTION_SOURCES})
     target_include_directories(motion_test PRIVATE ${NICO_MODEL2_INCLUDE})
     add_test(NAME motion COMMAND motion_test)
 

@@ -37,6 +37,7 @@ namespace {
 
 constexpr int W = screen::WIDTH, H = screen::HEIGHT;
 constexpr int MAP = 4096;              /* cells in a map: 64 x 64 */
+constexpr uint16_t TILE = 0x3fff;      /* the tile's number in a cell */
 constexpr int PAD = 4;                 /* empty pixels between the atlas's pieces and at its edges */
 constexpr int ALIGN = 16;              /* a sheet's size is a multiple of this (levels of detail) */
 constexpr int SHEET = 512;             /* the size of a sheet (wider when a piece needs it) */
@@ -261,13 +262,13 @@ bool Rom::find(uint16_t th0, uint16_t th2, const std::vector<uint8_t> &want, uin
 
 /* ---- --dump-hud ---- */
 
-void Dumper::tiles(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_t tile_mask, const uint32_t *pens, const uint32_t *cells)
+void Dumper::tiles(const uint16_t *tile_ram, const uint16_t *char_ram, const uint32_t *pens, const uint32_t *cells)
 {
   frame_++;
   std::vector<uint8_t> seen(2 * MAP, 0);                /* the front planes: maps 0 and 1 */
   for (int i = 0; i < W * H; i++)
     if (const uint32_t c = cells[i]; c && (c - 1) >> 12 < 2) seen[c - 1] = 1;
-  auto pattern = [&](uint16_t val) { return char_ram + size_t(val & tile_mask) * 16; };
+  auto pattern = [&](uint16_t val) { return char_ram + size_t(val & TILE) * 16; };
   auto blank = [&](uint16_t val) { const uint16_t *p = pattern(val); return std::all_of(p, p + 16, [](uint16_t w) { return w == 0; }); };
   for (int map = 0; map < 2; map++)
   {
@@ -1734,17 +1735,17 @@ bool Pack::load(const std::string &dir, const std::vector<uint8_t> &rom_data)
   return true;
 }
 
-void Pack::tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_t tile_mask, std::vector<uint32_t> &out)
+void Pack::tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, std::vector<uint32_t> &out)
 {
   out.assign(2 * MAP, 0);                               /* the front planes: maps 0 and 1 */
   if (empty()) return;
-  const size_t n = size_t(tile_mask) + 1;
+  const size_t n = size_t(TILE) + 1;
   if (stamp_.size() != n) { stamp_.assign(n, 0); tile_entry_.assign(n, 0); tile_hash_.assign(n, 0); tile_anchor_.assign(n, 0); tile_blank_.assign(n, 0); tile_unknown_.assign(n, 0); }
   if (++frame_ == 0) { std::fill(stamp_.begin(), stamp_.end(), 0); frame_ = 1; }
   bool any = false;
   for (int i = 0; i < 2 * MAP; i++)
   {
-    const uint16_t tile = tile_ram[i] & tile_mask;
+    const uint16_t tile = tile_ram[i] & TILE;
     if (stamp_[tile] != frame_)
     {
       stamp_[tile] = frame_;
@@ -1760,7 +1761,7 @@ void Pack::tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_
     out[size_t(i)] = tile_entry_[tile];
     any = any || tile_anchor_[tile];
   }
-  if (!any) { drop_beside_unknown(tile_ram, tile_mask, out); return; }
+  if (!any) { drop_beside_unknown(tile_ram, out); return; }
   /* the pieces on the maps: each found from its first tile, taken where most of its tiles are in
    * their places (or a third of them, the rest of its place blank); a cell in two takes the one
    * with more tiles there */
@@ -1768,7 +1769,7 @@ void Pack::tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_
   place_.assign(2 * MAP, 0);
   for (int i = 0; i < 2 * MAP; i++)
   {
-    const uint16_t tile = tile_ram[i] & tile_mask;
+    const uint16_t tile = tile_ram[i] & TILE;
     if (!tile_anchor_[tile]) continue;
     const int map = i >> 12, cx = i & 63, cy = (i >> 6) & 63;
     for (const auto &[pi, first] : anchors_.find(tile_hash_[tile])->second)
@@ -1781,7 +1782,7 @@ void Pack::tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_
         if (!pc.entry[k]) continue;
         const int mx = ox + int(k) % pc.w, my = oy + int(k) / pc.w;
         if (mx < 0 || my < 0 || mx > 63 || my > 63) continue;
-        const uint16_t t = tile_ram[(map << 12) | (my << 6) | mx] & tile_mask;
+        const uint16_t t = tile_ram[(map << 12) | (my << 6) | mx] & TILE;
         match += tile_hash_[t] == pc.hash[k];
         blank += tile_hash_[t] != pc.hash[k] && tile_blank_[t];
       }
@@ -1792,7 +1793,7 @@ void Pack::tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_
         const int mx = ox + int(k) % pc.w, my = oy + int(k) / pc.w;
         if (mx < 0 || my < 0 || mx > 63 || my > 63) continue;
         const size_t at = size_t((map << 12) | (my << 6) | mx);
-        if (tile_hash_[tile_ram[at] & tile_mask] != pc.hash[k] || score_[at] >= match) continue;
+        if (tile_hash_[tile_ram[at] & TILE] != pc.hash[k] || score_[at] >= match) continue;
         out[at] = pc.entry[k] | WHOLE; score_[at] = match; place_[at] = pi << 12 | uint32_t(k);
       }
     }
@@ -1812,7 +1813,7 @@ void Pack::tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_
     int dl = 0, dr = 0;
     while (same(cx - dl - 1)) dl++;
     while (same(cx + dr + 1)) dr++;
-    const uint64_t h = tile_hash_[tile_ram[i] & tile_mask];
+    const uint64_t h = tile_hash_[tile_ram[i] & TILE];
     int best = kx, cost = dl <= dr ? std::abs(kx - dl) : std::abs(pc.w - 1 - kx - dr);
     for (int x = 0; x < pc.w; x++)
     {
@@ -1838,18 +1839,18 @@ void Pack::tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_
       out[size_t(j)] = pc.entry[(place_[size_t(j)] & 0xfff) + size_t(want[size_t(j)])] | WHOLE;
     }
   }
-  drop_beside_unknown(tile_ram, tile_mask, out);
+  drop_beside_unknown(tile_ram, out);
 }
 
 /* A tile's copy alone (not in a whole piece) touching, through other such copies, a tile no sheet
  * has keeps the board's pixels: the same letter painted in another word would show as a square
  * in a word never dumped (a text of the other language, a rank never reached), the rest of the
  * word the board's. Whole pieces keep theirs */
-void Pack::drop_beside_unknown(const uint16_t *tile_ram, uint16_t tile_mask, std::vector<uint32_t> &out)
+void Pack::drop_beside_unknown(const uint16_t *tile_ram, std::vector<uint32_t> &out)
 {
   queue_.clear();
   for (int i = 0; i < 2 * MAP; i++)
-    if (tile_unknown_[tile_ram[i] & tile_mask]) queue_.push_back(uint32_t(i));
+    if (tile_unknown_[tile_ram[i] & TILE]) queue_.push_back(uint32_t(i));
   for (size_t q = 0; q < queue_.size(); q++)
   {
     const int i = int(queue_[q]), base = i & ~(MAP - 1), cx = i & 63, cy = (i >> 6) & 63;

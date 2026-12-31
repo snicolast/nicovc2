@@ -3,7 +3,7 @@
 #include "guests.h"
 #include "rush_view.h"
 #include "rush_hud.h"
-#include "motion.h"
+#include "object_motion.h"
 #include "snow.h"
 #include <cstdio>
 #include <map>
@@ -157,7 +157,7 @@ int main()
   christmas::Holiday holiday;
   // The nearby static head would steal the hat's interpolation if its
   // face count or bounds were missing from Motion.
-  scene::Motion motion;
+  model2::ObjectMotion motion;
   motion.by_objects = true;
   scene::Instance previous, registered;
   for (uint32_t tick = 1; tick <= 72; ++tick)
@@ -213,7 +213,7 @@ int main()
         if (tick == 4)
           CHECK((mesh[parts[j].first_face].header[3] >> 6) == christmas::Confetti::colours[(j-first)%4]);
         const auto m = motion.between(parts[j].object, turns);
-        CHECK(turns.near[parts[j].object] && m.was_own && m.kind == scene::Motion::Between::BETWEEN);
+        CHECK(turns.close[parts[j].object] && m.was_own && m.kind == model2::ObjectMotion::Between::BETWEEN);
       }
     }
     if (flying)
@@ -222,7 +222,7 @@ int main()
       const auto &hat = current.instances[2];
       const auto turns = motion.turns();
       const auto blend = motion.between(parts[2].object, turns);
-      CHECK(turns.near[1] && blend.kind == scene::Motion::Between::BETWEEN && blend.was_own);
+      CHECK(turns.close[1] && blend.kind == model2::ObjectMotion::Between::BETWEEN && blend.was_own);
       for (int k = 0; k < 3; ++k)
         for (int j = 0; j < 4; ++j)
           CHECK(std::abs(blend.was[k*4+j] - previous.matrix[j*3+k] *

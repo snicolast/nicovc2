@@ -28,21 +28,16 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include "tile_planes.h"
 
 namespace hud_pack {
 
-/* Sys24Tiles::ref: a pixel of a replaced tile. Bits 0-15: its entry (1-based, in table()),
- * 16-18 / 19-21: the pixel's x / y in the tile, 22-29: the colour bank, UNDER: a transparent
- * pixel of it over something the planes below drew there (join.frag puts the picture over it),
- * WHOLE: the tile is in a whole piece shown as painted (Pack::tile_refs), whose picture the
- * window carries on a little past its edge */
-constexpr uint32_t UNDER = 1u << 30;
-constexpr uint32_t WHOLE = 1u << 31;
+/* What the front planes say of a pixel of a replaced tile (tile_tag() of NicoEngine's
+ * model2/scene/tile_planes.h, which join.frag reads): its tag is the tile's entry (1-based, in
+ * table()), and the port's own bit is WHOLE: the tile is in a whole piece shown as painted
+ * (Pack::tile_refs), whose picture the window carries on a little past its edge */
+constexpr uint32_t WHOLE = model2::TAG_OWN;
 constexpr uint32_t MAX_ENTRIES = 0xffff;
-inline uint32_t ref_code(uint32_t entry, int x, int y, uint32_t bank)
-{
-  return entry | uint32_t(x) << 16 | uint32_t(y) << 19 | (bank & 0xff) << 22;
-}
 
 /* Texture RAM as VideoHost packs it (MAME's tex0/tex1, 0x80000 words each). The size and the
  * texels of a texture at level 0 (one value 0-15 per byte, rows top to bottom) */
@@ -82,9 +77,9 @@ struct TextureUse
 class Dumper
 {
 public:
-  /* after the front planes of a frame (not a shot flash): `cells` as Sys24Tiles::cells, the
-   * board's W x H; pens the 0x1000 colours of the frame */
-  void tiles(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_t tile_mask, const uint32_t *pens, const uint32_t *cells);
+  /* after the front planes of a frame (not a shot flash): `cells` as model2::TilePlanes::Tags has
+   * them, the board's W x H; pens the 0x1000 colours of the frame */
+  void tiles(const uint16_t *tile_ram, const uint16_t *char_ram, const uint32_t *pens, const uint32_t *cells);
   /* a textured polygon of the HUD's window */
   void texture(const TextureUse &use, const uint32_t *tex0, const uint32_t *tex1);
   /* the sheets already in dir, if any: what they have stays as it is, and what this run adds
@@ -151,7 +146,7 @@ public:
    * the maps show a whole piece of a sheet (most of its tiles, in their places, or a part of it
    * with nothing drawn where the rest would be: two hearts of three), that piece's own tiles
    * (with WHOLE), so a picture shows as it was painted; elsewhere each tile's copy (Pack::load) */
-  void tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, uint16_t tile_mask, std::vector<uint32_t> &out);
+  void tile_refs(const uint16_t *tile_ram, const uint16_t *char_ram, std::vector<uint32_t> &out);
   /* textures: begin() with the frame's texture RAM, then the entry of a polygon's texture */
   void begin_textures(const uint32_t *tex0, const uint32_t *tex1) { tex0_ = tex0; tex1_ = tex1; seen_.clear(); }
   uint32_t texture(uint16_t th0, uint16_t th2) const;
@@ -174,7 +169,7 @@ private:
   std::vector<uint8_t> tile_anchor_, tile_blank_;      /* a tile starting a piece; one of pen 0 only */
   std::vector<uint8_t> tile_unknown_;                  /* a tile no sheet has, not blank (a picture never dumped) */
   std::vector<uint32_t> queue_;
-  void drop_beside_unknown(const uint16_t *tile_ram, uint16_t tile_mask, std::vector<uint32_t> &out);
+  void drop_beside_unknown(const uint16_t *tile_ram, std::vector<uint32_t> &out);
   std::vector<int> score_;
   std::vector<uint32_t> place_;                       /* a whole piece's cell: piece << 12 | its tile */
   uint32_t frame_ = 0;
