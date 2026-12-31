@@ -11,6 +11,13 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[31] 2026-12-31
+- Under the hood: the game's program, board and sound now run on NicoEngine, the engine our other games share. It plays the same
+- Steadier sun and shadows in the attract demo
+- Small fixes where pieces of the scenery meet
+- This update builds the whole game again, so it takes longer than usual
+- Happy New Year, everybody!
+
 [30] 2026-12-27
 - No more silent game when the cabinet's country is set to EXP
 
