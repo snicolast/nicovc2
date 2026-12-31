@@ -235,7 +235,7 @@ void find_prop_entries(uint32_t stage, uint32_t route, uint32_t stretch, const s
   }
 }
 
-/* ---- WORLD MAP (src/world/world.h) ---------------------------------------------------------
+/* ---- WORLD MAP (NicoEngine's model2/world/world.h) -----------------------------------------
  * The stretches' lists of the stage and route put together into one world: the extra scenery
  * is then what of it the camera can see that the game's own list has not, one of each set of
  * alternatives (another dressing of a place, a copy nudged a little), within rt_world_reach

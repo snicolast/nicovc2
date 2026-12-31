@@ -1,12 +1,17 @@
-# Sound (`src/audio/sound_board`, `src/audio/scsp`, `third_party/musashi`)
+# Sound
 
 Back to [the architecture](ARCHITECTURE.md). How the 68000 program is translated is in
-[the recompilers](recompilers.md#the-68000-program-toolsrecomp_m68kpy-srcaudiom68k_nativeh).
+[the recompilers](recompilers.md#the-68000-program-toolsrecomp_m68kpy-model2soundm68k_nativeh).
+
+The sound board is NicoEngine's (`model2/sound/`, with its `third_party/musashi`): `sound_board.*`,
+`scsp.*` and `scspdsp.*` are the board, `sound_host.*` runs it beside the game. What the game tells it
+is in `src/runtime/vc2_board.h`: which commands are music and which effects, and when the sound
+program is ready for the first one.
 
 ## The sound board
 
 The sound board is a 68000 at 11.2896 MHz and the SCSP (YMF292-F), sharing 512 KB of RAM. The
-68000 is Musashi (MIT, see `third_party/musashi/README.md`); the SCSP and its effects DSP are
+68000 is Musashi (MIT, see the engine's `third_party/musashi/readme.txt`); the SCSP and its effects DSP are
 MAME's `scsp.cpp`/`scspdsp.cpp` (BSD-3) without the device framework: timers count output
 samples and MIDI bytes arrive whole. CPU and chip advance together, 256 CPU cycles per sample
 (44,100 Hz).
@@ -17,14 +22,14 @@ when the enable mask is written, as MAME's `irq_mask_delayed_update`), and the g
 sends its queue one byte per interrupt. Nothing comes back from the sound board, so the i960
 side does not depend on it and the reference harness runs without it.
 
-`src/audio/sound_host.*` keeps the sound board at the main CPU's time (44,100 samples per
+`sound_host.*` keeps the sound board at the main CPU's time (44,100 samples per
 12,500,000 instructions), delivering each MIDI byte at the moment it was sent.
 `vcop2_headless --wav FILE` writes the whole run to a WAV.
 
 ## Music and effects apart
 
 Music and effects have their own volume (MUSIC and EFFECTS in the AUDIO menu). The game sends
-three-byte commands `a0 XX YY`: XX 0x10 starts a tune, 0x11-0x13 play effects and voices. The
+three-byte commands `a0 XX YY`: XX 0x10 starts a tune, 0x11-0x14 play effects and voices (`vc2::sound_boards_of`). The
 sound driver hands the SCSP's slots out in turn and streams samples into per-slot buffers, so
 neither the slot nor the sample address says which is which.
 

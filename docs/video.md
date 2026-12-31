@@ -318,13 +318,13 @@ shot near the top or near the HUD at the bottom reloaded (issue #34). EDGE RELOA
 reload, as a light gun pointed off the screen (`GunInputs::edge_reload`); off, such a shot is a
 shot at the edge and only the reload buttons reload. The game clamps a gun's x to its calibrated range before it
 turns it into a screen x (0x19354: the sight at 0x1939c and 0x19458, a shot at 0x19590 and
-0x19680); `tools/recomp.py` HOOKS put `rt_gun_x` / `rt_gun_shot_x` (`i960_rt.h`) there, which
+0x19680); `tools/model2_game.py` puts `rt_gun_x` / `rt_gun_shot_x` (`game_hooks.h`) there, which
 with `rt_gun_wide` let the raw x through (`vc2::GUN_X`), so the screen x goes beyond 0..496, the
 impact lands in the side and the shot hits what is drawn there. The CPU rasterizer and
 `--gpu-check` stay at 4:3.
 
 The scenery the game sends is chosen for the 4:3 screen, by the stage data rather than by what
-the camera sees (`src/runtime/wide_scenery.cpp`, `tools/recomp.py` HOOKS at 0x1d7a8, 0x1e5a8,
+the camera sees (`src/runtime/wide_scenery.cpp`, called by `tools/model2_game.py` at 0x1d7a8, 0x1e5a8,
 0x1eb3c and 0x27a40, and 0x30eb0 and 0x30f5c for the intros). The fixed scenery comes in lists, one for each stretch of the camera's ride; with a
 wide picture the lists of the stretches before and after are sent too (two each way above
 16:9), between two NOPs of the geometrizer (`screen::EXTRA_BEGIN` / `EXTRA_END`), and
@@ -354,7 +354,7 @@ left out from then on, at the sides too, until the game's own list has it or it 
 60 lists. Kept at the side, it met the game's sky along the 4:3 screen's edge, a wipe as the
 camera zoomed (snap_3095).
 A stage's intro (the camera turning around the players'
-car) sends its scenery another way (0x30eb0, HOOKS at 0x30eb0 and 0x30f5c): a list of its own,
+car) sends its scenery another way (0x30eb0, hooks at 0x30eb0 and 0x30f5c): a list of its own,
 20-byte entries (model, x y z, a turn about x). Stage 1's has three, by the intro's frames
 (0x50a2cc: up to 60, up to 150, then the last), each without what the 4:3 screen does not see
 then, so at the sides buildings went and came at once as the camera turned (the glass building on
@@ -362,7 +362,7 @@ the right); the lists before and after the one it sends are sent too, as extra s
 way. The props (shutters, cans,
 things to shoot) show while the angle between them and where the camera looks is within a limit
 of their own; that angle's tangent grows with the picture's width, and by 1.4 more. A prop shown
-only so is drawn but cannot be shot (HOOK at 0x1eb3c): the shot test puts its spheres on the
+only so is drawn but cannot be shot (hook at 0x1eb3c): the shot test puts its spheres on the
 screen (radius * f / z), and one beside the camera, z near 0, covered the whole screen, took
 every shot and kept the enemies behind it from being hit (FILE 2, area 2). Characters and things made like them
 (enemies, stacks of barrels or crates) are drawn while the point they stand at is inside a box

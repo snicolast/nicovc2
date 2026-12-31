@@ -68,6 +68,23 @@ endif()
 if(NOT EXISTS ${NICO_ENGINE_DIR}/model2/world/world.cpp)
     message(FATAL_ERROR "The NicoEngine in ${NICO_ENGINE_DIR} has no Model 2 kit with a world map (model2/world): pin a newer one (tools/pin_engine.py)")
 endif()
+# The game had its own copy of these headers before it took NicoEngine's. An update that only
+# copies files over an older folder (update.bat's first one after a "Download ZIP") leaves them,
+# and the compiler would find them before the engine's: out of the way they go
+foreach(old
+        audio/m68k_native.h audio/scsp.h audio/scspdsp.h audio/sound_board.h audio/sound_host.h
+        runtime/dump_state.h runtime/eeprom93c46.h runtime/i960_rt.h runtime/mb86233.h runtime/memory.h
+        runtime/model2_board.h runtime/model2_burst.h runtime/model2_tgp.h runtime/tgp_native.h
+        scene/board.h scene/draw_list.h scene/mesh.h
+        world/m2_model.h world/view.h world/weld.h world/world.h)
+    if(EXISTS ${CMAKE_SOURCE_DIR}/src/${old})
+        get_filename_component(to ${CMAKE_SOURCE_DIR}/out/update_backup/before_nicoengine/src/${old} DIRECTORY)
+        file(MAKE_DIRECTORY ${to})
+        file(RENAME ${CMAKE_SOURCE_DIR}/src/${old} ${CMAKE_SOURCE_DIR}/out/update_backup/before_nicoengine/src/${old})
+        message(STATUS "src/${old} is NicoEngine's now: the old one is in out/update_backup/before_nicoengine")
+    endif()
+endforeach()
+
 message(STATUS "The Model 2 kit: NicoEngine's, from ${NICO_ENGINE_DIR}")
 include(${NICO_ENGINE_DIR}/model2/kit.cmake)
 
