@@ -107,6 +107,9 @@ struct Model2Video
   bool m_sun_shadows = false;   /* the GPU casts the sun's shadows: the game's own are left out */
   bool m_steady_light = false; /* STEADY LIGHT (PC EDITION): an explosion's light only adds to the world's */
   bool m_steady_cockpit = false; /* STEADY COCKPIT (both editions): the car the players ride in does not shake (frame_motion.h) */
+  /* SEEN INSIDE (PC EDITION): the parked cars that are a shell with holes for windows show their
+   * far side through them (export_scene; scene::insides_depth) */
+  bool m_seen_inside = false;
   /* HELICOPTER IN FRONT (both editions, with REAL DEPTH): the helicopter of FILE 1's car chase
    * flies through the white building at the bend; it is drawn nearer the camera there, as much
    * smaller, so the picture is the game's and it shows in front of the building (helicopter_pull) */

@@ -144,7 +144,7 @@ int main()
 
     std::vector<GpuFace> faces;
     gpu_faces(model, 0xfffff, 0x10, 0x800020, words, faces);
-    check(faces.size() == 4 && sizeof(GpuFace) == 144 && sizeof(GpuInstance) == 320, "a face for each link, of the size the shader reads");
+    check(faces.size() == 4 && sizeof(GpuFace) == 144 && sizeof(GpuInstance) == 336, "a face for each link, of the size the shader reads");
     if (faces.size() == 4)
     {
       const GpuFace &a = faces[0], &b = faces[1], &c = faces[2], &d = faces[3];
@@ -236,6 +236,22 @@ int main()
     across.matrix[11] = 0.f, across.matrix[2] = 1.f;   /* its corners on both sides of the camera */
     set[0].attr |= 1 << 17;
     check(faces_seen(across, w, set, 1, 0xff) == 1, "a corner behind the camera: it counts");
+  }
+
+  {   /* SEEN INSIDE: a box twice as wide as tall, ten units ahead, turned to one side and half the size */
+    const float box[6] = {-2.f, 0.f, -4.f, 2.f, 2.f, 4.f};
+    float m[4][4] = {{0.5f, 0, 0, 0}, {0, 0.5f, 0, 0}, {0, 0, 0.5f, 0}, {0, -1, 10, 0}};
+    check(insides_depth(m, box) == 12.f, "how far its farthest corner is");
+    const float side[4][4] = {{0, 0, 0.5f, 0}, {0, 0.5f, 0, 0}, {-0.5f, 0, 0, 0}, {0, -1, 10, 0}};
+    check(insides_depth(side, box) == 11.f, "seen from its side");
+    m[3][2] = 2.2f;
+    check(insides_depth(m, box) > 0.f, "right behind it, outside");
+    m[3][2] = 2.05f;
+    check(insides_depth(m, box) == 0.f, "against it: not seen inside");
+    m[3][2] = 1.f;
+    check(insides_depth(m, box) == 0.f, "in it: not seen inside");
+    m[3][2] = -10.f;
+    check(insides_depth(m, box) == 0.f, "behind the camera: nothing to see");
   }
 
   printf(failures ? "%d FAILED\n" : "scene: all passed\n", failures);

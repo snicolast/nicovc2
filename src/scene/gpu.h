@@ -44,7 +44,7 @@ struct GpuFace   /* 144 bytes */
   static constexpr int32_t U_EVEN = 1, V_EVEN = 2;   /* textured, with the same u (v) at every corner */
 };
 
-struct GpuInstance   /* 320 bytes */
+struct GpuInstance   /* 336 bytes */
 {
   /* the matrix by columns, the scale in it: (m0 m1 m2) (m3 m4 m5) (m6 m7 m8) (m9 m10 m11);
    * their fourth numbers: the lens's x and y, the texture detail by distance, and what the
@@ -79,6 +79,11 @@ struct GpuInstance   /* 320 bytes */
   float view_focus_was[2];   /* view_focus of the frame before (0: not known) */
   float motion;              /* NOW, BETWEEN, STEADY or SHADOW_BETWEEN */
   float cast;                /* VC2 SUN shadows: how much of a shadow it casts, 0 (none) to 1 */
+  /* SEEN INSIDE: not 0, its one-sided faces are drawn from behind too, for a hollow model with
+   * holes to look through (insides_depth); how far its farthest corner is, the sort depth they
+   * take, so that nothing of its outside is ever behind them */
+  float insides;
+  float unused[3];
   static constexpr int32_t NOW = 0, BETWEEN = 1, STEADY = 2;
   /* VC2 SUN shadows: drawn where it is now (too far from where it was to follow, or out of the
    * picture), its shadow cast from between `was` and now as those of the rest */
@@ -92,6 +97,11 @@ struct GpuInstance   /* 320 bytes */
 
 /* A mesh's faces (no more than `links`) painted from an object's two addresses, added to out */
 void gpu_faces(const Mesh &mesh, uint32_t links, uint32_t texture_points, uint32_t texture_headers, const TextureWords &words, std::vector<GpuFace> &out);
+
+/* SEEN INSIDE: a model inside the box (least x, y, z, most x, y, z, in its own space), placed by
+ * `matrix` (GpuInstance's): how far from the camera its farthest corner is. 0 with the eye in the
+ * box or against it, where the backs of the nearest faces would cover the picture */
+float insides_depth(const float matrix[4][4], const float box[6]);
 
 /* The same words gpu_faces reads, as one number: two objects of a model whose addresses are in
  * the RAM are painted alike when it is the same */

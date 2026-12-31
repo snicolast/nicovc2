@@ -13,9 +13,10 @@ struct Face { vec4 p[4]; vec4 n; ivec4 th; ivec4 uv[2]; ivec4 k; };   // k: attr
 // side, side_z: its window's left, right, top and bottom as planes through the eye (the normal's x or y, and z)
 // was, to: its motion between two lists, matrices by rows from the model's point to a corner through
 // the lens; more: the lens for the camera's space of the list before, which motion (MOVES_*), and
-// how much of a shadow it casts
+// how much of a shadow it casts; inside.x: not 0, a hollow model seen from outside (SEEN INSIDE):
+// its one-sided faces are drawn from behind too, at that sort depth, its farthest corner's
 struct Instance { vec4 m[4]; vec4 light; vec4 flash; ivec4 a; ivec4 b; ivec4 vp; vec4 c; ivec4 band; vec4 side; vec4 side_z;
-                  vec4 was[3]; vec4 to[3]; vec4 more; };
+                  vec4 was[3]; vec4 to[3]; vec4 more; vec4 inside; };
 layout(std430, set = 1, binding = 0) readonly buffer Faces { Face faces[]; };
 layout(std430, set = 1, binding = 1) readonly buffer Instances { Instance instances[]; };
 // 0: fit, wide, the HUD's shift, the z clip; 1: the world's up, COCKPIT; 2, 3: the HUD's boxes;
@@ -272,6 +273,10 @@ void main()
   float min_z = S[0].z, max_z = S[0].z;
   for (int i = 1; i < corners; i++) { min_z = min(min_z, S[i].z); max_z = max(max_z, S[i].z); }
   bool cull = ((attr >> 17) & 1) == 0 && behind;   // one-sided, seen from behind
+  // SEEN INSIDE (Model2Video::export_scene): some cars are a shell with holes for windows, and the
+  // far side the player would see through them is all faces seen from behind
+  bool inner = cull && o.inside.x > 0.0;
+  if (inner) cull = false;
   if (((attr >> 8) & 3) == 0) cull = true;         // a link only
   float z_clip = frame[0].w;
   if (z_clip != 255.0 && min_z > 0.0)
@@ -307,7 +312,8 @@ void main()
   // depth, the later on top
   int fine = fine_bits(per_depth);
   int key = sort_key(z, o.b.z, 0) << fine;
-  if ((o.b.y & STACKED) != 0)
+  if (inner) key = min(sort_key(o.inside.x, o.b.z, 0) + 1, 0xffff) << fine;   // behind all of its outside, one depth more
+  else if ((o.b.y & STACKED) != 0)
     key = min(sort_key(z, o.b.z, fine) + ((o.b.y >> STACK_SHIFT) & 15) * max((1 << fine) >> 1, 1), (0x10000 << fine) - 1);
   f_key = intBitsToFloat(0x00800000 + key * per_depth + (per_depth - 1 - min(o.b.w + (fi - o.a.x), per_depth - 1)));
 

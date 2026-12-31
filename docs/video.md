@@ -121,6 +121,17 @@ the lines on the road) on it. Compared with the order alone over 21 snapshots, t
 the same; what changes is the helicopter (now behind the building until it comes out), a sign
 behind a pillar in the mission's intro and railings behind a bridge.
 
+SEEN INSIDE (PC EDITION, SCENE DRAWN; `Model2Video::m_seen_inside`, off for `--gpu-check`). Five
+of the game's car models are a shell of one-sided faces with holes for windows and nothing
+modelled inside (`hollow_car`, by their addresses). The board leaves out a face seen from behind,
+so through a window the street showed and not the far doors and pillars, as if half of the car
+were missing. Their faces are now drawn from behind too (`GpuInstance::insides`, in `scene.vert`),
+behind all of the car's outside in the order (its farthest corner, `scene::insides_depth`) and
+with their own depth on each pixel (REAL DEPTH); the light on them is the board's, which lights a
+face from the side it is seen from. Not with the camera in the car's box or against it, as when a
+ride passes through one: the backs of the nearest faces would cover the picture. The game's other
+cars have dark glass or an inside of their own, and stay as they are.
+
 HELICOPTER IN FRONT (`Model2Video::m_heli_front`; with REAL DEPTH, in both experiences, off for
 `--gpu-check`). With each pixel's own depth the helicopter of FILE 1's car chase is seen flying
 through the white office block at the bend (the camera's ride, 0x5060c8, from about 8000 to 8055):
