@@ -20,7 +20,7 @@ constexpr uint32_t LIVES[2] = {0x502090, 0x502094};          /* bytes: lives lef
 constexpr uint32_t AMMO[2] = {0x507260, 0x507264};
 constexpr uint32_t CREDITS = 0x5d05c0;                       /* a byte: the credits (one taken at a start) */
 /* the gun's raw x the game takes for player 1's / 2's sight, before it clamps it to the
- * calibrated range (i960_rt.h rt_gun_x) */
+ * calibrated range (game_hooks.h rt_gun_x) */
 constexpr uint32_t GUN_X[2] = {0x507214, 0x50721c};
 
 /* The counters of the game's results screens (SCENE after each area, STAGE after each stage; their

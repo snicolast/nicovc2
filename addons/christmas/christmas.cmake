@@ -327,7 +327,7 @@ ${audio_marker}")
 
     if(VC2_TESTS)
         add_executable(christmas_test "${addon}/hat_test.cpp" src/scene/motion.cpp)
-        target_include_directories(christmas_test PRIVATE src/scene src/runtime)
+        target_include_directories(christmas_test PRIVATE src/scene src/runtime ${NICO_MODEL2_INCLUDE})
         add_test(NAME christmas_hat COMMAND christmas_test)
         set_tests_properties(christmas_hat PROPERTIES ENVIRONMENT "VC2_CHRISTMAS=1")
     endif()

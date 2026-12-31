@@ -243,20 +243,23 @@ if(NOT MSVC)
         PROPERTIES COMPILE_OPTIONS -w)
 endif()
 
+# What of the kit's scene this port draws from: the models as meshes, and the
+# board's words from them (its own display list and tile planes are in src/video)
+set(VC2_SCENE_SOURCES ${NICO_ENGINE_DIR}/model2/scene/mesh.cpp ${NICO_ENGINE_DIR}/model2/scene/board_words.cpp)
+
 # The machine: everything but the program's main(), shared by the game and by
 # the headless program the tests use
 add_library(machine OBJECT
     ${NICO_MODEL2_BOARD_SOURCES}
+    ${VC2_SCENE_SOURCES}
+    ${NICO_MODEL2_WORLD_SOURCES}
     src/runtime/wide_scenery.cpp
-    src/world/world.cpp src/world/view.cpp src/world/m2_model.cpp src/world/weld.cpp
     src/runtime/steady_turns.cpp
     src/runtime/debug_jump.cpp
     src/video/model2_video.cpp
     src/video/frame_motion.cpp
     src/video/sys24_tiles.cpp
     src/video/hud_pack.cpp
-    src/scene/mesh.cpp
-    src/scene/board.cpp
     src/scene/gpu.cpp
     src/scene/motion.cpp
     ${TGP_GEN}
@@ -293,15 +296,11 @@ set(VC2_WINDOW_SOURCES
     src/runtime/frame_pacer.cpp src/runtime/gpu_check.cpp src/runtime/raw_mice.cpp src/runtime/crosshairs.cpp src/video/vk_renderer.cpp
     src/video/wait_picture.cpp)
 
-# WORLD MAP (src/world/world.h): no game in it, for the engine to take over
-set(VC2_WORLD_SOURCES src/world/world.cpp src/world/view.cpp src/world/m2_model.cpp src/world/weld.cpp)
-
 set(VC2_OWN_SOURCES
-    ${VC2_WORLD_SOURCES} tests/world_test.cpp
     src/runtime/main_game.cpp src/runtime/main_headless.cpp ${VC2_MACHINE_SOURCES} ${VC2_WINDOW_SOURCES}
     src/runtime/wide_scenery.cpp src/runtime/steady_turns.cpp src/runtime/debug_jump.cpp
     src/video/frame_motion.cpp src/video/sys24_tiles.cpp src/video/hud_pack.cpp
-    src/scene/mesh.cpp src/scene/board.cpp src/scene/gpu.cpp src/scene/motion.cpp
+    src/scene/gpu.cpp src/scene/motion.cpp
     src/ui/frontend.cpp src/ui/splash_video.cpp src/ui/menu_music.cpp
     tests/menu_shots.cpp tests/sound_jukebox.cpp tests/player_slots_test.cpp
     tests/settings_test.cpp tests/bindings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp tests/scene_test.cpp tests/motion_test.cpp
@@ -425,18 +424,16 @@ if(VC2_TESTS)
     endif()
     add_test(NAME gun_outputs COMMAND gun_outputs_test)
     # F9 snapshots: chunks shared from frame to frame, the ring, the file and back (no ROM)
-    add_executable(world_test tests/world_test.cpp ${VC2_WORLD_SOURCES})
-    target_include_directories(world_test PRIVATE src/world)
-    add_test(NAME world COMMAND world_test)
-
     add_executable(snapshot_test tests/snapshot_test.cpp src/video/snapshot.cpp)
     target_include_directories(snapshot_test PRIVATE src/video)
     add_test(NAME snapshot COMMAND snapshot_test)
     # SCENE: a model's strip as a mesh, and the board's words from a mesh and an instance (no ROM)
-    add_executable(scene_test tests/scene_test.cpp src/scene/mesh.cpp src/scene/board.cpp src/scene/gpu.cpp)
+    add_executable(scene_test tests/scene_test.cpp src/scene/gpu.cpp ${VC2_SCENE_SOURCES})
+    target_include_directories(scene_test PRIVATE ${NICO_MODEL2_INCLUDE})
     add_test(NAME scene COMMAND scene_test)
     # MOTION SMOOTH: an object's motion between two lists as matrices against its polygons placed one by one (no ROM)
     add_executable(motion_test tests/motion_test.cpp src/video/frame_motion.cpp src/scene/motion.cpp)
+    target_include_directories(motion_test PRIVATE ${NICO_MODEL2_INCLUDE})
     add_test(NAME motion COMMAND motion_test)
 
     # the recompiled program against the interpreter, from the reset

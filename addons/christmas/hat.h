@@ -317,7 +317,7 @@ struct Confetti
     start = frame;
     key = 0x4346000000000000ull | (uint64_t(frame) << 10) | uint64_t(index*64);
     source = in;
-    source.first_polygon = source.polygons = 0;
+    source.mesh = nullptr;
     origin = neck;
     right = {cam.cy, 0.f, -cam.sy};
     forward = {cam.sy, 0.f, cam.cy};
@@ -514,7 +514,7 @@ struct Holiday
       const auto object = motion(hat.key, in, look.box, hat_faces);
       if (tick == hat.start) continue; // registered above, already visible on the head
       in.setup = cloth_setup(list, hat.cloth);
-      in.first_polygon = in.polygons = 0;
+      in.mesh = nullptr;
       typename Parts::value_type part{};
       part.first_face = look.first_face;
       part.faces = look.faces;

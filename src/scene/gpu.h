@@ -4,12 +4,11 @@
  * triangles. Here the card gets what a renderer of today gives it: each model's faces once
  * (GpuFace: corners in the model's own space, normal, what it is painted with), and each frame
  * a short list of objects (GpuInstance: which faces, the matrix, the light, the lens, the
- * window). A vertex shader does the rest, the board's arithmetic of board.h step by step.
+ * window). A vertex shader does the rest, the board's arithmetic (the kit's board_words.h) step by step.
  *
  * Plain records of 16-byte fields (std430 as they are), no renderer and no game in them. */
 #pragma once
-#include "draw_list.h"
-#include "mesh.h"
+#include "kit.h"
 #include <cstdint>
 #include <tuple>
 #include <vector>
