@@ -176,7 +176,7 @@ void SdlFront::apply_settings()
   {
     VkRenderer &vk = win.vk;
     vk.set_smooth(g.smooth); vk.set_vsync(s.vsync);
-    vk.set_lean_queue(g.motion && !check.on);                    /* MOTION SMOOTH's pictures at every refresh: none waiting longer than it must */
+    vk.set_lean_queue((g.motion || s.sync_monitor) && !check.on);   /* MOTION SMOOTH's pictures, or SYNC TO MONITOR's frames, at every refresh: none waiting longer than it must */
     vk.saturation = float(g.saturation) / 100.f; vk.gamma = float(g.gamma) / 100.f;
     vk.sharpen = g.sharpen ? 0.5f : 0.f;                         /* Sega Rally 2's amount */
     vk.want_samples = check.on || g.aa != FrontendSettings::Aa::MSAA ? 1 : g.msaa;      /* MSAA (2X, 4X, 8X); the comparison with the CPU has none */
@@ -564,6 +564,11 @@ bool SdlFront::menu_draw()
   win.output_size(w, h);
   if (w <= 0 || h <= 0) return false;
   fe.client_w = w; fe.client_h = h;
+  if (const double hz = FramePacer::refresh_hz(win.window); int(std::lround(hz)) != fe.refresh_hz || RefreshPace::fits(hz, FRAME_HZ) != fe.refresh_fits)
+  {
+    fe.refresh_hz = int(std::lround(hz)); fe.refresh_fits = RefreshPace::fits(hz, FRAME_HZ);
+    fe.invalidate();
+  }
   if (!overlay_shown) fe.invalidate();
   if (!fe.draw(w, h, overlay)) return false;
   if (win.use_gpu) overlay_shown = win.vk.set_overlay(overlay.data(), w, h);
@@ -1201,7 +1206,7 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
   /* MOTION SMOOTH: while the game waits for its next frame, the 3D between its last two
    * lists at the monitor's rate (the picture one game frame behind) */
   const bool attract = vc2::in_attract();
-  interp_on = win.use_gpu && fe.settings.cur().motion && !attract && !turbo && !check.on && shot_pattern.empty() && shot_file.empty();
+  interp_on = win.use_gpu && fe.settings.smooth_motion() && !attract && !turbo && !check.on && shot_pattern.empty() && shot_file.empty();
   const double period = double(freq) / FRAME_HZ;
   if (v.parsed != list_parsed) { list_parsed = v.parsed; list_at = t_in; }
   auto t_at = [&](uint64_t now) { return float(std::clamp(double(now - list_at) / period, 0.0, 1.0)); };
@@ -1243,6 +1248,12 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
                   (test_painter ? !turbo : interp_on && !shot_t && !replaying);
   const uint64_t pictures_before = pictures.load();
   uint64_t picture_took = 0;
+  /* SYNC TO MONITOR: each game frame is one picture (no MOTION SMOOTH), and its wait for the
+   * monitor is the game's clock while the monitor runs at about the game's rate (refresh_pace.h) */
+  const bool sync_asked = fe.settings.sync_monitor && fe.settings.vsync && win.use_gpu;
+  if (!sync_asked) refresh_pace = {};              /* (asked for again: another try) */
+  const bool sync_can = sync_asked && !turbo && !held && !threaded && !interp_on && !fe.active() && !check.on && !replaying &&
+                        win.vk.swap_ready() && !(SDL_GetWindowFlags(win.window) & SDL_WINDOW_MINIMIZED);
   if (threaded)
   {
     last_show = t_in;
@@ -1269,6 +1280,9 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
     if (!show(v, b, true, t_in)) return;
     if (sync_until_ready && win.use_gpu && win.vk.swap_ready()) sync_until_ready = false;
     picture_took = SDL_GetPerformanceCounter() - t_in;
+    const double was = by_refresh;
+    by_refresh = refresh_pace.step(double(SDL_GetPerformanceCounter()) / double(freq), sync_asked, sync_can, refresh, FRAME_HZ);
+    if (sync_can && (was > 0) != (by_refresh > 0)) printf("SYNC TO MONITOR: %s (%.3f Hz)\n", by_refresh > 0 ? "on" : "off", refresh_pace.sync.rate());
     if (turbo && !unthrottled)
     {
       const uint64_t now = SDL_GetPerformanceCounter(), waited = win.use_gpu ? win.vk.waited : 0;
@@ -1279,6 +1293,7 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
     }
     next_between = SDL_GetPerformanceCounter() + uint64_t(double(freq) / refresh * 0.95);
   }
+  if (!sync_can) by_refresh = 0;
   play(samples, turbo);
   between_ticks = between_count = 0;
   /* waiting: a picture between the lists whenever the monitor is ready for one (VSYNC waits
@@ -1292,7 +1307,7 @@ void SdlFront::frame(VideoHost &v, Model2Board &b, std::vector<int16_t> &samples
     between_ticks += SDL_GetPerformanceCounter() - now; between_count++;
     next_between = std::max(next_between + uint64_t(double(freq) / refresh), SDL_GetPerformanceCounter() + uint64_t(double(freq) / refresh * 0.5));
   };
-  pacer.wait(audio, turbo, interp_on && !threaded, period, rest);
+  pacer.wait(audio, turbo, interp_on && !threaded, period, by_refresh, rest);
   if (threaded) between_count = pictures.load() - pictures_before;
   if (double fps; pacer.count(fps) && !replaying)
   {

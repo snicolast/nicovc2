@@ -179,6 +179,7 @@ void FrontendSettings::load(const char* path) {
         else if (k == "display_mode") display_mode = v == "fullscreen" ? Mode::FULLSCREEN : v == "borderless" ? Mode::BORDERLESS : Mode::WINDOW;
         else if (k == "resolution") { if (sscanf(value, "%dx%d", &res_w, &res_h) != 2) res_w = res_h = 0; }
         else if (k == "vsync") vsync = on;
+        else if (k == "sync_to_monitor") sync_monitor = on;
         else if (k == "volume") volume = std::clamp(atoi(value), 0, 10);
         else if (k == "music") music = std::clamp(atoi(value), 0, 10);
         else if (k == "effects") effects = std::clamp(atoi(value), 0, 10);
@@ -212,10 +213,10 @@ std::string FrontendSettings::text() const {
     static const char* const MODES[3] = {"window", "borderless", "fullscreen"};
     char buf[512];
     snprintf(buf, sizeof(buf),
-             "experience = %s\ndisplay_mode = %s\nresolution = %dx%d\nvsync = %d\nvolume = %d\n"
+             "experience = %s\ndisplay_mode = %s\nresolution = %dx%d\nvsync = %d\nsync_to_monitor = %d\nvolume = %d\n"
              "music = %d\neffects = %d\nsecond_mouse = %d\nedge_reload = %d\ncrosshairs = %d\ncrosshair_style = %s\ngamepad_speed = %d\ngamepads = %s\n"
              "gun_outputs = %d\ngun_border = %d\nlanguage = %s\n",
-             experience ? "arcade" : "pc", MODES[std::clamp(display_mode, 0, Mode::COUNT - 1)], res_w, res_h, vsync, volume, music, effects, mice, edge_reload, crosshair,
+             experience ? "arcade" : "pc", MODES[std::clamp(display_mode, 0, Mode::COUNT - 1)], res_w, res_h, vsync, sync_monitor, volume, music, effects, mice, edge_reload, crosshair,
              crosshair_style ? "custom" : "default", pad_speed, pad_player == 1 ? "1" : pad_player == 2 ? "2" : "auto",
              gun_outputs, gun_border, language ? "japanese" : "english");
     std::string guns;   // GUN TEST's picks, when there are
@@ -298,7 +299,7 @@ const Frontend::OptionTab Frontend::OPTION_TABS[] = {
     {OPT_EXPERIENCE, EXPERIENCE_TAB, L"EDITION"},
     // (as Sega Rally 2's, with 3D RESOLUTION for its RENDER SCALE and FILTER added to PICTURE)
     {OPT_DISPLAY, DISPLAY_TAB, L"SCREEN"}, {OPT_RESOLUTION, DISPLAY_TAB}, {OPT_ASPECT, DISPLAY_TAB}, {OPT_SCALE, DISPLAY_TAB}, {OPT_MOTION, DISPLAY_TAB},
-    {OPT_VSYNC, DISPLAY_TAB}, {OPT_AA, DISPLAY_TAB}, {OPT_MSAA, DISPLAY_TAB},
+    {OPT_VSYNC, DISPLAY_TAB}, {OPT_SYNC, DISPLAY_TAB}, {OPT_AA, DISPLAY_TAB}, {OPT_MSAA, DISPLAY_TAB},
     {OPT_SAT, DISPLAY_TAB, L"PICTURE"}, {OPT_GAMMA, DISPLAY_TAB}, {OPT_SHARPEN, DISPLAY_TAB}, {OPT_FILTER, DISPLAY_TAB},
     {OPT_SUN, GRAPHICS_TAB, L"LIGHTING"}, {OPT_SHADOWS, GRAPHICS_TAB}, {OPT_HDR, GRAPHICS_TAB}, {OPT_AO, GRAPHICS_TAB}, {OPT_BLOOM, GRAPHICS_TAB},
     {OPT_RT, GRAPHICS_TAB, L"RAY TRACING"}, {OPT_REFLECT, GRAPHICS_TAB},
@@ -451,10 +452,18 @@ std::vector<Frontend::Item> Frontend::items() const {
             {OPT_VSYNC, L"VSYNC", on_off(settings.vsync),
              settings.vsync ? L"Pictures in step with the monitor's refreshes: no tearing"
                             : L"Each picture goes out at once: less latency for the gun; it may tear without G-SYNC or FreeSync, and full screen hides the Sinden border"},
+            {OPT_SYNC, L"SYNC TO MONITOR", gpu ? on_off(settings.sync_monitor) : L"N/A",
+             !gpu                    ? std::wstring(L"Needs the 3D drawn by the graphics card")
+             : !settings.sync_monitor ? std::wstring(L"For a monitor set to about 57.5 Hz: one frame of the game for each refresh, without the small stutter of MOTION ORIGINAL")
+             : !settings.vsync        ? std::wstring(L"Waiting for VSYNC: turn it on.  Until then the game keeps its own clock")
+             : refresh_fits           ? std::wstring(L"One frame of the game for each refresh of the monitor")
+                                      : L"The monitor is at " + std::to_wstring(refresh_hz) + L" Hz: set it to 57 or 58 Hz (57.5).  Until then the game keeps its own clock",
+             gpu},
             {OPT_SCALE, L"3D RESOLUTION", scale, scale_hint, gpu},
-            {OPT_MOTION, L"MOTION", gpu ? (g.motion ? L"SMOOTH" : L"ORIGINAL") : L"N/A",
+            {OPT_MOTION, L"MOTION", gpu ? (settings.smooth_motion() ? L"SMOOTH" : L"ORIGINAL") : L"N/A",
              !gpu ? L"Needs the 3D drawn by the graphics card"
-                  : L"Smooth: the 3D is also drawn between the game's 57.5 frames, at your monitor's refresh rate", gpu},
+             : settings.sync_monitor ? L"SYNC TO MONITOR shows the game's own frames, one for each refresh: nothing is drawn between them"
+                  : L"Smooth: the 3D is also drawn between the game's 57.5 frames, at your monitor's refresh rate", gpu && !settings.sync_monitor},
 
             {OPT_EXPERIENCE, L"EXPERIENCE", settings.experience ? L"ARCADE ORIGINAL" : L"PC EDITION",
              std::wstring(settings.experience
@@ -826,6 +835,7 @@ void Frontend::activate(const Item& it, int dir) {
         break;
     }
     case OPT_VSYNC: settings.vsync = !settings.vsync; push(Action::SettingsChanged); break;
+    case OPT_SYNC: settings.sync_monitor = !settings.sync_monitor; push(Action::SettingsChanged); break;
     case OPT_SCALE:   // AUTO, then 1 to 6 times the board's
         if (gpu) g.scale_3d = (std::clamp(g.scale_3d, 0, 6) + dir + 7) % 7;
         push(Action::SettingsChanged);
@@ -1248,6 +1258,7 @@ bool Frontend::first_value(Id id) {
     case OPT_DISPLAY: s.display_mode = FrontendSettings::Mode::WINDOW; break;
     case OPT_ASPECT: g.aspect = FrontendSettings::AspectId::AUTO; break;
     case OPT_VSYNC: s.vsync = true; break;
+    case OPT_SYNC: s.sync_monitor = false; break;
     case OPT_SCALE: g.scale_3d = 0; break;
     case OPT_MOTION: g.motion = true; break;
     case OPT_FILTER: g.smooth = true; break;

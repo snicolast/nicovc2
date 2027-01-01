@@ -170,6 +170,14 @@ path).
 
 ### Options
 
+SYNC TO MONITOR (off by default) is for a monitor set to about 57.5 Hz: one frame of the game for
+each refresh. MOTION counts as ORIGINAL while it is on, so each game frame is one picture, and that
+picture's wait for the monitor is the game's clock (`RefreshPace`, `src/runtime/refresh_pace.h`, with
+NicoEngine's `frame/monitor_sync.h`); `FramePacer` then only plays the sound as much slower or faster
+as the refreshes are from 57.52 a second, and keeps its queue. On a monitor at another rate, without
+VSYNC, under the menu, or when the pictures turn out not to wait for the monitor, the game keeps its
+own clock.
+
 MODE and RESOLUTION go through SDL's full-screen modes, VSYNC picks the swapchain's present
 mode, FILTER the sampler that stretches the picture. EXPERIENCE picks PC EDITION (the menu at
 launch) or ARCADE ORIGINAL (straight to the cabinet's screens, its own pause menu); each keeps

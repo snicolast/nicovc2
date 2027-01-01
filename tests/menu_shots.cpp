@@ -117,6 +117,10 @@ int main(int argc, char** argv) {
     shot(fe, "display_drop");
     fe.key(MenuKey::Back);
     for (int k = 0; k < 5; k++) fe.key(MenuKey::Down);
+    fe.key(MenuKey::Right);
+    shot(fe, "display_sync");        // SYNC TO MONITOR: ON (MOTION greyed), on a 60 Hz monitor
+    fe.key(MenuKey::Left);
+    fe.key(MenuKey::Down);
     shot(fe, "display_aa");          // ANTI-ALIASING: MSAA
     fe.key(MenuKey::Enter);
     shot(fe, "display_aa_list");     // its values over the description, MSAA in use

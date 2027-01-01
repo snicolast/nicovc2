@@ -17,8 +17,11 @@ struct FramePacer
   static double refresh_hz(SDL_Window *window);
   /* waits for the next game frame, `period` counter ticks after the last one; `rest` is called
    * while waiting, always when `resting` (it draws MOTION SMOOTH's pictures), and while far too
-   * much sound is queued; turbo: no waiting */
-  void wait(SDL_AudioStream *audio, bool turbo, bool resting, double period, const std::function<void()> &rest);
+   * much sound is queued; turbo: no waiting. by_refresh (SYNC TO MONITOR, refresh_pace.h): the
+   * refreshes a second the pictures already wait for, one a frame: no waiting here, and the sound
+   * played that much slower or faster, a little more or less to keep QUEUE_MS of it (0: by the clock) */
+  void wait(SDL_AudioStream *audio, bool turbo, bool resting, double period, double by_refresh, const std::function<void()> &rest);
+  float sound_speed = 1.f;                 /* the audio stream's, as last set */
   /* counts a frame: true once a second, with the frames a second since the last time */
   bool count(double &fps);
 };

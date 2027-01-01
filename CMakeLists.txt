@@ -320,7 +320,7 @@ set(VC2_OWN_SOURCES
     src/scene/gpu.cpp
     src/ui/frontend.cpp src/ui/splash_video.cpp src/ui/menu_music.cpp
     tests/menu_shots.cpp tests/sound_jukebox.cpp tests/player_slots_test.cpp
-    tests/settings_test.cpp tests/bindings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/snapshot_test.cpp tests/scene_test.cpp tests/motion_test.cpp
+    tests/settings_test.cpp tests/bindings_test.cpp tests/gun_aim_test.cpp tests/gun_outputs_test.cpp tests/sound_split_test.cpp tests/picture_test.cpp tests/refresh_pace_test.cpp tests/snapshot_test.cpp tests/scene_test.cpp tests/motion_test.cpp
     tests/stats_test.cpp tests/achievements_csv_test.cpp
     tests/no_rom/i960_gen.cpp tests/no_rom/tgp_gen.cpp)
 if(NOT MSVC)
@@ -333,7 +333,7 @@ add_executable(VirtuaCop2 WIN32 src/runtime/main_game.cpp ${VC2_MACHINE_SOURCES}
 add_dependencies(VirtuaCop2 shaders)
 target_compile_definitions(VirtuaCop2 PRIVATE VK_NO_PROTOTYPES)
 target_include_directories(VirtuaCop2 PRIVATE $<TARGET_PROPERTY:machine,INTERFACE_INCLUDE_DIRECTORIES>
-    src/ui third_party/stb third_party/minimp3 third_party/volk third_party/vulkan-headers/include ${SHADER_OUT} ${ICONS_DIR})
+    src/ui third_party/stb third_party/minimp3 third_party/volk third_party/vulkan-headers/include ${SHADER_OUT} ${ICONS_DIR} ${NICO_ENGINE_DIR}/frame)
 # volk loads the system's Vulkan library when the game starts: no SDK to link
 target_link_libraries(VirtuaCop2 PRIVATE SDL3::SDL3-static Threads::Threads ${CMAKE_DL_LIBS})
 # The logo's video at launch, played by Windows' media engine (src/ui/splash_video.cpp);
@@ -430,6 +430,10 @@ if(VC2_TESTS)
     # the window's sound: peaks brought down smoothly, not cut flat (src/audio/limiter.h)
     add_executable(limiter_test tests/limiter_test.cpp)
     add_test(NAME limiter COMMAND limiter_test)
+    # SYNC TO MONITOR: the game by the monitor's refreshes or its own clock, against made-up monitors
+    add_executable(refresh_pace_test tests/refresh_pace_test.cpp)
+    target_include_directories(refresh_pace_test PRIVATE ${NICO_ENGINE_DIR}/frame)
+    add_test(NAME refresh_pace COMMAND refresh_pace_test)
     # the wide HUD's corners and the MSAA samples (wide_hud.h, msaa.h)
     add_executable(picture_test tests/picture_test.cpp)
     add_test(NAME picture COMMAND picture_test)
