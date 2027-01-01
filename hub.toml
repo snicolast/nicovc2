@@ -31,9 +31,9 @@ to = "third_party/downloads/SDL3-3.4.18.tar.gz"
 # third_party/deps.txt (tools/pin_engine.py writes both)
 [[fetch]]
 name = "NicoEngine"
-url = "https://github.com/snicolast/NicoEngine/archive/12169d655e3f13e5b2832e436f792053ac4679c4.zip"
-sha256 = "8fdd17e0f8b988048ec73c7f924d0af7f340438b65c24972a452558d60e0186b"
-to = "third_party/downloads/NicoEngine-12169d655e3f13e5b2832e436f792053ac4679c4.zip"
+url = "https://github.com/snicolast/NicoEngine/archive/215905ca165696a68bb4450007901611f5a21c10.zip"
+sha256 = "402b0d1f9e062988c8599dd1c21dc8aa9877a009ccef53ba9633bddfa6672226"
+to = "third_party/downloads/NicoEngine-215905ca165696a68bb4450007901611f5a21c10.zip"
 
 # The game's art (the HD HUD's sheets, the menus' pictures and music, the pads'
 # button icons): a release of Nico VC2's folder of Nico HD Packs, copied into

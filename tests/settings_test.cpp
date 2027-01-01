@@ -68,7 +68,7 @@ int main()
   {  /* every value away from its default, written and read back */
     FrontendSettings a;
     a.experience = 1, a.display_mode = FrontendSettings::Mode::BORDERLESS, a.res_w = 2560, a.res_h = 1440;
-    a.vsync = true, a.volume = 7, a.music = 3, a.effects = 8, a.mice = false, a.crosshair = false;
+    a.vsync = true, a.sync_monitor = true, a.volume = 7, a.music = 3, a.effects = 8, a.mice = false, a.crosshair = false;
     a.pad_speed = 9, a.pad_player = 2, a.crosshair_style = 0, a.old_renderer = true;
     a.debug_menu = true, a.debug_stage = 2, a.debug_area = 1, a.debug_wave = 7, a.debug_invincible = true;
     a.gun_p1 = "\\\\?\\HID#VID_16C0&PID_0F38#7&1", a.gun_p2 = "\\\\?\\HID#VID_16C0&PID_0F39#7&2";
@@ -86,6 +86,10 @@ int main()
           "PC EDITION's look and [arcade]'s are kept apart");
     check(b.res_w == 2560 && b.res_h == 1440 && b.pad_player == 2 && !b.mice, "plain values read back");
     check(b.crosshair_style == 0 && FrontendSettings().crosshair_style == 1, "CROSSHAIR STYLE reads back (CUSTOM by default)");
+    check(b.sync_monitor && !FrontendSettings().sync_monitor, "SYNC TO MONITOR reads back (off by default)");
+    FrontendSettings m;
+    m.sync_monitor = true;
+    check(m.cur().motion && !m.smooth_motion(), "SYNC TO MONITOR: nothing between the game's frames, and MOTION stays as it was chosen");
     check(b.debug_menu && b.debug_stage == 2 && b.debug_area == 1 && b.debug_wave == 7 && b.debug_invincible,
           "DEBUG's menu switch and last choice read back");
   }

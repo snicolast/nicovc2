@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[33] 2027-01-01
+- Same as TLW: new SYNC TO MONITOR in DISPLAY, for monitors set to about 57.5 Hz. OFF by default
+
 [32] 2026-12-31
 - Parked cars with open windows no longer look hollow: you can see their other side through them (PC EDITION)
 - Under the hood: Motion Smooth and the 2D layers now run on NicoEngine too. They look the same

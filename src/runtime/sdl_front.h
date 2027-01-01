@@ -7,6 +7,7 @@
  *   gun_inputs.h    mouse, gamepads, keys and a second mouse into the board's guns
  *   player_slots.h  the credit and start PLAY asks for, and whose each gamepad is
  *   frame_pacer.h   the game's frames at a steady clock
+ *   refresh_pace.h  or by the monitor's refreshes (SYNC TO MONITOR)
  *   gpu_check.h     --gpu-check: the GPU's 3D against the CPU's
  * and keeps the PC menu (ui/frontend.h), the sound's way out and MOTION SMOOTH's pictures.
  *
@@ -48,6 +49,7 @@
 #include "crosshairs.h"
 #include "player_slots.h"
 #include "frame_pacer.h"
+#include "refresh_pace.h"
 #include "gpu_check.h"
 #include "model2_board.h"
 #include "../video/wide_hud.h"
@@ -72,6 +74,8 @@ struct SdlFront
   PlayerSlots slots{&fe.settings};
   GunInputs guns;
   FramePacer pacer;
+  RefreshPace refresh_pace;               /* SYNC TO MONITOR */
+  double by_refresh = 0;                  /* the refreshes a second the game goes by (0: its own clock) */
   GpuCheck check;                         /* --gpu-check: compare each GPU 3D picture (at scale 1) with the CPU rasterizer */
 
   /* options from the command line, -1: as the settings say */

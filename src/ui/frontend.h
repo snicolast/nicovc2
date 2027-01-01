@@ -74,6 +74,8 @@ struct FrontendSettings {
     Look& cur() { return look[running]; }
     const Look& cur() const { return look[running]; }
     bool vsync = true;         // VSYNC: pictures in step with the monitor (off: at once; the sound paces the game)
+    bool sync_monitor = false; // SYNC TO MONITOR: on a monitor at about 57.5 Hz, one frame of the game for each refresh and none drawn between them (MOTION then waits, as it was)
+    bool smooth_motion() const { return cur().motion && !sync_monitor; }
     int volume = 5;            // 0..10 (output gain)
     int music = 10;            // MUSIC: 0..10, the music's part of VOLUME
     int effects = 10;          // EFFECTS: 0..10, the effects' and voices' part of VOLUME
@@ -182,6 +184,8 @@ public:
     FrontendSettings settings;
     std::vector<std::pair<int, int>> resolutions;   // the monitor's, smallest first (the window fills it in)
     int client_w = 0, client_h = 0, desktop_w = 0, desktop_h = 0;   // the window's inside, the desktop
+    int refresh_hz = 60;       // its monitor's (the window fills it in)
+    bool refresh_fits = false; // about the game's: SYNC TO MONITOR can work
     std::wstring gamepads;      // the pads connected, for the CONTROLS section ("" = none)
     bool pad_prompts = false;   // a gamepad drives the menu: its buttons in the key help, not the keyboard's
     bool mice_available = true; // SECOND MOUSE can be turned on here (Windows)
@@ -260,7 +264,7 @@ private:
         DEBUG, DEBUG_STAGE, DEBUG_AREA, DEBUG_WAVE, DEBUG_INVINCIBLE, DEBUG_START,
         OPT_FIRST,   // (no row: the ids after it are options)
         OPT_EXPERIENCE,
-        OPT_DISPLAY, OPT_RESOLUTION, OPT_ASPECT, OPT_VSYNC, OPT_SCALE, OPT_FILTER, OPT_AA, OPT_MSAA,
+        OPT_DISPLAY, OPT_RESOLUTION, OPT_ASPECT, OPT_VSYNC, OPT_SYNC, OPT_SCALE, OPT_FILTER, OPT_AA, OPT_MSAA,
         OPT_SAT, OPT_GAMMA, OPT_SHARPEN,
         OPT_SUN, OPT_SHADOWS, OPT_HDR, OPT_AO, OPT_BLOOM, OPT_RT, OPT_REFLECT, OPT_HUD, OPT_FLASH, OPT_ALPHA, OPT_CUTOUTS, OPT_MOTION,
         OPT_VOLUME, OPT_MUSIC, OPT_EFFECTS,
